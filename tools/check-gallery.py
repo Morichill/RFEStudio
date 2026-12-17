@@ -23,6 +23,11 @@ def reproduce(name, key):
         next(data)
         reference = np.array(list(data), dtype=float)
     values = result[key]
+    if name == 'coupled':
+        gas = result['plasma']
+        values = np.column_stack((values, np.array(gas['history'])[:, 2:],
+                                  np.array(gas['kinetic']['history'])[:, 2:]))
+        assert result['energy_error'] < 1e-9 and result['mass_error'] < 1e-9
     if name == 'dynamic':
         effects = result['effects']
         bond = effects['stack']
@@ -79,9 +84,23 @@ def spray_demo():
                                              np.array(gas['kinetic']['history'])[:, 1:])))
 
 
+def grey_slab():
+    """Check the hemispherical absorption against the exponential integral."""
+    from scipy.special import expn
+    from radiation import MU, WEIGHTS
+    tau = np.geomspace(1e-7, 100., 30000)
+    exact = 1-2*expn(3, tau)
+    numerical = -np.expm1(-tau[:, None]/MU)@WEIGHTS
+    error = abs(numerical-exact)
+    print('grey slab: max absolute and relative error', error.max(), (error/exact).max())
+    np.testing.assert_allclose(numerical, exact, rtol=.005, atol=0.)
+
+
 if __name__ == '__main__':
+    grey_slab()
     reproduce('convergence', 'curves')
     reproduce('crater', 'profile')
     reproduce('surface', 'profile')
     reproduce('dynamic', 'profile')
     spray_demo()
+    reproduce('coupled', 'history')
