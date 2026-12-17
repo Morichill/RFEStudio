@@ -1,4 +1,5 @@
 // Laser heating. Beam and thermal sampling are delegated to laser.py.
+import {experiment} from './laserStudies.js'
 import {$,esc,num,pct as percent,icon,api,dialog,csv,download,legend,colors} from './common.js'
 
 const base={wavelength:532,mode:'energy',power:0.1,duration:10,rate:1000,temporal:'gaussian',profile:'gaussian',radius:1000,f:100,m2:1,defocus:0,ambient:300,rear:'fixed',cool:100,mesh:1}
@@ -202,6 +203,7 @@ function frameHTML(project,l){
      <div class="lz-beamdata" id="lz-beamdata">Расчёт профиля…</div>
     </div>
     <div id="lz-pwarn" class="lz-errors"></div>
+    <div class="lz-card row"><b>Расчёты на CPU</b><span class="push"></span><button id="lz-studies">Монте-Карло и серия импульсов</button></div>
     <div id="lz-stackcard" class="lz-card"></div>
     <div id="lz-out" class="lz-out"></div>
     <div class="lz-tail">Расчёт плоской структуры по оптическим константам при начальной температуре. Теплопроводность рассчитывается по радиусу и глубине. Изменения свойств зависят от применимости данных слоёв.</div>
@@ -386,7 +388,7 @@ export function createLaser(container,env){
    setError(bad?.id==='lz-f'?'Допустимое фокусное расстояние от 10 до 300 мм.':'Проверьте поле «'+(bad?.closest('label')?.firstChild?.textContent?.trim()||'параметр')+'».')
    return
   }
-  env.saveSettings({...cfg})
+  env.saveSettings({...cfg,experiment:env.getSettings().experiment})
   button('profile-csv').disabled=true
   delay=setTimeout(()=>refresh(seq),85)
  }
@@ -474,6 +476,9 @@ export function createLaser(container,env){
   spotObs=new ResizeObserver(redraw);spotObs.observe(button('spot').parentElement)
   trigger('help',about)
   trigger('run',run)
+  trigger('studies',()=>{
+   if(!waiting&&button('source').reportValidity())experiment(env,cfg,assigned())
+  })
   trigger('sweep',()=>{
    const p=env.getProject()
    const mats=Object.fromEntries(p.layers.filter(l=>typeof l.mat==='string'&&l.mat.startsWith('user:')).map(l=>[l.mat,env.getCustom()[l.mat]]))

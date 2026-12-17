@@ -1,3 +1,4 @@
+import {laserReferences} from './laserStudies.js'
 import {calHeader,parseSeries,atFluence} from './calibration.js'
 import {localCalculation,$,esc,num,icon,toast,dialog,download,table,legend,chart} from './common.js'
 const sets=[
@@ -72,11 +73,12 @@ export function createLibrary(root,ctx){
   render()
  }
  function render(){
-  root.innerHTML=`<div class="ws-bar"><h1>Библиотеки</h1><small>Свойства материалов и спектры</small><span class="push"></span>${btn('libAfter','После лазера')}${btn('libNewGroup','+ Коллекция')}${btn('libNew','+ Свойства',true)}${btn('libImport','Импорт')}${btn('libSave','Экспорт JSON')}${btn('libBack',icon('prev')+' Назад')}</div>
+  root.innerHTML=`<div class="ws-bar"><h1>Библиотеки</h1><small>Свойства материалов и спектры</small><span class="push"></span>${btn('libModels','Модели лазера')}${btn('libAfter','После лазера')}${btn('libNewGroup','+ Коллекция')}${btn('libNew','+ Свойства',true)}${btn('libImport','Импорт')}${btn('libSave','Экспорт JSON')}${btn('libBack',icon('prev')+' Назад')}</div>
   <div class="ws-layout"><aside class="ws-card" id="libList"><div class="row"><select id="libGroup">${opt('','Все коллекции',group)}${opt('builtin','Справочные данные',group)}${listFor(groups(),group)}</select><button title="Переименовать коллекцию" id="libRename" class="icon" ${groups().includes(group)?'':'disabled'}>•••</button></div>
   <div class="seg">${[['','Все'],['phys','Свойства'],['nk','n, k'],['glass','T, R']].map(([v,n])=>`<button data-lf="${v}" class="${filter===v?'active':''}">${n}</button>`).join('')}</div>
   <input id="libQ" placeholder="Поиск по названию или формуле" value="${esc(q)}"><small id="libCount"></small><div id="libResults"></div>
   <div class="hint">Полный каталог n, k открыт во вкладке «Материалы». Здесь собраны собственные спектры и данные для тепловых и электрических расчётов.</div></aside><div id="libDetail" class="ws-card"></div></div>`
+  $('libModels').onclick=laserReferences
   $('libBack').onclick=ctx.returnToProject
   $('libGroup').onchange=e=>{group=e.target.value;q='';filter='';id='';render()}
   $('libAfter').onclick=()=>afterLaser()
