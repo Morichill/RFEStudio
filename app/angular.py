@@ -129,7 +129,8 @@ class Ordinates:
         leaks = np.array([np.einsum('ij,ijk->k', rate, path[:, cells])
                           for cells, rate in self.exits])
         leaks[2] += (down*(1-cover[:, None])).sum(axis=0)
-        heat = alpha*path.sum(axis=0)-emitted
+        self.path_sum = path.sum(axis=0)
+        heat = alpha*self.path_sum-emitted
         return heat, down*eps*cover[:, None], leaks, step
 
     def cpu_path(self, alpha, scatter, emitted, surface, eps, cover, progress):
@@ -169,8 +170,10 @@ class Ordinates:
 
 
 class AngularSpectrum(SpatialSpectrum):
-    def __init__(self, cfg, grid, ambient, gpu):
-        super().__init__(cfg, grid, ambient, gpu)
+    def __init__(self, cfg, grid, ambient, gpu, thresholds=None):
+        super().__init__(cfg, grid, ambient, gpu, thresholds)
+        self.centers = .5*(self.edge+np.r_[0., self.edge[:-1]])
+        self.centers[-1] = np.inf
         self.settings = cfg['spatial']['angular']
         self.rows = self.settings['transitions']
         self.fixed = len(cfg['spatial']['lines'])
@@ -198,8 +201,16 @@ class AngularSpectrum(SpatialSpectrum):
         states = (cr.step(plume, dt) if cr is not None else
                   populations(self.rows, plume.pop/grid.length[:, None], plume.heavy))
         spontaneous = np.zeros_like(emitted) if cr is not None else emitted
+        channels = None
+        if cr is not None and cr.optical:
+            from photo import Channels, FAILURE as PHOTO_FAILURE
+            channels = Channels(plume, self.centers)
         powers = []
         for i, (ids, lam, width, strength, charge, offsets, widths) in enumerate(self.lines):
+            if i >= self.fixed and cr is not None and cr.table.size:
+                from plume import ratio
+                temperature = ratio(plume.ee, 1.5*k*plume.ne*grid.length)
+                width = cr.width(i-self.fixed, temperature, plume.ne)
             phi = line_profile(offsets, widths, lam, width, plume.atom, plume.heavy)
             if i < self.fixed:
                 extra = strength*phi*(plume.pop[:, charge]*plume.atom/grid.length)
@@ -209,7 +220,10 @@ class AngularSpectrum(SpatialSpectrum):
                 j = i-self.fixed
                 row = self.rows[j]
                 power, extinction = einstein(row, states)
-                alpha[ids] += phi*extinction
+                if channels and cr.pump:
+                    channels.line(j, ids, phi*extinction)
+                else:
+                    alpha[ids] += phi*extinction
                 spontaneous[ids] += phi*widths[:, None]*(power*dt)
                 powers.append(power)
                 self.stats[j, :2] = [np.sum(states[charge, level]*grid.volume) for level in row[:2]]
@@ -223,9 +237,20 @@ class AngularSpectrum(SpatialSpectrum):
         if cr is not None:
             self.decay = spontaneous.sum(axis=0)*grid.length
             emitted += spontaneous*grid.volume
-        heat, down, leaks, hops = op.solve(alpha.T, self.settings['scatter']*density, emitted.T,
-                                           surface, self.eps, present[op.ray], self.progress)
-        self.max_hops = max(self.max_hops, hops)
+        for _ in range(32):
+            opacity = channels.opacity(alpha) if channels else alpha
+            heat, down, leaks, hops = op.solve(opacity.T, self.settings['scatter']*density, emitted.T,
+                                               surface, self.eps, present[op.ray], self.progress)
+            self.max_hops = max(self.max_hops, hops)
+            if channels:
+                taken = channels.accept(op.path_sum.T/grid.volume)
+                if taken is None:
+                    continue
+                # Already credited to binding, excitation and photoelectrons.
+                self.decay -= taken
+            break
+        else:
+            raise ArithmeticError(PHOTO_FAILURE)
         returned = np.zeros_like(actual.T)
         np.add.at(returned, op.ray, down)
         self.leaks += leaks

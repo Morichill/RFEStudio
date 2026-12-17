@@ -201,15 +201,35 @@ class Octree:
         reflected = light*r[ids].max(axis=0)
         light -= reflected
         gas.reflected += dt*reduce_cells(reflected.ravel(), ids[0].ravel(), self.n)/f**2/self.weight
-        absorbed = np.zeros(self.n)
-        loss = -np.expm1(-tau/(f*self.scale))
-        for layer in ids:
-            q = light*loss[layer]
-            absorbed += reduce_cells(q.ravel(), layer.ravel(), self.n)
-            light -= q
-        gas.pending = dt*absorbed/f**2/self.weight
-        gas.light_e = gas.pending*ratio(alpha*gas.length, tau)
-        gas.absorbed += gas.pending
+        channels = None
+        if gas.cr is not None and gas.cr.optical:
+            from photo import laser_channels, FAILURE
+            channels = laser_channels(gas)
+        base = tau
+        entering = light
+        for _ in range(32):
+            light = entering.copy()
+            if channels:
+                tau = channels.opacity((base/gas.length)[None, :])[0]*gas.length
+            absorbed = np.zeros(self.n)
+            loss = -np.expm1(-tau/(f*self.scale))
+            for layer in ids:
+                q = light*loss[layer]
+                absorbed += reduce_cells(q.ravel(), layer.ravel(), self.n)
+                light -= q
+            raw = dt*absorbed/f**2/self.weight
+            if channels:
+                fluence = ratio(raw, tau)
+                if channels.accept(fluence[None, :]) is None:
+                    continue
+                gas.pending = fluence*base
+            else:
+                gas.pending = raw
+            gas.light_e = raw*ratio(alpha*gas.length, tau)
+            gas.absorbed += raw
+            break
+        else:
+            raise ArithmeticError(FAILURE)
         return light.reshape(self.shape[1], f, self.shape[2], f).mean(axis=(1, 3)).ravel(), None
 
     def transport(self, u, v, pressure, sound, dt, gpu):

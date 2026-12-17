@@ -1,0 +1,64 @@
+"""Compare the CR kernels with the CPU on a named OpenCL FP64 adapter."""
+import argparse
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'app'))
+import numpy as np
+from scipy.constants import k, h, c
+
+from excitation import Excitation
+from particle_gpu import GPU
+from tests.test_photo import sample
+
+
+def kinetic(rows, gpu, table):
+    n = len(rows)
+    cfg = dict(transitions=rows, upsilon=[.5]*n)
+    if table:
+        cfg['rates'] = [[100]+[.01]*(2*n), [1e5]+[1.]*(2*n)]
+    ne = np.geomspace(1e18, 1e25, 2048)
+    levels = Excitation(cfg, len(ne))
+    gas = SimpleNamespace(ne=ne, ee=1.5*k*ne*15000, length=np.ones_like(ne), gpu=gpu)
+    levels.reconcile(np.column_stack([ne, ne*.3, ne*.2, ne*.1]))
+    for _ in range(3):
+        levels.step(gas, 1e-10)
+    return np.column_stack((levels.values, gas.ee))
+
+
+def laser(wavelength, intensity, gpu):
+    gas = sample()
+    gas.gpu = gpu
+    gas.omega = 2*np.pi*c*1e9/wavelength
+    transmitted, _ = gas.optics(np.full(25, intensity), 1.)
+    np.testing.assert_allclose(gas.u, gas.absorbed, rtol=1e-10, atol=1e-28)
+    return np.r_[gas.pop.ravel(), gas.cr.values.ravel(), gas.ee, gas.cr.events, transmitted]
+
+
+def compare(adapter):
+    gpu = GPU(adapter, 256, True, True, True)
+    print(gpu.name)
+    try:
+        cascade = [[0, 9000, 1, 3, 1e7, 0, .05], [9000, 22000, 3, 5, 4e7, 0, .05],
+                   [0, 17000, 3, 2, 3e7, 1, .05], [0, 24000, 1, 5, 3e8, 2, .05]]
+        separate = [[0, 9000+z*4000, 1, 3, 1e7, z, .05] for z in range(4)]
+        for rows in [cascade[:i] for i in range(1, 5)]+[separate]:
+            for table in (True, False):
+                a, b = [kinetic(rows, device, table) for device in (gpu, None)]
+                np.testing.assert_allclose(a, b, rtol=1e-9, atol=0.)
+                print(len(rows), 'lines,', a.shape[1]-1, 'levels, table', table,
+                      'max relative error', np.abs(a/b-1.).max())
+        resonance = h*c*1e9/sample().cr.energy[1]
+        for wavelength, intensity in [(100., 1.), (resonance, .001), (resonance, 1e6)]:
+            a, b = [laser(wavelength, intensity, device) for device in (gpu, None)]
+            np.testing.assert_allclose(a, b, rtol=1e-10, atol=1e-26)
+        print('Laser ionization, pumping and saturation passed')
+    finally:
+        gpu.close()
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--adapter', type=int, required=True)
+    compare(parser.parse_args().adapter)

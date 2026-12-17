@@ -50,7 +50,7 @@ def estimate(kind,d,nbytes=0):
             if 'coupled' in options:
                 from coupled import settings
                 from particle_gpu import RESERVE
-                controls, _, _ = settings(options, layers)
+                controls, _, plasma = settings(options, layers)
                 gpu = RESERVE if controls['device']=='GPU' else 0
                 label = 'Связанный 3D · SPH и излучение'
                 # No r,z solver or pressure projection. Include 18 frames,
@@ -63,7 +63,8 @@ def estimate(kind,d,nbytes=0):
                     ram += 32*MiB + voxels*(2048+len(grid3d['bands'])*320)
                     if 'spatial' in grid3d:
                         from spatial import bins
-                        bands = len(bins(grid3d, controls['side']**2))
+                        thresholds = [plasma[key] for key in ('ion_eV', 'second_eV', 'third_eV')]
+                        bands = len(bins(grid3d, controls['side']**2, thresholds))
                         ram += 16*MiB + voxels*(bands*192+1024)
                         disk += 2*MiB
                         spatial = grid3d['spatial']
@@ -72,6 +73,9 @@ def estimate(kind,d,nbytes=0):
                             leaves = angular_limit(spatial, voxels)
                             angles = spatial['angular']['directions']
                             ram += 32*MiB + leaves*(8192+angles*(512+bands*96)+bands*224)
+                            if 'upsilon' in spatial['angular']:
+                                ram += 8*MiB + leaves*(4096+bands*128)
+                                disk += 4*MiB
                             fine = voxels*8**spatial['angular'].get('depth', 1)
                             ram += fine*192 + leaves*4096
                             disk += 8*MiB + leaves*2304

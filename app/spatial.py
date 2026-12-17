@@ -61,10 +61,29 @@ def angular_limit(cfg, cells):
         if (not transitions or not isinstance(values, list) or len(values) != len(transitions)
                 or any(type(x) not in (int, float) or not 0 <= x <= 1e4 for x in values)):
             raise ValueError('Для каждого перехода укажите одну эффективную силу столкновений от 0 до 10 000.')
+        photo = opt.get('photo', [0., 0., 0.])
+        if (type(opt.get('pump', False)) is not bool or not isinstance(photo, list) or len(photo) != 3 or
+                any(type(x) not in (int, float) or not 0 <= x <= 1e-14 for x in photo)):
+            raise ValueError('Проверьте накачку и три пороговых сечения фотоионизации от 0 до 10⁻¹⁴ м².')
+        if 'rates' in opt:
+            table = opt['rates']
+            if not isinstance(table, list) or not 2 <= len(table) <= 64:
+                raise ValueError('Для зависимости от температуры нужно от 2 до 64 строк.')
+            previous = 0.
+            for row in table:
+                if (not isinstance(row, list) or len(row) != 1+2*len(values) or
+                        any(type(x) not in (int, float) for x in row) or
+                        not 1 <= row[0] <= 1e9 or not row[0] > previous or
+                        any(not 0 <= x <= 1e4 for x in row[1:1+len(values)]) or
+                        any(not 0 <= x <= 1e3 for x in row[1+len(values):])):
+                    raise ValueError('Таблица CR требует возрастания T (1–10⁹ К), всех Υ (0–10⁴), затем ширин Штарка (0–1000 нм).')
+                previous = row[0]
+    elif any(key in opt for key in ('rates', 'photo', 'pump')):
+        raise ValueError('Для фотопроцессов и таблицы коэффициентов включите неравновесные уровни.')
     return cells+7*min(opt['parents'], cells*((8**depth-1)//7))
 
 
-def bins(config, nr):
+def bins(config, nr, thresholds=None):
     cfg = config['spatial']
     if (not isinstance(cfg, dict) or type(cfg.get('strength')) not in (float, int)
             or not 0 <= cfg['strength'] <= 4 or type(cfg.get('interval')) is not int
@@ -77,6 +96,11 @@ def bins(config, nr):
     cells = config['nz']*nr
     if 'angular' in cfg:
         leaves = angular_limit(cfg, cells)
+        if thresholds is not None:
+            from scipy.constants import h, e
+            for value, cross in zip(thresholds, cfg['angular'].get('photo', [])):
+                if cross:
+                    edges.extend((h*c*1e9/(value*e))*np.array([.25, .5, .75, .875, 1.]))
     for row in spectral_rows(cfg):
         if (not isinstance(row, list) or len(row) != 4 or any(type(v) not in (float, int) for v in row)
                 or not 1 <= row[0] <= 1e5 or not 1e-5 <= row[1] <= row[0]/64
@@ -163,10 +187,10 @@ def transfer(grid, alpha, source, emission, eps, present, gpu):
 
 
 class SpatialSpectrum(Spectrum):
-    def __init__(self, cfg, grid, ambient, gpu):
+    def __init__(self, cfg, grid, ambient, gpu, thresholds=None):
         self.grid = grid
         nr = grid.shape[1]*grid.shape[2]
-        edge = bins(cfg, nr)
+        edge = bins(cfg, nr, thresholds)
         self.bands = np.array(cfg['bands'], dtype=float)
         self.group = np.searchsorted(self.bands[:-1, 0], edge)
         self.group[-1] = len(self.bands)-1

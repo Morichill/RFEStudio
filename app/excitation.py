@@ -30,7 +30,17 @@ class Excitation:
         self.groups = {z: [i for (q, _), i in self.index.items() if q == z] for z, _ in self.index}
         self.energy = np.array([w*100*h*c for _, w in self.index])
         self.values = np.zeros((cells, len(self.index)))
+        self.table = np.array(cfg.get('rates', []), dtype=float)
+        self.pump = cfg.get('pump', False)
+        self.sigma = np.array(cfg.get('photo', [0., 0., 0.]))
+        self.optical = self.pump or self.sigma.any()
+        self.events = np.zeros(3+len(self.edges))
+        self.electron_J = 0.
+        self.saturated = 0
+        self.width_peak = np.zeros(len(self.edges))
+        self.extrapolated = False
         self.history = []
+        self.light_history = []
         self.limited = 0
         self.inverted = 0
 
@@ -39,6 +49,21 @@ class Excitation:
         counts = np.sum(area[:, None]*self.values, axis=0)
         energy = float(np.sum(counts*self.energy)*1e12)
         self.history.append([time*1e9, energy, *counts.tolist()])
+        if self.optical or self.table.size:
+            self.light_history.append([time*1e9, self.electron_J*1e12, *self.events.tolist(),
+                                       *self.width_peak.tolist()])
+
+    def coefficient(self, column, t):
+        return np.interp(np.log(np.maximum(1., t)), np.log(self.table[:, 0]), self.table[:, column])
+
+    def width(self, j, t, ne):
+        width = self.rows[j][-1]
+        if not self.table.size:
+            return width
+        self.extrapolated |= bool(np.any((ne > 0) & ((t < self.table[0, 0]) | (t > self.table[-1, 0]))))
+        extra = self.coefficient(1+len(self.edges)+j, t)*(ne/1e23)
+        self.width_peak[j] = max(self.width_peak[j], extra.max())
+        return width+extra
 
     def stored(self):
         return np.sum(self.values*self.energy, axis=1)
@@ -58,7 +83,9 @@ class Excitation:
         t = np.maximum(temperature, 1.)
         common = 8.629e-12*ne/np.sqrt(t)
         edges = []
-        for i, j, gl, gu, rate, upsilon in self.edges:
+        for r, (i, j, gl, gu, rate, upsilon) in enumerate(self.edges):
+            if self.table.size:
+                upsilon = self.coefficient(1+r, t)
             jump = self.energy[j]-self.energy[i]
             edges.extend(((i, j, common*upsilon/gl*np.exp(-jump/(k*t))),
                           (j, i, common*upsilon/gu+rate)))
@@ -72,11 +99,14 @@ class Excitation:
             for ids in self.groups.values():
                 values[:, ids] *= (self.values[:, ids].sum(axis=1)/
                                     np.maximum(values[:, ids].sum(axis=1), 1e-300))[:, None]
+        return values, self.cost(values, dt)
+
+    def cost(self, values, dt):
         # Debit excitation and escaped bound-bound photons only once.
         cost = np.sum((values-self.values)*self.energy, axis=1)
         for i, j, _, _, rate, _ in self.edges:
             cost += dt*rate*values[:, j]*(self.energy[j]-self.energy[i])
-        return values, cost
+        return cost
 
     def step(self, plume, dt):
         if self.values.any():
@@ -86,13 +116,18 @@ class Excitation:
             active = capacity > 0.
             low = np.zeros_like(capacity)
             high = plume.ee+self.stored()
-            for _ in range(44 if active.any() else 1):
-                trial = .5*(low+high)
-                t = np.divide(trial, capacity, out=np.zeros_like(trial), where=active)
-                values, cost = self.solve(t, plume.ne, dt)
-                above = trial+cost > plume.ee
-                high = np.where(above, trial, high)
-                low = np.where(above, low, trial)
+            if getattr(plume, 'gpu', None):
+                from excitation_gpu import solve
+                values, trial = solve(plume.gpu, self, plume, capacity, dt)
+                cost = self.cost(values, dt)
+            else:
+                for _ in range(44 if active.any() else 1):
+                    trial = .5*(low+high)
+                    t = np.divide(trial, capacity, out=np.zeros_like(trial), where=active)
+                    values, cost = self.solve(t, plume.ne, dt)
+                    above = trial+cost > plume.ee
+                    high = np.where(above, trial, high)
+                    low = np.where(above, low, trial)
             if np.any(active & (abs(trial+cost-plume.ee) > 1e-8*(plume.ee+self.stored())+1e-30)):
                 raise ArithmeticError('Не сошёлся баланс электронов и уровней. Проверьте скорости переходов и шаг.')
             self.limited += int(np.count_nonzero(active & (cost > .95*plume.ee)))

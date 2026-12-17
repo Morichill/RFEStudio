@@ -33,6 +33,8 @@ def settings(options, layers):
     if 'upsilon' in angular:
         from scipy.constants import h, e, c as light
         plasma = effects['plasma']
+        from spatial import bins
+        bins(c['volume'], c['side']**2, [plasma[key] for key in ('ion_eV', 'second_eV', 'third_eV')])
         for row in angular['transitions']:
             charge = int(row[5])
             if charge < 3 and row[1]*100*h*light/e >= plasma[('ion_eV', 'second_eV', 'third_eV')[charge]]:
@@ -281,7 +283,7 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
                 if 'upsilon' in opts['angular']:
                     from excitation import Excitation
                     gas.cr = Excitation(opts['angular'], gas.grid.n)
-                spectrum = AngularSpectrum(config, gas.grid, ambient, gpu)
+                spectrum = AngularSpectrum(config, gas.grid, ambient, gpu, gas.threshold)
             else:
                 gas.grid = Grid(gas.shape, gas.spacing, opts['strength'], opts['interval'])
                 spectrum = SpatialSpectrum(config, gas.grid, ambient, gpu)
@@ -450,6 +452,12 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
     if extended:
         plume['spectrum'] = spectrum.result()
         if gas.cr is not None:
+            if gas.cr.extrapolated:
+                warnings.append('Температура электронов вышла за таблицу CR. Использованы крайние значения.')
+            if gas.cr.saturated:
+                warnings.append('Насыщение фотопереходов. Поглощение пересчитано с ограничением по населённостям. Проверьте шаг времени.')
+            if any(extra > 3*row[-1] for extra, row in zip(gas.cr.width_peak, gas.cr.rows)):
+                warnings.append('Ширина Штарка велика для окна ±32 исходных ширины. Проверьте обрезание крыльев.')
             if gas.cr.limited:
                 warnings.append('На возбуждение ушло более 95 % местной энергии электронов за шаг. Проверьте разрешение по времени.')
             if gas.cr.inverted:

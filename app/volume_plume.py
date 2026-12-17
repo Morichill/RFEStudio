@@ -265,7 +265,14 @@ class VolumePlume(KineticPlume):
         if self.grid:
             r['volume']['grid'] = self.grid.result()
         if self.cr is not None:
-            r['kinetic']['excitation'] = dict(remaining_pJ=float(self.cr.stored()@self.area*1e12),
+            r['kinetic']['excitation'] = dict(backend='OpenCL FP64' if self.gpu else 'CPU',
+                                               remaining_pJ=float(self.cr.stored()@self.area*1e12),
                                                limited=self.cr.limited, inverted=self.cr.inverted,
                                                levels=list(self.cr.index), history=self.cr.history)
+            if self.cr.light_history:
+                r['kinetic']['excitation']['photons'] = dict(
+                    history=self.cr.light_history, limited=self.cr.saturated,
+                    ionized=self.cr.events[:3].tolist(), pumped=self.cr.events[3:].tolist(),
+                    stark_nm=self.cr.width_peak.tolist(), electron_pJ=float(self.cr.electron_J*1e12),
+                    outside_table=self.cr.extrapolated)
         return r

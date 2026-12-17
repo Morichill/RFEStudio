@@ -182,7 +182,8 @@ class GPU:
                 code += KERNELS+GAS
                 if angular:
                     from angular_gpu import KERNELS as ANGULAR
-                    code += ANGULAR
+                    from excitation_gpu import KERNELS as CR
+                    code += ANGULAR+CR
             source = ct.c_char_p(code.encode())
             prog = new('Program', self.context, 1, ct.byref(source), None, method='ProgramWithSource')
             if cl.clBuildProgram(prog, 0, None, None, None, None):
@@ -195,7 +196,7 @@ class GPU:
                 self.kernels = {name: new('Kernel', prog, name.encode())
                                 for name in ('laser', 'shield', 'react', 'spectrum', 'euler', 'rays3', 'subfaces')}
                 if angular:
-                    for name in ('collide', 'gather_faces'):
+                    for name in ('collide', 'gather_faces', 'levels', 'photons'):
                         self.kernels[name] = new('Kernel', prog, name.encode())
                 self.scratch = [new('MemObject', self.context, 1, size, None, method='Buffer') for size in extra]
                 self.sizes = extra
