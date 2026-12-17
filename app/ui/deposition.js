@@ -5,7 +5,9 @@ const extra=m=>m.error_J_m3?
  m.nonlinear_pct?[['nonlinear_pct','Доля двухфотонного поглощения, %','%'],['peak_K','Пиковая температура, К','К'],
  ['liquid_pct','Максимальная доля расплава, %','%'],['regrown_pct','Кристаллизовавшаяся доля остатка, %','%'],
  ['remaining_pct','Оставшаяся масса, %','%'],['final_liquid_pct','Остаток расплава, %','%'],
- ...(m.tension_MPa?[['tension_MPa','Пиковое растяжение, МПа','МПа']]:[])]:[]
+ ...(m.tension_MPa?[['tension_MPa','Пиковое растяжение, МПа','МПа']]:[]),
+ ...(m.speed_m_s?[['speed_m_s','Максимальная скорость расплава, м/с','м/с'],['radial_m_s','При пике · скорость по r, м/с','м/с'],
+ ['axial_m_s','При пике · скорость по z, м/с','м/с'],['pressure_MPa','Максимум |p| расплава, МПа','МПа']]:[])]:[]
 const fmt=x=>x!==0&&(Math.abs(x)<.001||Math.abs(x)>=1e5)?x.toExponential(3):num(x,6)
 export function fieldSummary({map,heat:h}){
  if(!map)return ''
