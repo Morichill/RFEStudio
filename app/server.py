@@ -20,7 +20,7 @@ def worker_args(*args):
 
 
 worker_flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
-MIN_TESTS=195
+MIN_TESTS=211
 state=Path(os.environ.get('OPTICS_HOME',str(Path.home()/'.optics-studio')))
 state.mkdir(parents=True,exist_ok=True)
 scheduler=capacity.Scheduler(state)
@@ -99,7 +99,7 @@ def launch_study(kind,data):
                      laser=options['laser'], physics=options['physics'])
             notes = []
         else:
-            if kind in ('photons', 'ttm'):
+            if kind in ('photons', 'ttm', 'convergence', 'processing'):
                 p = dict(p, wavelengths=[data['options']['laser']['wavelength']])
             s,notes=spec(p,data.get('materials',{}))
             s['mode']=p['mode']

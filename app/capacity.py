@@ -39,11 +39,23 @@ def estimate(kind,d,nbytes=0):
             raise ValueError('Проверьте параметры лазера.')
         layers = _count(len(d['project']['layers']),1,100)
         label = studies.LASER_STUDIES[kind]
-        if kind in ('photons', 'ttm'):
+        if kind == 'processing':
+            from processing import MAX_LAYERS
+            _count(layers, 1, MAX_LAYERS)
+            mesh = _count(options['laser'].get('mesh', 1), 1, 2)
+            cells = layers*32*24*mesh**2
+            ram += 256*MiB + cells*4096
+            disk += 32*MiB + cells*512
+        elif kind in ('photons', 'ttm', 'convergence'):
             mesh = _count(options['laser'].get('mesh', 1), 1, 2)
             cells = layers*16*24*mesh**2
             thermal = 'two' if kind == 'ttm' else options.get('thermal', 'none')
-            if kind == 'photons':
+            if kind == 'convergence':
+                _count(options.get('batches'), 4, 20)
+                thermal = 'none'
+                ram += 128*MiB + cells*1536
+                disk += 16*MiB + cells*256
+            if kind in ('photons', 'convergence'):
                 import photons
                 histories = _count(options.get('histories'),100,500000)
                 ram += min(histories, photons.BATCH)*2048
