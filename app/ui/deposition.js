@@ -1,5 +1,10 @@
 import {$,chart,num} from './common.js'
 
+const extra=m=>m.error_J_m3?
+ [['error_J_m3','Граница ошибки, Дж/м³','Дж/м³'],['se_J_m3','Стандартная ошибка, Дж/м³','Дж/м³']]:
+ m.nonlinear_pct?[['nonlinear_pct','Доля двухфотонного поглощения, %','%'],['peak_K','Пиковая температура, К','К'],
+ ['liquid_pct','Максимальная доля расплава, %','%'],['regrown_pct','Кристаллизовавшаяся доля остатка, %','%'],
+ ['remaining_pct','Оставшаяся масса, %','%'],['final_liquid_pct','Остаток расплава, %','%']]:[]
 const fmt=x=>x!==0&&(Math.abs(x)<.001||Math.abs(x)>=1e5)?x.toExponential(3):num(x,6)
 export function fieldSummary({map,heat:h}){
  if(!map)return ''
@@ -8,10 +13,12 @@ export function fieldSummary({map,heat:h}){
   `Электроны <strong>${fmt(h.electron_peak_K)} К</strong> при ${fmt(h.electron_time_ns*1000)} пс · Решётка <strong>${fmt(h.lattice_peak_K)} К</strong> при ${fmt(h.lattice_time_ns*1000)} пс<br>Задержка пиков ${fmt(h.lag_ns*1000)} пс`:
   `Температура <strong>${fmt(h.peak_K)} К</strong> при ${fmt(h.time_ns)} нс`}
   <br>В образце ${fmt(h.retained_uJ)} мкДж · отведено ${fmt(h.removed_uJ)} мкДж · невязка ${fmt(h.energy_error*100)} %</div>`
- return `<h3>Поглощение и нагрев</h3>${stats}
- <p>На карте ${fmt(map.inside_uJ)} мкДж · за пределами ${fmt(map.outside_uJ)} мкДж · радиус пучка ${fmt(map.beam_radius_um)} мкм</p>
+ return `<h3>${h?'Поглощение и нагрев':'Пространственная карта'}</h3>${stats}
+ ${map.nonlinear_pct?'<small>Координаты до обработки. Поглощение отнесено к исходному объёму ячейки.</small>':
+ `<p>На карте ${fmt(map.inside_uJ)} мкДж · за пределами ${fmt(map.outside_uJ)} мкДж · радиус пучка ${fmt(map.beam_radius_um)} мкм</p>`}
  <div class="pair">
  <label>Поле<select id="ls-field"><option>Поглощённая энергия, Дж/м³</option>
+ ${extra(map).map(v=>'<option>'+v[1]+'</option>').join('')}
  ${two?'<option>Te в момент пика электронов, К</option><option>Tl в момент пика решётки, К</option>':''}</select></label>
  <label>Цветовая шкала<select id="ls-scale"><option>Линейная</option><option>Логарифмическая от минимума</option></select></label>
  </div>
@@ -33,8 +40,9 @@ export function renderFields({map:m,heat:h}){
  const Y=v=>top+v/z.at(-1)*height
  function paint(){
   const k=$('ls-field').selectedIndex, log=$('ls-scale').selectedIndex
-  const values=k?h.peak_fields_K[k-1]:m.density_J_m3, r=k?h.r_um:m.r_um
-  const unit=k?'К':'Дж/м³', X=v=>left+v/r.at(-1)*w
+  const field=extra(m)[k-1]
+  const values=field?m[field[0]]:k?h.peak_fields_K[k-1]:m.density_J_m3, r=k&&!field?h.r_um:m.r_um
+  const unit=field?field[2]:k?'К':'Дж/м³', X=v=>left+v/r.at(-1)*w
   let low=Infinity,high=-Infinity,best=[0,0]
   values.forEach((a,i)=>a.forEach((v,j)=>{
    low=Math.min(low,v)

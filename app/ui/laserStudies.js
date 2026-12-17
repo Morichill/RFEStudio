@@ -1,9 +1,25 @@
+import {processingInputs,readProcess,fillProcess,results,drawResults} from './processing.js'
 import {fieldSummary,renderFields} from './deposition.js'
 import {$,esc,num,dialog,download,table,chart} from './common.js'
 
 export function laserReferences(){
  dialog('Библиотека моделей · лазерное воздействие',`
   <article class="ls-doc">
+   <h3>Сходимость пространственного Монте-Карло</h3>
+   <p>Каждая серия получает отдельный поток. Для A, R, T, U и каждой ячейки берутся точные биномиальные границы Клоппера — Пирсона с поправкой Бонферрони на все ячейки и запланированные проверки. В верхнюю оценку добавлен остаток U. Допуск измеряется в процентных пунктах падающей энергии. При нуле событий верхняя граница остаётся положительной.</p>
+   <a target="_blank" rel="noopener" href="https://doi.org/10.1093/biomet/26.4.404">Clopper и Pearson · доверительные границы, 1934</a>
+   <a target="_blank" rel="noopener" href="https://doi.org/10.1214/20-AOS1991">Howard и др. · последовательное оценивание, 2021</a>
+   <h3>Нелинейная оптика и температура</h3>
+   <p>В каждом кольце один прямой проход. Отражение от открытой поверхности пересчитывается по Френелю. n и k зависят от температуры через производные относительно начальной T либо таблицу при длине волны лазера. Внутренние отражения и интерференция отсутствуют.</p>
+   <p>Потери интенсивности равны αI + βI², где α = 4πk/[λ(1+I/Isat)] + σN. Одна пара создаётся на энергию 2hν двухфотонного поглощения. Заданная доля энергии возвращается в тепло при распаде носителей. Нулевые β, σ и Isat отключают соответствующие эффекты.</p>
+   <a target="_blank" rel="noopener" href="https://doi.org/10.1063/1.2737359">Bristow и др. · двухфотонное поглощение в Si, 2007</a>
+   <a target="_blank" rel="noopener" href="https://doi.org/10.1103/PhysRevB.28.3272">Температурная зависимость оптических свойств Si, 1983</a>
+   <h3>Плавление, кристаллизация и абляция</h3>
+   <p>В осевых ячейках энтальпия учитывает скрытое тепло. Доля расплава при T плавления меняется от 0 до 1. После затвердевания оценка кристаллической доли приближается к доступной доле с заданным временем релаксации. Размер и ориентация зёрен не вычисляются.</p>
+   <p>На поверхности при кипении избыток энергии расходуется на испарение и уменьшает массу. Профиль кратера — толщина удалённого материала в каждом кольце. Боковая диффузия, гидродинамика, откол и экранирование плазмой не учтены. Введите собственные коэффициенты для рабочего диапазона T и λ. Кнопка примера подставляет только условные числа.</p>
+   <a target="_blank" rel="noopener" href="https://doi.org/10.1016/0307-904X(87)90154-5">Энтальпийный метод фазового перехода, 1987</a>
+   <a target="_blank" rel="noopener" href="https://doi.org/10.1103/PhysRevLett.53.182">Измерение плавления и повторного роста в Si, 1984</a>
+   <a target="_blank" rel="noopener" href="https://journals.rcsi.science/2658-4670/article/view/316743">Численное моделирование лазерной абляции, 2020</a>
    <h3>Карта энергии и нагрев</h3>
    <p>Пакеты стартуют по выбранному профилю пятна и движутся в трёх измерениях. Карта усредняет по азимуту. Ячейка с N поглощениями получает N·E/N₀ джоулей при N₀ траекториях. Для плотности энергии делим на объём кольца π(r₂²−r₁²)Δz. Белые линии отмечают границы слоёв.</p>
    <p>В нагрев одного импульса передаётся только энергия внутри карты. Профиль по времени берётся из «Лазера». Сравните несколько выборок, удвойте радиус и проверьте сходимость пиков. Интервалы Уилсона для суммарных долей не описывают шум отдельных ячеек. Изолированная или фиксированная тыльная сторона задаётся в параметрах лазера.</p>
@@ -57,11 +73,16 @@ export function experiment(env,cfg,physics){
  <div class="ls-doc">
  <p>${esc(project.name)} · ${esc(cfg.wavelength)} нм · ${esc(cfg.duration)} нс · CPU</p>
  <form id="ls-form"><fieldset id="ls-options">
- <label>Метод<select id="ls-kind"><option value="photons">Монте-Карло · перенос фотонов</option><option value="pulse_train">Нагрев серией импульсов</option><option value="ttm">Две температуры · оптика TMM</option></select></label>
+ <label>Метод<select id="ls-kind"><option value="photons">Монте-Карло · перенос фотонов</option><option value="convergence">Сходимость · Монте-Карло</option><option value="processing">Нелинейная оптика, плавление и кратер</option><option value="pulse_train">Нагрев серией импульсов</option><option value="ttm">Две температуры · оптика TMM</option></select></label>
  <fieldset id="ls-map-settings"><div class="pair">
  ${val('radius','Радиус карты, доли радиуса пучка',saved.mapRadius??3,.25,20)}
  <label id="ls-heat-label">Нагрев по карте<select id="ls-heat"><option value="none">Только карта</option><option value="single">Одна температура</option><option value="two">Электроны и решётка</option></select></label>
- </div><small>Одна экспозиция. Сетка и остывание задаются во вкладке «Лазер». Для одной температуры назначьте теплофизику слоёв.</small></fieldset>
+ </div><small>Радиус карты отсчитывается от оси пучка. Сетка и время остывания задаются на вкладке «Лазер».</small></fieldset>
+ ${processingInputs(layers,saved,cfg.wavelength,val)}
+ <fieldset id="ls-convergence">
+ <div class="pair">${val('batches','Число независимых серий',saved.batches??8,4,20,1)}
+ ${val('tol','Допуск, п. п. · 0 без ранней остановки',saved.tolerance??0,0,100)}</div>
+ <small>Число траекторий задаётся на одну серию. После четырёх серий проверяем абсолютную погрешность A и каждой ячейки в долях падающей энергии.</small></fieldset>
  <fieldset id="ls-mc">
  <div class="pair">${val('n','Число траекторий',saved.histories??20000,100,500000,1)}
  <label>Генератор<select id="ls-rng"><option value="system">Системный CSPRNG</option><option value="sha256">HMAC_DRBG · SHA-256</option><option value="sha512">HMAC_DRBG · SHA-512</option></select></label></div>
@@ -98,8 +119,9 @@ export function experiment(env,cfg,physics){
  let busy=false
  $('ls-rate').readOnly=avg
  if(saved.generator)rng.value=saved.generator
- if(['pulse_train','ttm'].includes(saved.kind))select.value=saved.kind
+ if(['pulse_train','ttm','processing','convergence'].includes(saved.kind))select.value=saved.kind
  if(saved.thermal)$('ls-heat').value=saved.thermal
+ $('ls-synthetic').onclick=()=>{fillProcess(layers);reset()}
  $('ls-demo').onclick=()=>{
   layers.forEach((l,i)=>Object.entries({ce:30000,cl:2000000,ke:30,kl:2,exchange:3e16}).forEach(([k,v])=>{
    const el=$('ls-'+k+i)
@@ -109,11 +131,13 @@ export function experiment(env,cfg,physics){
  }
  function reset(){
   if(busy)return
-  const mc=select.value==='photons'
-  $('ls-mc').hidden=$('ls-mc').disabled=!mc
+  const mc=select.value==='photons',analysis=select.value==='convergence',process=select.value==='processing'
+  $('ls-material').hidden=$('ls-material').disabled=!process
+  $('ls-convergence').hidden=$('ls-convergence').disabled=!analysis
+  $('ls-mc').hidden=$('ls-mc').disabled=!(mc||analysis)
   const train=select.value==='pulse_train', two=select.value==='ttm'||(mc&&$('ls-heat').value==='two')
   $('ls-train').hidden=$('ls-train').disabled=!train
-  $('ls-map-settings').hidden=$('ls-map-settings').disabled=train
+  $('ls-map-settings').hidden=$('ls-map-settings').disabled=train||process
   $('ls-heat-label').hidden=$('ls-heat').disabled=!mc
   $('ls-ttm').hidden=$('ls-ttm').disabled=!two
   if(two)layers.forEach((_,i)=>{$('ls-ce'+i).required=!$('ls-table'+i).value.trim()})
@@ -128,27 +152,31 @@ export function experiment(env,cfg,physics){
   e.preventDefault()
   if(busy)return
   reset()
-  const kind=select.value, mc=kind==='photons', laser={...cfg}
+  const kind=select.value, mc=['photons','convergence'].includes(kind), laser={...cfg}
+  const batches=read('batches'), tolerance=read('tol'), process=readProcess(layers,read), shield=read('shield')
   const medium=layers.map((l,i)=>({name:l.name,mus:read('s'+i),g:read('g'+i)}))
   const histories=read('n'),pulses=read('count'),rate=read('rate'),generator=rng.value
   const thermal=kind==='ttm'?'two':$('ls-heat').value, mapRadius=read('radius')
   const ttm=layers.map((l,i)=>({name:l.name,material:JSON.stringify(l.mat),ce:read('ce'+i),cl:read('cl'+i),ke:read('ke'+i),
    kl:read('kl'+i),g:read('exchange'+i),table:$('ls-table'+i).value.trim()}))
   if(kind==='pulse_train')laser.rate=rate
-  const options=mc?{laser,medium:medium.map(({mus,g})=>({mus,g})),histories,generator,seed:generator==='system'?'':$('ls-seed').value}:kind==='ttm'?{laser}:{laser,physics,pulses}
-  if(kind!=='pulse_train')Object.assign(options,{thermal,mapRadius,...(thermal==='two'?{ttm}:thermal==='single'?{physics}:{})})
-  env.saveSettings({...cfg,experiment:{kind,thermal:$('ls-heat').value,ttm,mapRadius,generator,medium,histories,pulses,rate,wavelength:cfg.wavelength}})
+  const options=kind==='processing'?{laser,process,shield}:mc?{laser,medium:medium.map(({mus,g})=>({mus,g})),histories,generator,seed:generator==='system'?'':$('ls-seed').value}:kind==='ttm'?{laser}:{laser,physics,pulses}
+  if(kind==='convergence')Object.assign(options,{batches,tolerance,mapRadius})
+  if(['photons','ttm'].includes(kind))Object.assign(options,{thermal,mapRadius,...(thermal==='two'?{ttm}:thermal==='single'?{physics}:{})})
+  env.saveSettings({...cfg,experiment:{kind,batches,tolerance,process,shield,thermal:$('ls-heat').value,ttm,mapRadius,generator,medium,histories,pulses,rate,wavelength:cfg.wavelength}})
   busy=true;$('ls-options').disabled=$('ls-go').disabled=true;$('ls-stop').disabled=false
   const update=(p,label)=>status.textContent=label+' · '+Math.round(p)+' %'
   try{
    const data=await env.study(kind,{...project,lo:cfg.wavelength,hi:cfg.wavelength,count:1},options,update)
    if(!form.isConnected||!$('dialog').open)return
-   box.innerHTML=resultView(data,mc)
-   if(data.map)renderFields(data)
+   const extended=['convergence','processing'].includes(kind)
+   box.innerHTML=extended?results(data):resultView(data,mc)
+   if(extended)drawResults(data)
+   else if(data.map)renderFields(data)
    else if(!mc)chart($('ls-history'),data.history,['Поверхность','Максимум'],false,null,'нс')
    $('ls-save').disabled=false
    status.textContent='Готово'
-   status.scrollIntoView({block:'start'})
+   $('ls-go').scrollIntoView({block:'start'})
    $('ls-save').onclick=()=>download(kind+'.json',JSON.stringify({version:'0.1',kind,project,materials:Object.fromEntries(layers.filter(l=>typeof l.mat==='string'&&env.getCustom()[l.mat]).map(l=>[l.mat,env.getCustom()[l.mat]])),options:mc?{...options,seed:data.seed||''}:options,result:data},null,2))
   }catch(err){status.textContent=err.message}
   finally{
