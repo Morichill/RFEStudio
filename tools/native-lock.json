@@ -1,0 +1,54 @@
+{
+  "llvm.zip": [
+    "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-x86_64.zip",
+    "3a8a99a53ba23f48e8f9c41214e3170a97aeb1b0b7d9dd2eb4e2c514669a2797"
+  ],
+  "meep.tar.gz": [
+    "https://files.pythonhosted.org/packages/b5/e7/193f2a87cd2fc5f935350935cd340d3158d05de80e6cba1179869caaaacf/pymeep-1.36.0.tar.gz",
+    "061675067e6f007bbbb0626826c978d18c285bd18de7e33fcd6e0d05250bac57"
+  ],
+  "mt19937ar.c": [
+    "https://raw.githubusercontent.com/NanoComp/meep/v1.36.0/src/support/mt19937ar.c",
+    "0e7e7813326d4164521905aab0792a09177d94025badc1f121fd93a167c091e9"
+  ],
+  "libctl.tar.gz": [
+    "https://github.com/NanoComp/libctl/releases/download/v4.7.1/libctl-4.7.1.tar.gz",
+    "e023b4a3b6975b45260bcf343f305a62f2a7988c7349bc0dacc1208ccbf7b6b5"
+  ],
+  "swig.whl": [
+    "https://files.pythonhosted.org/packages/28/82/bb4c482352bbf50e1c595ddf3ed699a9265257ca0093d0bb65f28aa52a19/swig-4.3.1-py3-none-win_amd64.whl",
+    "efec16327029f682f649a26da726bb0305be8800bd0f1fa3e81bf0769cf5b476"
+  ],
+  "amd64.zip": [
+    "https://www.python.org/ftp/python/3.13.12/python-3.13.12-embed-amd64.zip",
+    "76f238f606250c87c6beac75dccd35ee99070a13490555936abb6cb64ecce3d0"
+  ],
+  "amd64.nuget": [
+    "https://api.nuget.org/v3-flatcontainer/python/3.13.12/python.3.13.12.nupkg",
+    "389c0228afbb3530f6cd079f5cec44139b1441dd51c85ec704f7a63f1c9f3802"
+  ],
+  "amd64-numpy.whl": [
+    "https://files.pythonhosted.org/packages/57/fb/48649b4971cde70d817cf97a2a2fdc0b4d8308569f1dd2f2611959d2e0cf/numpy-2.4.4-cp313-cp313-win_amd64.whl",
+    "5c70f1cc1c4efbe316a572e2d8b9b9cc44e89b95f79ca3331553fbb63716e2bf"
+  ],
+  "amd64-scipy.whl": [
+    "https://files.pythonhosted.org/packages/35/e5/d6d0e51fc888f692a35134336866341c08655d92614f492c6860dc45bb2c/scipy-1.17.1-cp313-cp313-win_amd64.whl",
+    "37425bc9175607b0268f493d79a292c39f9d001a357bebb6b88fdfaff13f6448"
+  ],
+  "arm64.zip": [
+    "https://www.python.org/ftp/python/3.13.12/python-3.13.12-embed-arm64.zip",
+    "b034042d46e20de57dab22de1813d56bde286899d9d9991255a7c0e1f7efbfa0"
+  ],
+  "arm64.nuget": [
+    "https://api.nuget.org/v3-flatcontainer/pythonarm64/3.13.12/pythonarm64.3.13.12.nupkg",
+    "ca94cc92d65d0c70a5d21508e60170ba2cee5db06ec0a34538f119b7c677758c"
+  ],
+  "arm64-numpy.whl": [
+    "https://files.pythonhosted.org/packages/ba/d8/11490cddd564eb4de97b4579ef6bfe6a736cc07e94c1598590ae25415e01/numpy-2.4.4-cp313-cp313-win_arm64.whl",
+    "ef4059d6e5152fa1a39f888e344c73fdc926e1b2dd58c771d67b0acfbf2aa67d"
+  ],
+  "arm64-scipy.whl": [
+    "https://files.pythonhosted.org/packages/2a/fd/3be73c564e2a01e690e19cc618811540ba5354c67c8680dce3281123fb79/scipy-1.17.1-cp313-cp313-win_arm64.whl",
+    "5cf36e801231b6a2059bf354720274b7558746f3b1a4efb43fcf557ccd484a87"
+  ]
+}
