@@ -188,7 +188,7 @@ class GPU:
             self.buffers = [new('MemObject', self.context, 1, size, None, method='Buffer') for size in sizes]
             if extended:
                 self.kernels = {name: new('Kernel', prog, name.encode())
-                                for name in ('laser', 'shield', 'react', 'spectrum', 'euler', 'rays3')}
+                                for name in ('laser', 'shield', 'react', 'spectrum', 'euler', 'rays3', 'subfaces')}
                 self.scratch = [new('MemObject', self.context, 1, size, None, method='Buffer') for size in extra]
                 self.sizes = extra
         except Exception:

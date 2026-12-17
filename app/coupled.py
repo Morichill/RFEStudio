@@ -264,8 +264,15 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
             from gas_grid import Grid
             from spatial import SpatialSpectrum
             opts = config['spatial']
-            gas.grid = Grid(gas.shape, gas.spacing, opts['strength'], opts['interval'])
-            spectrum = SpatialSpectrum(config, gas.grid, ambient, gpu)
+            if 'angular' in opts:
+                from octree import Octree
+                from angular import AngularSpectrum
+                gas.local = True
+                gas.grid = Octree(gas.shape, gas.spacing, opts['angular'], opts['interval'])
+                spectrum = AngularSpectrum(config, gas.grid, ambient, gpu)
+            else:
+                gas.grid = Grid(gas.shape, gas.spacing, opts['strength'], opts['interval'])
+                spectrum = SpatialSpectrum(config, gas.grid, ambient, gpu)
         else:
             spectrum = Spectrum(config['bands'], config['nz'], nr, ambient, area, gpu)
     else:
@@ -273,6 +280,8 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
         gas.radiation = np.zeros(nr)
     evaluate = gpu.evaluate if gpu else particle_cpu.evaluate
     device = gpu.name if gpu else 'CPU · NumPy'
+    if extended and gas.local:
+        device += ' · угловой перенос и лучи AMR на CPU'
     reflected = transmitted = absorbed = removed = surplus = sink = 0.
     returned = emitted = escaped = vaporized = compression = eddy = speed = 0.
     max_temp = ambient
@@ -347,6 +356,8 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
             surface_t[rays] = temp[top]
             available[rays] = .25*np.maximum(0., energy[top])/area
             if extended:
+                if gas.local:
+                    spectrum.progress = lambda: report(99*j/len(weights), device+' · рассеяние')
                 qs, qg, out, down, up = spectrum.exchange(gas, surface_t, available, dt, sizes > 0)
             else:
                 qs, qg, out, down, up = radiation.exchange(
@@ -378,7 +389,7 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
                 gy, gx = np.gradient(surface_t.reshape(side, side), d)
             else:
                 gx, gy = tangential(surface_t.reshape(side, side), (sizes > 0).reshape(side, side), d)
-            traction = gas.pressure[:nr]
+            traction = gas.pressure[gas.grid.bottom] if extended and gas.local else gas.pressure[:nr]
             if extended and gas.grid:
                 traction = gas.grid.surface(traction, reverse=True)
             stress = np.column_stack((flow['slope']*gx.ravel(), flow['slope']*gy.ravel(),

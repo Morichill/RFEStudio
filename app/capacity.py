@@ -66,6 +66,13 @@ def estimate(kind,d,nbytes=0):
                         bands = len(bins(grid3d, controls['side']**2))
                         ram += 16*MiB + voxels*(bands*192+1024)
                         disk += 2*MiB
+                        spatial = grid3d['spatial']
+                        if 'angular' in spatial:
+                            from spatial import angular_limit
+                            leaves = angular_limit(spatial, voxels)
+                            angles = spatial['angular']['directions']
+                            ram += 32*MiB + leaves*(8192+angles*(512+bands*96)+bands*224)
+                            disk += 8*MiB + leaves*2048
                     disk += 8*MiB + voxels*512
                 disk += 48*MiB
             elif options.get('effects'):

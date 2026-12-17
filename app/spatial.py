@@ -10,6 +10,42 @@ OFFSETS = np.r_[np.arange(.1, 1.51, .2), 2., 3., 4., 6., 9., 14., 22., 32.]
 MAX_SAMPLES = 450000
 
 
+def spectral_rows(cfg):
+    for row in cfg['lines']:
+        yield row
+    for lower, upper, gl, gu, rate, charge, width in cfg.get('angular', {}).get('transitions', []):
+        yield [1e7/(upper-lower), width, 0., charge]
+
+
+def angular_limit(cfg, cells):
+    opt = cfg['angular']
+    if (not isinstance(opt, dict) or cfg['strength'] != 0 or type(opt.get('directions')) is not int
+            or opt['directions'] not in (8, 24) or type(opt.get('parents')) is not int
+            or not 0 <= opt['parents'] <= 1024 or type(opt.get('threshold')) not in (int, float)
+            or not 0 < opt['threshold'] <= 1 or type(opt.get('scatter')) not in (int, float)
+            or not 0 <= opt['scatter'] <= 1e8):
+        raise ValueError('AMR требует сгущение 0, лимит 0–1024, порог (0, 1], 8 или 24 направления и рассеяние 0–10⁸ м²/кг.')
+    transitions = opt.get('transitions')
+    if not isinstance(transitions, list) or len(transitions)+len(cfg['lines']) > 4:
+        raise ValueError('Допускается до четырёх линий вместе с переходами.')
+    weights, pairs = {}, set()
+    for row in transitions:
+        if (not isinstance(row, list) or len(row) != 7 or
+                any(type(x) not in (int, float) or not 0 <= x <= 1e15 for x in row)):
+            raise ValueError('Переход требует два уровня в см⁻¹, два веса, A в с⁻¹, заряд и ширину в нм.')
+        lo, hi, gl, gu, rate, z, width = row
+        if (not 100 <= hi-lo <= 1e7 or hi > 1e8 or z not in (0, 1, 2, 3)
+                or not rate > 0 or (z, lo, hi) in pairs):
+            raise ValueError('Проверьте уровни, заряд, вероятность и повторы переходов.')
+        pairs.add((z, lo, hi))
+        for energy, g in ((lo, gl), (hi, gu)):
+            if not 1 <= g <= 1000 or int(g) != g or weights.setdefault((z, energy), g) != g:
+                raise ValueError('Вес одного уровня должен быть одинаковым целым числом от 1 до 1000.')
+    if any((z, 0.) not in weights for z, _ in weights):
+        raise ValueError('Для каждого заряда включите переход с основного уровня 0 см⁻¹.')
+    return cells+7*min(opt['parents'], cells)
+
+
 def bins(config, nr):
     cfg = config['spatial']
     if (not isinstance(cfg, dict) or type(cfg.get('strength')) not in (float, int)
@@ -20,7 +56,10 @@ def bins(config, nr):
     if not isinstance(lines, list) or len(lines) > 4:
         raise ValueError('Допускается до четырёх спектральных линий.')
     edges = list(np.array(config['bands'])[:-1, 0])
-    for row in lines:
+    cells = config['nz']*nr
+    if 'angular' in cfg:
+        leaves = angular_limit(cfg, cells)
+    for row in spectral_rows(cfg):
         if (not isinstance(row, list) or len(row) != 4 or any(type(v) not in (float, int) for v in row)
                 or not 1 <= row[0] <= 1e5 or not 1e-5 <= row[1] <= row[0]/64
                 or not 0 <= row[2] <= 1e10 or row[3] not in (0, 1, 2, 3)):
@@ -31,6 +70,9 @@ def bins(config, nr):
         raise ValueError('Границы спектральных интервалов слишком близки.')
     if (len(edges)+1)*config['nz']*nr > MAX_SAMPLES:
         raise ValueError('Свыше 450 000 пар ячейка–спектральный интервал. Уменьшите сетку или число линий.')
+    if 'angular' in cfg and (leaves > 8192 or
+            leaves*(len(edges)+1)*cfg['angular']['directions'] > 1200000):
+        raise ValueError('Для AMR до 8192 листьев и 1 200 000 комбинаций листа, направления и интервала. Уменьшите сетку, число линий или лимит деления.')
     return np.r_[edges, 0.]
 
 
@@ -105,7 +147,7 @@ def transfer(grid, alpha, source, emission, eps, present, gpu):
 class SpatialSpectrum(Spectrum):
     def __init__(self, cfg, grid, ambient, gpu):
         self.grid = grid
-        nr = grid.face.size
+        nr = grid.shape[1]*grid.shape[2]
         edge = bins(cfg, nr)
         self.bands = np.array(cfg['bands'], dtype=float)
         self.group = np.searchsorted(self.bands[:-1, 0], edge)
@@ -115,7 +157,7 @@ class SpatialSpectrum(Spectrum):
         self.leaks = np.zeros((3, len(edge)))
         self.lines = []
         lower = np.r_[0., edge[:-1]]
-        for lam, width, strength, charge in cfg['spatial']['lines']:
+        for lam, width, strength, charge in spectral_rows(cfg['spatial']):
             center = .5*(lower+edge)
             ids = np.flatnonzero((abs(center-lam) < 32*width) & (edge > 0))
             self.lines.append((ids, lam, width, strength, int(charge), center[ids]-lam, (edge-lower)[ids]))

@@ -67,6 +67,7 @@ class VolumePlume(KineticPlume):
         self.spacing = (d, d, self.dz)
         self.gpu = gpu
         self.grid = None
+        self.local = False
         n = self.nr*nz
         super().__init__(cfg, n, wavelength, np.full(n, d*d))
         self.momentum = np.zeros((n, 3))
@@ -76,6 +77,8 @@ class VolumePlume(KineticPlume):
 
     def optics(self, incident, dt):
         """Peak-density Fresnel estimate once, then attenuate from top to bottom."""
+        if self.local:
+            return self.grid.optics(self, incident, dt)
         if self.grid:
             original = incident
             incident = self.grid.surface(incident)
@@ -136,7 +139,10 @@ class VolumePlume(KineticPlume):
             inv = np.sum(np.max(np.abs(v)+sound[:, None], axis=0)/smallest)
             step = min(left, .42/max(inv, 1.))
             self.substeps += 1
-            if self.gpu:
+            if self.local:
+                u, lost = self.grid.transport(u, v, pressure, sound, step, self.gpu)
+                escaped_energy = lost[7]
+            elif self.gpu:
                 result = self.gpu.run('euler', len(u), [self.shape[2], self.nz, step],
                                       [*widths, u], 15*len(u)).reshape(-1, 15)
                 u = result[:, :10]
@@ -172,7 +178,7 @@ class VolumePlume(KineticPlume):
     def step(self, vapor, carried, dt):
         if not (vapor.any() or self.mass.any()):
             return
-        face = slice(0, self.nr)
+        face = self.grid.bottom if self.local else slice(0, self.nr)
         self.supplied += vapor.sum()
         if self.grid:
             vapor = self.grid.surface(vapor)
@@ -212,9 +218,12 @@ class VolumePlume(KineticPlume):
 
     def sample(self, time):
         super().sample(time)
-        profile = (self.mass*self.area).reshape(self.nz, self.nr).sum(axis=1)
+        profile = self.mass*self.area
+        if self.local:
+            profile = np.bincount(self.grid.parent, weights=profile, minlength=self.grid.parents)
+        profile = profile.reshape(self.nz, self.nr).sum(axis=1)
         z = np.searchsorted(profile.cumsum(), .99*profile.sum())+1 if profile.any() else 0
-        self.log[-1][-1] = float((self.grid.edges[2][z] if self.grid else z*self.dz)*1e6)
+        self.log[-1][-1] = float((self.grid.edges[2][z] if self.grid and not self.local else z*self.dz)*1e6)
 
     def results(self, area):
         r = super().results(self.area)
