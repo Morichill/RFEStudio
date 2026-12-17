@@ -1,4 +1,5 @@
 import {$,esc,num,chart,legend,csv,table} from './common.js'
+import {sprayPanel,showSpray} from './spray.js'
 import {fieldSummary,renderFields} from './deposition.js'
 
 const fmt=v=>Math.abs(v)>0&&(Math.abs(v)<.001||Math.abs(v)>=1e5)?v.toExponential(3):num(v,4)
@@ -30,28 +31,53 @@ const advanced={
   ['collision_Hz','Частота столкновений, с⁻¹',1e14,1e6,1e18],['length_nm','Начальная высота, нм',500,.1,1e7],
   ['heat_fraction','Доля энергии пара в факеле',.1,0,1]]]
 }
+const extensions={
+ flow:['sph','3D · SPH и турбулентность LES',[
+  ['spacing_nm','Шаг частиц, нм',800,.01,1e6],['sph_sound','Скорость звука SPH, м/с',3800,10,1e5],
+  ['span_ns','Интервал 3D, нс',12,1e-6,1e6],['cs','Коэффициент Смагоринского · 0 выкл.',.15,0,.4],
+  ['lift','Добавочная скорость вверх, м/с',0,0,1e4],['spot_um','Радиус возмущения, мкм',3,1e-5,1e5],
+  ['offset_um','Смещение по x, мкм',1.5,-1e5,1e5]],
+  'Отдельный 3D-расчёт от максимума поверхностного расплава. Добавочная скорость задаёт внешний импульс. При нуле берутся только скорости из расчёта r, z.'],
+ plasma:['kinetic','Неравновесная плазма · 0…+3',[
+  ['second_eV','Вторая ионизация, эВ',16,.1,1000],['third_eV','Третья ионизация, эВ',32,.1,1000],
+  ['impact','Коэффициент ионизации, м³/с',1e-15,0,1e-10],['recombine','Коэффициент рекомбинации, м³/с',1e-19,0,1e-10],
+  ['exchange_ps','Обмен энергией, пс',100,.0001,1e9],['seed_pct','Первичная ионизация пара, %',.1,0,100]],
+  'Четыре зарядовых состояния и две температуры. Коэффициенты скоростей требуют калибровки. При нулевой затравке нет электронного удара.'],
+ spall:['repeat','Многократный откол',[
+  ['limit','Максимум разрывов на кольцо',5,2,32],['delay_ps','Пауза между разрывами, пс',70,0,1e9]],
+  'Отдельное событие при новом превышении прочности. Журнал содержит время и массу каждого фрагмента.']
+}
 function acousticParams(i){
  return i?[...mechanisms.spall[2],['bond_MPa','Прочность контакта, МПа',100,1e-6,1e6]]:mechanisms.spall[2]
 }
 function effectForm(key,layers,values,val){
  function group(params,old,suffix=''){
-  return `<div class="ls-params">${params.map(([id,label,,lo,hi])=>val(id+suffix,label,old?.[id]??'',lo,hi)).join('')}</div>`
+  return `<div class="ls-params">${params.map(([id,label,,lo,hi])=>val(id+suffix,label,old?.[id]??'',lo,hi,id==='limit'?1:'any')).join('')}</div>`
  }
- if(key==='spall'&&layers.length>1)return layers.map((layer,i)=>
-  `<h3>${i+1}. ${esc(layer.name)}</h3>${group(acousticParams(i),values?.layers?.[i],'-'+i)}`).join('')
- if(!advanced[key])return group(mechanisms[key][2],values)
+ const [id,label,extra,note]=extensions[key]
+ const extraPanel=`<fieldset id="ls-${id}-params">${group(extra,key==='spall'?values?.repeat:values)}<small>${note}</small></fieldset>`
+ if(key==='spall'){
+  const body=layers.length>1?layers.map((layer,i)=>
+   `<h3>${i+1}. ${esc(layer.name)}</h3>${group(acousticParams(i),values?.layers?.[i],'-'+i)}`).join(''):group(mechanisms[key][2],values)
+  return body+`<label class="ls-effect"><input id="ls-repeat" type="checkbox" ${values?.repeat?'checked':''}>${label}</label>`+extraPanel
+ }
  const [mode,simple,full,params]=advanced[key]
  return `<label>Модель<select id="ls-${key}-model"><option value="">${simple}</option>
-  <option value="${mode}" ${values?.model===mode?'selected':''}>${full}</option></select></label>
+  <option value="${mode}" ${values?.model===mode?'selected':''}>${full}</option>
+  <option value="${id}" ${values?.model===id?'selected':''}>${label}</option></select></label>
   ${group(mechanisms[key][2],values)}
   <fieldset id="ls-${key}-advanced">${group(params,values)}
-  <small>${key==='flow'?'Давление динамического факела добавляется автоматически. При его использовании оставьте скорость отдачи нулевой, если нет отдельного источника импульса.':'Однородный факел над каждым кольцом. Одна эффективная компонента, локальное тепловое равновесие.'}</small></fieldset>`
+  <small id="ls-${key}-note">${key==='flow'?'Давление динамического факела добавляется автоматически. При его использовании оставьте скорость отдачи нулевой, если нет отдельного источника импульса.':'Однородный факел над каждым кольцом. Одна эффективная компонента, локальное тепловое равновесие.'}</small></fieldset>${extraPanel}`
 }
 export function toggleEffects(){
  for(const key of Object.keys(mechanisms)){
   const panel=$('ls-'+key+'-params')
   panel.hidden=panel.disabled=!$('ls-'+key).checked
+  const id=extensions[key][0], more=$('ls-'+id+'-params')
+  const on=key==='spall'?$('ls-repeat').checked:$('ls-'+key+'-model').value===id
+  more.hidden=more.disabled=!on
   if(advanced[key]){
+   $('ls-'+key+'-note').hidden=key==='plasma'&&on
    const child=$('ls-'+key+'-advanced')
    child.hidden=child.disabled=!$('ls-'+key+'-model').value
   }
@@ -64,11 +90,14 @@ export function readEffects(read,layers){
   if(!$('ls-'+key).checked)continue
   if(key==='spall'&&layers.length>1){
    result.spall={layers:layers.map((_,i)=>values(acousticParams(i),'-'+i))}
-   continue
+  }else result[key]=values(params)
+  if(key==='spall'){
+   if($('ls-repeat').checked)result.spall.repeat=values(extensions.spall[2])
+  }else{
+   const model=$('ls-'+key+'-model').value
+   if(model)Object.assign(result[key],{model},values(advanced[key][3]))
+   if(model===extensions[key][0])Object.assign(result[key],values(extensions[key][2]))
   }
-  result[key]=values(params)
-  if(advanced[key]&&$('ls-'+key+'-model').value)
-   Object.assign(result[key],{model:advanced[key][0]},values(advanced[key][3]))
  }
  return result
 }
@@ -106,6 +135,7 @@ export function fillProcess(layers){
   if(key==='spall'&&layers.length>1)layers.forEach((_,i)=>fill(acousticParams(i),'-'+i))
   else fill(params)
   if(advanced[key])fill(advanced[key][3])
+  fill(extensions[key][2])
  }
  layers.forEach((_,i)=>fields.forEach(([key,,example])=>{
   const element=$('ls-p-'+key+i)
@@ -129,11 +159,19 @@ function effectPlots(data){
  if(enabled('plasma'))plots.push(series('Доля энергии в факеле, %',9,'Экранировано'))
  const {plume,melt,stack}=data.effects||{}
  if(melt)plots.push(['Скорость расплава, м/с',melt.history,['Максимум'],'нс'])
- if(plume)for(const [i,name] of ['Температура факела, К','Электроны, м⁻³','Ионизация, %','Скорость факела, м/с','Давление факела, МПа','Высота факела, мкм'].entries())
+ if(plume)for(const [i,name] of [plume.kinetic?'Температура электронов, К':'Температура факела, К','Электроны, м⁻³','Ионизация, %','Скорость факела, м/с','Давление факела, МПа','Высота факела, мкм'].entries())
   plots.push([name,plume.history.map(r=>[r[0],r[i+1]]),['Максимум'],'нс'])
  if(stack)stack.bonds.forEach(({upper_layer:l,strength_MPa:limit},i)=>{
   plots.push([`Контакт ${l}–${l+1}, МПа`,data.profile.map((r,j)=>[r[0],stack.bond_peak_MPa[j][i],limit]),['Растяжение','Прочность'],'мкм'])
  })
+ if(stack?.events)plots.push(['Отколы по радиусу',data.profile.map((r,i)=>[r[0],stack.counts[i]]),['События'],'мкм'])
+ if(plume?.kinetic){
+  const h=plume.kinetic.history
+  plots.push(['Температуры плазмы, К',h.map((r,i)=>[r[0],plume.history[i][1],r[1]]),['Электроны','Тяжёлые частицы'],'нс'],
+   ['Средний заряд',h.map(r=>[r[0],r[2]]),['Пик по кольцам'],'нс'],
+   ['Состав факела, %',h.map(r=>[r[0],r[3],r[4]]),['Нейтральные','+1'],'нс'],
+   ['Многозарядные ионы, %',h.map(r=>[r[0],r[5],r[6]]),['+2','+3'],'нс'])
+ }
  return plots
 }
 function effectStats(e){
@@ -145,8 +183,10 @@ function effectStats(e){
  if(e.melt)items.push(['Скорость расплава',e.melt.speed_m_s,'м/с'],['Модуль давления',e.melt.pressure_MPa,'МПа'])
  if(e.plume){
   const peak=i=>Math.max(...e.plume.peaks.map(row=>row[i]))
-  items.push(['Факел',peak(0),'К'],['Электроны',peak(1),'м⁻³'],['Ионизация',peak(2),'%'])
+  items.push([e.plume.kinetic?'Электроны · T':'Факел',peak(0),'К'],['Электроны',peak(1),'м⁻³'],['Ионизация',peak(2),'%'])
  }
+ if(e.plume?.kinetic)items.push(['Пик среднего заряда',Math.max(...e.plume.kinetic.mean_peak),''])
+ if(e.stack?.events)items.push(['Разрывы в кольцах',e.stack.events.length,''],['Максимум в кольце',Math.max(...e.stack.counts),''])
  const bonds=e.stack?.bonds.length?table(['Контакт','Пик, МПа','Порог, МПа','Отслоилось, мкм²'],e.stack.bonds.map(b=>
   [b.upper_layer+'–'+(b.upper_layer+1),fmt(b.peak_MPa),fmt(b.strength_MPa),fmt(b.detached_um2)])):''
  return cards(items)+bonds+`<p>Выемка ${fmt(e.excavated_um3)} мкм³ · Невязка массы ${fmt(e.mass_error*100)} %</p>`
@@ -159,7 +199,9 @@ export function results(data){
   cards([['Пик температуры',data.peak_K,'К'],['Расплав',data.melt_nm,'нм'],['Глубина кратера',data.crater_nm,'нм'],['Удалено',data.mass_pg,'пг']])
  const status=mc?`<p>${data.runs.length} серий · ${data.met?'Допуск достигнут':data.tolerance_pp?'Допуск не достигнут':'Фиксированный объём'} · Совместное покрытие 95 % · ${data.empty} ячеек без событий</p>`:
   `<p>${data.effects?"Объём уноса":"Объём кратера"} <b>${fmt(data.volume_um3)} мкм³</b> · Кристаллизовалось до <b>${fmt(data.regrown_nm)} нм</b> · Расплав до <b>${fmt(data.liquid_ns)} нс</b></p>`
- return `<h3>${mc?'Статистическая сходимость карты':(data.effects?'Лазерная обработка поверхности':'Нелинейное поглощение и тепловая абляция')}</h3>${stats}${effectStats(data.effects)}${status}<div class="row"><select aria-label="График" id="ls-graph">${options.map(t=>'<option>'+t+'</option>').join('')}</select>
+ return `<h3>${mc?'Статистическая сходимость карты':(data.effects?'Лазерная обработка поверхности':'Нелинейное поглощение и тепловая абляция')}</h3>${stats}${effectStats(data.effects)}${status}
+ ${sprayPanel(data.effects?.spray)}
+ ${data.effects?.stack?.events?'<button style="margin-bottom:10px" type="button" id="ls-events">Журнал отколов CSV</button>':''}<div class="row"><select aria-label="График" id="ls-graph">${options.map(t=>'<option>'+t+'</option>').join('')}</select>
  <button id="ls-csv" type="button">${mc?'Сходимость':'Профиль'} CSV</button>${data.effects?.plume||data.effects?.melt?'<button type="button" id="ls-dynamic-csv">Динамика CSV</button>':''}</div>
  <div id="ls-history"></div><div id="ls-values"></div>
  ${fieldSummary(data)}
@@ -185,12 +227,15 @@ export function drawResults(data){
   csv('convergence',['N','A_pct','A_error_pp','cell_error_pp','relative_SE'],data.curves):
   csv('crater',['r_um','depth_nm','max_melt_nm','regrown_nm','liquid_ns',...(data.effects?['evaporated_nm','spalled_nm','flow_gain_nm','tension_MPa','screened_pct']:[])],data.profile)
  const {plume,melt,stack}=data.effects||{}
+ showSpray(data.effects?.spray)
+ if(stack?.events)$('ls-events').onclick=()=>csv('spalls',['ring','r_um','number','time_ns','plane_cell','bond','thickness_nm','mass_pg','tension_MPa'],
+  stack.events.map(d=>[d.ring+1,data.profile[d.ring][0],d.number,d.time_ns,d.plane,d.bond,d.thickness_nm,d.mass_pg,d.tension_MPa]))
  if(melt||plume)$('ls-dynamic-csv').onclick=()=>csv('dynamics',
-  ['time_ns',...(plume?['gas_K','ne_m3','ion_pct','front_m_s','gas_MPa','height_um']:[]),...(melt?['melt_m_s']:[])],
-  (plume||melt).history.map((r,i)=>[...r,...(plume&&melt?[melt.history[i][1]]:[])]))
+  ['time_ns',...(plume?[plume.kinetic?'Te_K':'gas_K','ne_m3','ion_pct','front_m_s','gas_MPa','height_um']:[]),...(melt?['melt_m_s']:[]),...(plume?.kinetic?['Th_K','max_mean_charge','neutral_pct','ion1_pct','ion2_pct','ion3_pct']:[])],
+  (plume||melt).history.map((r,i)=>[...r,...(plume&&melt?[melt.history[i][1]]:[]),...(plume?.kinetic?.history[i].slice(1)||[])]))
  if(stack)$('ls-csv').onclick=()=>csv('crater',
   ['r_um','depth_nm','max_melt_nm','regrown_nm','liquid_ns','evaporated_nm','spalled_nm','flow_gain_nm','tension_MPa','screened_pct',
-   'cut_ns','plane_cell',...stack.bonds.map(b=>'bond_'+b.upper_layer+'_MPa')],
+   ...(stack.events?['last_cut_ns','last_plane_cell']:['cut_ns','plane_cell']),...stack.bonds.map(b=>'bond_'+b.upper_layer+'_MPa')],
   data.profile.map((r,i)=>[...r,stack.cut_ns[i],stack.plane_cell[i],...stack.bond_peak_MPa[i]]))
  function draw(){
   const index=$('ls-graph').selectedIndex
