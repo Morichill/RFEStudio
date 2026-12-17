@@ -49,8 +49,39 @@ def reproduce(name, key):
             print(warning)
 
 
+def spray_demo():
+    base = ROOT/'media'
+    record = json.loads((base/'spray-inputs.json').read_text(encoding='utf-8'))
+    options = record['options']
+    project = dict(record['project'], wavelengths=[options['laser']['wavelength']])
+    spec, _ = optics.spec(project, {})
+    def check(name, rows):
+        with (base/f'{name}.csv').open(encoding='utf-8-sig', newline='') as handle:
+            reference = np.loadtxt(handle, delimiter=';', skiprows=1, ndmin=2)
+        np.testing.assert_allclose(rows, reference, rtol=1e-6, atol=1e-8)
+        print(f'{name}: {len(rows)} matching rows')
+    for velocity, spacing in [(380, 800), (0, 800), (380, 720)]:
+        options['effects']['flow'].update(lift=velocity, spacing_nm=spacing)
+        result = studies.run(record['kind'], spec, options, lambda *_: None)
+        effects = result['effects']
+        cloud = effects['spray']
+        print('Added velocity (m/s), spacing (nm), drops, mass (pg):', velocity, spacing,
+              len(cloud['drops']), cloud['frames'][-1]['detached_pg'])
+        if (velocity, spacing) != (380, 800):
+            continue
+        check('drops', [[d['id'], d['particles'], d['mass_pg'], d['diameter_um'],
+                         *d['xyz_um'], *d['velocity']] for d in cloud['drops']])
+        check('spalls', [[d['ring']+1, result['profile'][d['ring']][0], d['number'], d['time_ns'],
+                          d['plane'], d['bond'], d['thickness_nm'], d['mass_pg'], d['tension_MPa']]
+                         for d in effects['stack']['events']])
+        gas = effects['plume']
+        check('spray-time', np.column_stack((gas['history'], np.array(effects['melt']['history'])[:, 1],
+                                             np.array(gas['kinetic']['history'])[:, 1:])))
+
+
 if __name__ == '__main__':
     reproduce('convergence', 'curves')
     reproduce('crater', 'profile')
     reproduce('surface', 'profile')
     reproduce('dynamic', 'profile')
+    spray_demo()
