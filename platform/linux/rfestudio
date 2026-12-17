@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+base=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+export OPTICS_HOME="${OPTICS_HOME:-${XDG_STATE_HOME:-$HOME/.local/state}/rfestudio}"
+export MPLBACKEND=Agg OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
+unset PYTHONPATH PYTHONHOME
+export LD_LIBRARY_PATH="$base/python/lib:$base/python/lib/mpich"
+exec "$base/python/bin/python3.13" -E -s -B -X utf8 "$base/app/linux_desktop.py" "$@"
