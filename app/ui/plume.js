@@ -7,6 +7,7 @@ export function plumePanel(data){
  const {volume:v,spectrum:s}=data.plasma
  if(!v)return ''
  const cr=data.plasma.kinetic?.excitation
+ const ph=cr?.photons
  const levels=s.lines?.filter(l=>l.transition)||[]
  const max=Math.max(...s.bands.map(r=>r[6]),1e-99)
  return `<section id="plume-view">
@@ -22,8 +23,11 @@ export function plumePanel(data){
  ${v.grid?`<p>Перестроений сетки · ${v.grid.history.length}. Уход излучения в пДж по осям x, y, z · ${s.leakage_uJ.map(x=>fmt(x*1e6)).join(' / ')}. Интервалов спектра · ${s.bins}.</p>
  <button type="button" id="pl-grid-csv">Сетка CSV</button>`:''}
  ${v.grid?.amr?`<p>AMR · ${v.grid.amr.parents} базовых ячеек → <b>${v.grid.amr.leaves} активных</b> · делений ${v.grid.amr.divisions??v.grid.amr.split.length} · глубина до ${v.grid.amr.depth||1}. Направлений · ${s.angular.directions} (${s.angular.backend||'CPU'}). Рассеяние · ${fmt(s.angular.scatter)} м²/кг · g = ${s.angular.g??0}. До ${s.angular.max_hops} проходов.</p>`:''}
- ${cr?`<h3>Неравновесные уровни · CR</h3>
+ ${cr?`<h3>Неравновесные уровни · CR · ${cr.backend}</h3>
  <p>Энергия возбуждения в газе · ${fmt(cr.remaining_pJ)} пДж. Случаев расхода свыше 95 % энергии электронов · ${cr.limited}. Случаев инверсии · ${cr.inverted}.</p>
+ ${ph?`<p>Фотоионизации из Z = 0, 1, 2 · ${ph.ionized.map(fmt).join(' / ')} шт. Энергия фотоэлектронов · ${fmt(ph.electron_pJ)} пДж. Ограничений при насыщении · ${ph.limited}.</p>
+ ${table(['λ, нм','Накачка, шт.','Макс. добавка Штарка, нм'],levels.map((l,j)=>[num(l.center_nm,6),fmt(ph.pumped[j]),fmt(ph.stark_nm[j])]))}
+ <button type="button" id="pl-photo-csv">Фото CSV</button>`:''}
  <div class="row"><select id="pl-cr-level" aria-label="История возбуждения"><option>Энергия возбуждения, пДж</option>${cr.levels.map(([z,e])=>'<option>Заряд '+z+' · '+e+' см⁻¹, шт.</option>').join('')}</select>
  <button type="button" id="pl-cr-csv" style="flex:none">Кинетика CSV</button></div>
  <div id="pl-cr-chart" style="height:180px"></div><div id="pl-cr-value" class="ls-stats"></div>`:''}
@@ -55,6 +59,8 @@ export function showPlume({volume:v,spectrum:s,kinetic}){
  const canvas=$('pl-map'),ctx=canvas.getContext('2d'),plane=$('pl-plane'),field=$('pl-field'),slice=$('pl-slice')
  const cr=kinetic?.excitation
  if(cr){
+  const ph=cr.photons
+  if(ph)$('pl-photo-csv').onclick=()=>csv('photons',['time_ns','photoelectron_pJ','ionized_Z0','ionized_Z1','ionized_Z2',...ph.pumped.map((_,i)=>'pumped_'+(i+1)),...ph.stark_nm.map((_,i)=>'peak_stark_nm_'+(i+1))],ph.history)
   const level=$('pl-cr-level')
   level.onchange=()=>{
    const i=level.selectedIndex+1

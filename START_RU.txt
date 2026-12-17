@@ -46,7 +46,10 @@
 светом и линий включите «Адаптивная сетка, перенос света по x, y, z
 и линии». Для локальной сетки AMR, рассеяния и переходов включите
 дополнительную отметку. До трёх уровней AMR, направленное рассеяние
-и кинетика уровней описаны в docs/MultilevelPlume.md. См. AngularPlume.md, AdaptivePlume.md,
+и кинетика уровней описаны в docs/MultilevelPlume.md. Для фотоионизации,
+радиационной накачки, таблицы CR и уширения Штарка откройте
+docs/PhotoPlume.md. На GPU OpenCL FP64 доступен расчёт уровней CR.
+См. AngularPlume.md, AdaptivePlume.md,
 LaserCoupled.md и VolumePlume.md.
 
 ОБНОВЛЕНИЕ И УДАЛЕНИЕ
