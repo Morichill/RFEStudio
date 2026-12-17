@@ -326,7 +326,7 @@ async function stopStudy(){
 }
 async function study(kind,project,options,report=()=>{}){
  if(busy||studyJob)throw Error('Дождитесь завершения предыдущего расчёта.')
- if(deviceChoice()==='GPU'&&!window.confirm('В этом разделе используется процессор. Запустить расчёт на CPU? Для обычного спектра останется выбран GPU.'))throw Error('Расчёт отменён.')
+ if(deviceChoice()==='GPU'&&!options?.coupled&&!window.confirm('В этом разделе используется процессор. Запустить расчёт на CPU? Для обычного спектра останется выбран GPU.'))throw Error('Расчёт отменён.')
  validate(project)
  if(project.count>1&&project.hi<=project.lo)throw Error('Верхняя граница спектра должна быть больше нижней.')
  const job=studyJob={kind,stopping:false}

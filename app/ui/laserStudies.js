@@ -5,6 +5,20 @@ import {$,esc,num,dialog,download,table,chart} from './common.js'
 export function laserReferences(){
  dialog('Библиотека моделей · лазерное воздействие',`
   <article class="ls-doc">
+   <h3>Связанный 3D · теплоперенос и затвердевание</h3>
+   <p>С первого шага частицы SPH несут массу, энтальпию и носители. Соседние частицы обмениваются теплом попарно при гармонической теплопроводности. На плато T плавления энергия меняет жидкую долю. При охлаждении скорость гасится, твёрдые частицы фиксируются и продолжают проводить тепло. Доля повторной кристаллизации релаксирует с заданным временем.</p>
+   <a target="_blank" rel="noopener" href="https://doi.org/10.1080/10407790.2017.1293972">Теплопроводность и изменение фазы в SPH</a>
+   <a target="_blank" rel="noopener" href="https://www.sciencedirect.com/science/article/pii/S0898122118306175">Лазерное плавление сплава методом SPH</a>
+   <h3>Подвижная поверхность и факел</h3>
+   <p>На каждом шаге лучи вдоль −z проходят через частицы в порядке текущих координат. Унос массы питает факел с четырьмя зарядами. Давление, экранирование и обратное излучение факела меняют движение и нагрев поверхности. Бокового переноса газа и акустического откола в этом режиме нет.</p>
+   <a target="_blank" rel="noopener" href="https://volkov.eng.ua.edu/Publications/2019-ASME-IMECE-Shah.pdf">Оптические лучи и частицы SPH</a>
+   <a target="_blank" rel="noopener" href="https://doi.org/10.7498/aps.75.20251464">Радиационный перенос при лазерной абляции</a>
+   <h3>Перенос излучения · серое приближение</h3>
+   <p>По шесть направлений вверх и вниз. Пропускание факела exp(−κM/μ), где κ в м²/кг, M в кг/м², μ — косинус угла. Источник определяется температурой тяжёлых частиц. Диффузная непрозрачная поверхность испускает и поглощает с коэффициентом ε. Учитываются отражение, возврат в газ и уход наружу. Спектральные линии, рассеяние и боковой обмен между столбцами не разрешаются.</p>
+   <a target="_blank" rel="noopener" href="https://www.sciencedirect.com/science/article/pii/S002240739900237X">Дискретные ординаты в тепловой плазме</a>
+   <h3>GPU · парные взаимодействия</h3>
+   <p>OpenCL FP64 вычисляет градиенты скорости, вязкость LES, силы и потоки тепла по соседям в 27 ячейках. Выбор GPU отдельный. Нужен системный драйвер. Для проверки повторите опыт на CPU и сравните температуры, скорости, массу и баланс энергии при том же шаге.</p>
+   <a target="_blank" rel="noopener" href="https://doi.org/10.1016/j.cpc.2017.12.014">Поиск соседей на GPU</a>
    <h3>Сходимость пространственного Монте-Карло</h3>
    <p>Каждая серия получает отдельный поток. Для A, R, T, U и каждой ячейки берутся точные биномиальные границы Клоппера — Пирсона с поправкой Бонферрони на все ячейки и запланированные проверки. В верхнюю оценку добавлен остаток U. Допуск измеряется в процентных пунктах падающей энергии. При нуле событий верхняя граница остаётся положительной.</p>
    <a target="_blank" rel="noopener" href="https://doi.org/10.1093/biomet/26.4.404">Clopper и Pearson · доверительные границы, 1934</a>
@@ -113,9 +127,9 @@ export function experiment(env,cfg,physics){
  const layers=project.layers, avg=cfg.mode==='average'
  dialog('Лазер · дополнительные расчёты',`
  <div class="ls-doc">
- <p>${esc(project.name)} · ${esc(cfg.wavelength)} нм · ${esc(cfg.duration)} нс · CPU</p>
+ <p>${esc(project.name)} · ${esc(cfg.wavelength)} нм · ${esc(cfg.duration)} нс · <span id="ls-device-label">CPU</span></p>
  <form id="ls-form"><fieldset id="ls-options">
- <label>Метод<select id="ls-kind"><option value="photons">Монте-Карло · перенос фотонов</option><option value="convergence">Сходимость · Монте-Карло</option><option value="processing">Нелинейная оптика, плавление и кратер</option><option value="pulse_train">Нагрев серией импульсов</option><option value="ttm">Две температуры · оптика TMM</option></select></label>
+ <label>Метод<select id="ls-kind"><option value="photons">Монте-Карло · перенос фотонов</option><option value="convergence">Сходимость · Монте-Карло</option><option value="processing">Нелинейная оптика, плавление и кратер</option><option value="coupled">Связанный 3D · расплав, плазма и излучение</option><option value="pulse_train">Нагрев серией импульсов</option><option value="ttm">Две температуры · оптика TMM</option></select></label>
  <fieldset id="ls-map-settings"><div class="pair">
  ${val('radius','Радиус карты, доли радиуса пучка',saved.mapRadius??3,.25,20)}
  <label id="ls-heat-label">Нагрев по карте<select id="ls-heat"><option value="none">Только карта</option><option value="single">Одна температура</option><option value="two">Электроны и решётка</option></select></label>
@@ -161,7 +175,7 @@ export function experiment(env,cfg,physics){
  let busy=false
  $('ls-rate').readOnly=avg
  if(saved.generator)rng.value=saved.generator
- if(['pulse_train','ttm','processing','convergence'].includes(saved.kind))select.value=saved.kind
+ if(['pulse_train','ttm','processing','coupled','convergence'].includes(saved.kind))select.value=saved.kind
  if(saved.thermal)$('ls-heat').value=saved.thermal
  $('ls-synthetic').onclick=()=>{fillProcess(layers);reset()}
  $('ls-demo').onclick=()=>{
@@ -173,7 +187,8 @@ export function experiment(env,cfg,physics){
  }
  function reset(){
   if(busy)return
-  const mc=select.value==='photons',analysis=select.value==='convergence',process=select.value==='processing'
+  const mc=select.value==='photons',analysis=select.value==='convergence',process=['processing','coupled'].includes(select.value)
+  $('ls-device-label').textContent=select.value==='coupled'?$('ls-device').value:'CPU'
   toggleEffects()
   $('ls-material').hidden=$('ls-material').disabled=!process
   $('ls-convergence').hidden=$('ls-convergence').disabled=!analysis
@@ -195,7 +210,7 @@ export function experiment(env,cfg,physics){
   e.preventDefault()
   if(busy)return
   reset()
-  const kind=select.value, mc=['photons','convergence'].includes(kind), laser={...cfg}
+  const linked=select.value==='coupled', kind=linked?'processing':select.value, mc=['photons','convergence'].includes(kind), laser={...cfg}
   const batches=read('batches'), tolerance=read('tol'), process=readProcess(layers,read), shield=read('shield')
   const medium=layers.map((l,i)=>({name:l.name,mus:read('s'+i),g:read('g'+i)}))
   const histories=read('n'),pulses=read('count'),rate=read('rate'),generator=rng.value
@@ -205,9 +220,10 @@ export function experiment(env,cfg,physics){
   if(kind==='pulse_train')laser.rate=rate
   const effects=readEffects(read,layers)
   const options=kind==='processing'?{laser,process,shield,effects}:mc?{laser,medium:medium.map(({mus,g})=>({mus,g})),histories,generator,seed:generator==='system'?'':$('ls-seed').value}:kind==='ttm'?{laser}:{laser,physics,pulses}
+  if(linked)options.coupled={side:read('side'),epsilon:read('epsilon'),grey:read('grey'),device:$('ls-device').value,adapter:read('adapter')}
   if(kind==='convergence')Object.assign(options,{batches,tolerance,mapRadius})
   if(['photons','ttm'].includes(kind))Object.assign(options,{thermal,mapRadius,...(thermal==='two'?{ttm}:thermal==='single'?{physics}:{})})
-  env.saveSettings({...cfg,experiment:{kind,batches,tolerance,process,shield,effects,thermal:$('ls-heat').value,ttm,mapRadius,generator,medium,histories,pulses,rate,wavelength:cfg.wavelength}})
+  env.saveSettings({...cfg,experiment:{kind:select.value,coupled:options.coupled,batches,tolerance,process,shield,effects,thermal:$('ls-heat').value,ttm,mapRadius,generator,medium,histories,pulses,rate,wavelength:cfg.wavelength}})
   busy=true;$('ls-options').disabled=$('ls-go').disabled=true;$('ls-stop').disabled=false
   const update=(p,label)=>status.textContent=label+' · '+Math.round(p)+' %'
   try{

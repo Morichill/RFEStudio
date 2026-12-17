@@ -69,7 +69,32 @@ function effectForm(key,layers,values,val){
   <fieldset id="ls-${key}-advanced">${group(params,values)}
   <small id="ls-${key}-note">${key==='flow'?'Давление динамического факела добавляется автоматически. При его использовании оставьте скорость отдачи нулевой, если нет отдельного источника импульса.':'Однородный факел над каждым кольцом. Одна эффективная компонента, локальное тепловое равновесие.'}</small></fieldset>${extraPanel}`
 }
+let previous
 export function toggleEffects(){
+ const linked=$('ls-kind').value==='coupled'
+ const block=$('ls-linked')
+ if(linked!==block.hasAttribute('data-active')){
+  block.toggleAttribute('data-active',linked)
+  const keys=['flow','plasma','spall']
+  if(linked)previous=keys.map(k=>[$('ls-'+k).checked,$('ls-'+k+'-model')?.value])
+  keys.forEach((k,i)=>{
+   const field=$('ls-'+k),model=$('ls-'+k+'-model')
+   field.checked=linked?k!=='spall':previous[i][0]
+   field.disabled=linked
+   if(model){
+    model.value=linked?extensions[k][0]:previous[i][1]
+    model.disabled=linked
+   }
+  })
+ }
+ block.disabled=block.hidden=!linked
+ $('ls-adapter').disabled=$('ls-device').value!=='GPU'
+ $('ls-classic-note').hidden=linked
+ $('ls-sph-params').querySelector('small').hidden=linked
+ for(const k of ['lift','spot_um','span_ns']){
+  const field=$('ls-'+k)
+  field.disabled=field.closest('label').hidden=linked
+ }
  for(const key of Object.keys(mechanisms)){
   const panel=$('ls-'+key+'-params')
   panel.hidden=panel.disabled=!$('ls-'+key).checked
@@ -96,13 +121,25 @@ export function readEffects(read,layers){
   }else{
    const model=$('ls-'+key+'-model').value
    if(model)Object.assign(result[key],{model},values(advanced[key][3]))
-   if(model===extensions[key][0])Object.assign(result[key],values(extensions[key][2]))
+   if(model===extensions[key][0])Object.assign(result[key],values(extensions[key][2].filter(([id])=>!$('ls-'+id).disabled)))
   }
  }
  return result
 }
 export function processingInputs(layers,saved,wavelength,val){
+ const c=saved.coupled||{}
  return `<fieldset id="ls-material">
+ <fieldset id="ls-linked">
+ <h3>Объёмный расчёт от начала импульса</h3>
+ <p>Выберите устройство для парных сил и переноса тепла. Лазер и факел рассчитываются на CPU. Для GPU нужен системный драйвер OpenCL с FP64. Номер с нуля среди совместимых GPU.</p>
+ <div class="ls-params">
+ <label>Устройство SPH<select id="ls-device"><option>CPU</option><option value="GPU" ${c.device==='GPU'?'selected':''}>GPU · OpenCL FP64</option></select></label>
+ ${val('adapter','Номер GPU',c.adapter??0,0,31,1)}
+ ${val('side','Частиц вдоль x и y',c.side??17,3,41,1)}
+ ${val('epsilon','Излучательная способность',c.epsilon??.6,0,1)}
+ ${val('grey','Поглощение ИК в газе, м²/кг',c.grey??2000,0,1e10)}
+ </div><small>До 4096 частиц. Шаг задаётся ниже, в гидродинамике. Смещение по x относится к пучку. Факел над каждым столбцом x, y. Акустический откол доступен отдельно в методе «Нелинейная оптика, плавление и кратер». Параметры по умолчанию условные.</small>
+ </fieldset>
  <p>Одна экспозиция, осесимметричный пучок. На входе отражение по Френелю, внутри прямой проход без интерференции. Плотность и теплоёмкость задаются здесь. Энергия и время остывания берутся из вкладки «Лазер».</p>
  <div class="row"><button type="button" id="ls-synthetic">Заполнить пустые поля</button>
  <small>Тестовые числа без привязки к веществу</small></div>
@@ -116,7 +153,7 @@ export function processingInputs(layers,saved,wavelength,val){
    <textarea rows="2" id="ls-nk${i}" placeholder="Необязательно. Одна строка на температуру при ${esc(wavelength)} нм">${esc(v.table)}</textarea></label>`
  }).join('')}
  <h3>Дополнительные механизмы</h3>
- <small>Без отметок учитывается только испарение. Для примера включите механизмы и нажмите «Заполнить пустые поля». Коэффициенты условные.</small>
+ <small id="ls-classic-note">Без отметок учитывается только испарение. Для примера включите механизмы и нажмите «Заполнить пустые поля». Коэффициенты условные.</small>
  ${Object.entries(mechanisms).map(([key,[name,note,params]])=>{
   const values=saved.wavelength===wavelength&&layers.length===saved.process?.length&&
    layers.every((l,i)=>saved.process[i]?.material===JSON.stringify(l.mat))?saved.effects?.[key]:null
@@ -135,6 +172,7 @@ export function fillProcess(layers){
   if(key==='spall'&&layers.length>1)layers.forEach((_,i)=>fill(acousticParams(i),'-'+i))
   else fill(params)
   if(advanced[key])fill(advanced[key][3])
+  if(key==='flow'&&$('ls-kind').value==='coupled'&&!$('ls-spacing_nm').value)$('ls-spacing_nm').value=2000
   fill(extensions[key][2])
  }
  layers.forEach((_,i)=>fields.forEach(([key,,example])=>{
@@ -191,7 +229,29 @@ function effectStats(e){
   [b.upper_layer+'–'+(b.upper_layer+1),fmt(b.peak_MPa),fmt(b.strength_MPa),fmt(b.detached_um2)])):''
  return cards(items)+bonds+`<p>Выемка ${fmt(e.excavated_um3)} мкм³ · Невязка массы ${fmt(e.mass_error*100)} %</p>`
 }
+const plots3D=[
+ ['Масса, пг',['Расплав','Кристаллы','Пар'],[2,3,4]],
+ ['Температура, К',['Материал','Тяжёлые частицы','Электроны'],[1,5,6]],
+ ['Излучение, мкДж',['Возврат к телу','Испущено телом','Ушло наружу'],[7,8,9]],
+ ['Скорость, м/с',['Максимум'],[10]]
+]
+function coupledView(data){
+ const last=data.history.at(-1)
+ const names={outside:'Вне квадрата',reflection:'Отражение',transmission:'Прохождение',thermal:'Энтальпия тела',carriers:'Носители',rear:'Термостат',vapor:'Пар вне факела',through:'Избыток при пробое',gas:'Факел с учётом рассеяния',radiation:'Ушедшее излучение'}
+ return `<h3>Связанный 3D · ${esc(data.device)} · ${data.steps} шагов</h3>
+ ${cards([['Пик температуры',data.peak_K,'К'],['Скорость до',data.speed_m_s,'м/с'],['Испарилось',last[4],'пг'],['Возврат излучения',last[7],'мкДж']])}
+ ${sprayPanel(data.spray)}
+ <div class="row"><select aria-label="График" id="ls-graph">${plots3D.map(([name])=>'<option>'+name+'</option>').join('')}</select>
+ <button id="ls-csv" type="button">Динамика CSV</button></div>
+ <div id="ls-history"></div><div id="ls-values"></div>
+ <h3>Энергия импульса · ${fmt(data.pulse_uJ)} мкДж</h3>
+ ${table(['Вклад','мкДж'],Object.entries(data.budget_uJ).map(([k,v])=>[names[k],fmt(v)]))}
+ <p>Тепловой и оптический баланс без механической работы расплава. Невязка энергии ${fmt(100*data.energy_error)} %, массы ${fmt(100*data.mass_error)} %.</p>
+ ${plumeBudget(data.plasma)}
+ ${data.warnings.map(w=>'<p class="warning">'+esc(w)+'</p>').join('')}`
+}
 export function results(data){
+ if(data.model==='coupled')return coupledView(data)
  const mc=data.model==='convergence', last=data.curves?.at(-1)
  const options=mc?['Границы ошибки, п. п.','Поглощение A, %']:
   ['Профиль кратера и расплава, нм','Температура, К','Отражение, %','Фронт обработки, нм',...effectPlots(data).map(p=>p[0])]
@@ -217,10 +277,24 @@ export function results(data){
  ${data.warnings.map(w=>'<p class="warning">'+esc(w)+'</p>').join('')}`
 }
 function plumeBudget(p){
- return `<h3>Факел</h3>${table(['Вклад','мкДж'],[['Поглощено из пучка',p.absorbed_uJ],['Отражено факелом',p.reflected_uJ],['Из энергии пара',p.injected_uJ],['Осталось',p.remaining_uJ],['Ушло при рассеянии',p.escaped_uJ]].map(([k,v])=>[k,fmt(v)]))}
+ return `<h3>Факел</h3>${table(['Вклад','мкДж'],[['Поглощено из пучка',p.absorbed_uJ],['Отражено факелом',p.reflected_uJ],['Из энергии пара',p.injected_uJ],...(p.net_radiation_uJ===undefined?[]:[['Радиационный обмен',p.net_radiation_uJ]]),['Осталось',p.remaining_uJ],['Ушло при рассеянии',p.escaped_uJ]].map(([k,v])=>[k,fmt(v)]))}
  <small>Невязка энергии факела ${fmt(p.energy_error*100)} %. Отражённый свет не нагревает газ.</small>`
 }
 export function drawResults(data){
+ if(data.model==='coupled'){
+  showSpray(data.spray)
+  const graph=$('ls-graph')
+  graph.onchange=()=>{
+   const [,labels,cols]=plots3D[graph.selectedIndex]
+   const rows=data.history.map(r=>[r[0],...cols.map(i=>r[i])])
+   chart($('ls-history'),rows,labels,false,null,'нс')
+   $('ls-values').innerHTML=table(['нс',...labels],[rows.at(-1).map(fmt)])
+  }
+  graph.onchange()
+  $('ls-csv').onclick=()=>csv('coupled',['time_ns','solid_peak_K','liquid_pg','grown_pg','vapor_pg','heavy_K','electron_K','return_uJ','emission_uJ','escape_uJ','speed_m_s','ne_m3','ion_pct','front_m_s','pressure_MPa','height_um','mean_charge','neutral_pct','ion1_pct','ion2_pct','ion3_pct'],
+   data.history.map((r,i)=>[...r,...data.plasma.history[i].slice(2),...data.plasma.kinetic.history[i].slice(2)]))
+  return
+ }
  const mc=data.model==='convergence'
  renderFields(data)
  $('ls-csv').onclick=()=>mc?
