@@ -9,7 +9,7 @@ from importlib import import_module
 
 import solver
 
-LASER_STUDIES = {'photons': 'Перенос фотонов', 'pulse_train': 'Серия импульсов'}
+LASER_STUDIES = {'ttm': 'Электроны и решётка · TMM', 'photons': 'Перенос фотонов', 'pulse_train': 'Серия импульсов'}
 LABELS = {**LASER_STUDIES, 'volume':'Объёмная сцена · серия','adaptive': 'Локальная сетка МКЭ', 'nearfield': 'Сечение поля', 'design': 'Оптимизация', 'refine': 'Сходимость сетки'}
 
 
@@ -31,6 +31,9 @@ def envelope(kind, project, options):
 def run(kind, spec, options, report):
     if kind not in LABELS:
         raise ValueError('Неизвестный тип исследования.')
+    if kind == 'ttm':
+        import deposition
+        return deposition.coherent(spec, options, report)
     if kind == 'photons':
         import photons
         return photons.solve(spec, options, report)

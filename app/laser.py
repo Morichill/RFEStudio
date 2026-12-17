@@ -251,7 +251,7 @@ def _pulse_train(tau, gaussian, cool, mesh, count, rate):
 
 
 def _diffuse(z_width, capacity, conductivity, abs_cells, times,
-             fractions, rear, radial, layer_ids, count, ambient, report=None):
+             fractions, rear, radial, layer_ids, count, ambient, report=None, cell_energy=None):
     """Finite volumes in (r,z), backwards Euler, insulated outer edge.
 
     A disk's exact area is the radial mass. Diagonalise the self-adjoint
@@ -273,7 +273,11 @@ def _diffuse(z_width, capacity, conductivity, abs_cells, times,
     if min(val)<0:
         raise ArithmeticError('Слишком велик контраст радиальных масштабов. Укоротите расчёт охлаждения.')
     basis = vec/np.sqrt(area[:,None])
-    projected = (basis.T @ (area*fluence))[:,None]*abs_cells[None,:]
+    if cell_energy is None:
+        cell_energy = (area*fluence)[:,None]*abs_cells[None,:]
+    # Energy per finite volume in joules. A scattering source need not
+    # separate into a radial beam and a depth-only absorption profile.
+    projected = basis.T @ cell_energy
     conductance = 2/(z_width[1:]/conductivity[1:]+z_width[:-1]/conductivity[:-1])
     g_back = 2*conductivity[-1]/z_width[-1] if rear == 'fixed' else 0
     axial = np.r_[0.,conductance] + np.r_[conductance,g_back]
@@ -293,7 +297,7 @@ def _diffuse(z_width, capacity, conductivity, abs_cells, times,
     removed = 0.
     for step, (a, b, weight) in enumerate(zip(times[:-1],times[1:],fractions)):
         if report and step % 25 == 0:
-            report(100*step/len(fractions), 'Теплоперенос в серии импульсов')
+            report(100*step/len(fractions), 'Теплоперенос')
         dt = b-a
         rhs = x*mass[None,:] + weight*projected
         band[0,1:] = dt*lower[:-1]
@@ -314,7 +318,7 @@ def _diffuse(z_width, capacity, conductivity, abs_cells, times,
         if g_back:
             removed += float(area @ temperatures[:,-1])*g_back*dt
     stored = float((area @ temperatures) @ mass)
-    deposited = float((area @ fluence)*abs_cells.sum()*np.sum(fractions))
+    deposited = float(cell_energy.sum()*np.sum(fractions))
     rel_error = abs(stored+removed-deposited)/deposited if deposited else 0.
     if not math.isfinite(rel_error) or rel_error>.03 or not np.isfinite(peak_slice).all():
         raise ArithmeticError('Не сошёлся тепловой баланс. Уменьшите контраст масштабов по глубине и времени.')

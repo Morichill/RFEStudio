@@ -39,11 +39,25 @@ def estimate(kind,d,nbytes=0):
             raise ValueError('Проверьте параметры лазера.')
         layers = _count(len(d['project']['layers']),1,100)
         label = studies.LASER_STUDIES[kind]
-        if kind == 'photons':
-            import photons
-            histories = _count(options.get('histories'),100,500000)
-            ram += 160*MiB + min(histories, photons.BATCH)*1024 + layers*4096
-            disk += 16*MiB
+        if kind in ('photons', 'ttm'):
+            mesh = _count(options['laser'].get('mesh', 1), 1, 2)
+            cells = layers*16*24*mesh**2
+            thermal = 'two' if kind == 'ttm' else options.get('thermal', 'none')
+            if kind == 'photons':
+                import photons
+                histories = _count(options.get('histories'),100,500000)
+                ram += min(histories, photons.BATCH)*2048
+            ram += 192*MiB + cells*512
+            disk += 24*MiB + cells*256
+            if thermal == 'single':
+                ram += 256*MiB + min(230000, 192*16*mesh*layers)*512
+            if thermal == 'two':
+                from two_temperature import MAX_CELLS
+                if cells > MAX_CELLS:
+                    raise ValueError('Превышен предел 8192 ячеек двухтемпературной модели.')
+                # Two coupled sparse systems, LU fill and an in-flight refactorization.
+                ram += 384*MiB + MAX_CELLS*32768
+                disk += MAX_CELLS*512
         else:
             pulses = _count(options.get('pulses'),2,32)
             mesh = _count(options['laser'].get('mesh',1),1,2)
