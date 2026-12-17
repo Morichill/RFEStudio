@@ -2,6 +2,7 @@
 import math
 import numpy as np
 
+import surface
 from laser import _beam, _encircled, _num, _time_steps, _HC
 
 MAX_STEPS = 24000
@@ -197,7 +198,16 @@ def solve(spec, options, report):
     maximum_melt = np.zeros(nr)
     plume = _num(options.get('shield', 0), 'Порог экранирования, Вт/м²', 0, 1e35)
     peak_intensity = beam['beam']['intensity_W_cm2']*1e4
-    if plume and peak_intensity >= plume:
+    cfg_effects = surface.parameters(options, len(layers))
+    effects = surface.Surface(cfg_effects, mass, rho, dz, nz, r*radius, area) if cfg_effects else None
+    wave = effects.wave if effects else None
+    if wave:
+        release_end = (6 if gaussian else 1)*tau+2*dz.sum()/cfg_effects['spall']['sound']
+        if times[-1] < release_end:
+            warnings.append('Волна разгрузки может не успеть пройти образец. Увеличьте время остывания.')
+    if plume and peak_intensity >= plume and 'plasma' in cfg_effects:
+        warnings.append('Превышена заданная граница интенсивности. Проверьте калибровку факела.')
+    elif plume and peak_intensity >= plume:
         warnings.append('Превышена заданная граница экранирования. Модель не учитывает поглощение в паре и плазме.')
     buried_hot = False
     for j, fraction in enumerate(weights):
@@ -205,7 +215,9 @@ def solve(spec, options, report):
         if j % 5 == 0:
             report(100*j/len(weights), 'Поглощение, фазовые переходы и унос массы')
         duration = end-start
-        divisions = max(1, math.ceil(duration*inverse_dt))
+        acoustic = wave is not None and start < release_end
+        rate = max(inverse_dt, wave.frequency) if acoustic else inverse_dt
+        divisions = max(1, math.ceil(duration*rate))
         if steps+divisions > MAX_STEPS:
             raise ValueError('Достигнут предел временной сетки. Сократите время остывания.')
         steps += divisions
@@ -217,15 +229,19 @@ def solve(spec, options, report):
             q, back = exchange(temp, liquid, width, mass, props, dt, ambient, fixed)
             rear_loss += back
             energy += q
+            heat = 0.
             if fraction:
                 n, k = indices(temp, ambient, props, nz, clipped)
                 front = np.argmax(mass > 0, axis=1)
                 ix = np.arange(nr), front
                 ns, ks = n[ix], k[ix]
                 reflection = np.where(mass[ix] > 0, ((ns-1)**2+ks**2)/((ns+1)**2+ks**2), 0.)
-                reflectance += float(radial@reflection)/divisions
-                reflected += dt*incident*reflection
-                incoming = incident*(1-reflection)
+                light = effects.illuminate(incident, dt) if effects else incident
+                weight = radial if 'plasma' not in cfg_effects else np.divide(
+                    light, incident, out=np.zeros(nr), where=incident > 0)*radial
+                reflectance += float(weight@reflection)/divisions
+                reflected += dt*light*reflection
+                incoming = light*(1-reflection)
                 alpha0 = 4*np.pi*k/(wavelength*1e-9)
                 density = np.divide(pairs, width, out=empty(), where=width > 0)
                 fca = props['sigma']*density
@@ -252,7 +268,8 @@ def solve(spec, options, report):
                 reserve = props['stored']*dt*two
                 carriers += reserve
                 pairs += dt*two/photon_pair
-                energy += optical-reserve
+                heat = optical-reserve
+                energy += heat
             decay = -np.expm1(-dt/lifetime)
             energy += carriers*decay
             carriers *= 1-decay
@@ -269,6 +286,10 @@ def solve(spec, options, report):
             receded = mass < before
             peak = np.maximum(peak, np.where(receded, props['tb'], temp))
             peak_liquid = np.maximum(peak_liquid, np.where(receded, 1., liquid))
+            if effects:
+                effects.step(before, (mass, energy, carriers, pairs), temp, liquid, heat, dt, acoustic)
+                h = np.divide(energy, mass, out=empty(), where=mass > 0)
+                temp, liquid = phase(h, ambient, cp, tm, fusion)
             grown = freeze(peak_liquid, liquid, grown, dt, props['crystal_ns']*1e-9)
             grown[mass == 0] = 0
             dwell += (liquid > 0)*dt
@@ -282,10 +303,10 @@ def solve(spec, options, report):
     if np.any(liquid > 0):
         warnings.append('К концу расчёта остаётся расплав. Увеличьте время остывания для оценки повторной кристаллизации.')
     if buried_hot:
-        warnings.append('Под поверхностью есть перегретые ячейки. Объёмное вскипание и откол не моделируются.')
+        warnings.append('Под поверхностью есть перегретые ячейки. Объёмное вскипание не моделируется.')
     if np.any(mass[:, -1] == 0):
         warnings.append('Сквозное удаление. Глубина ограничена толщиной образца.')
-    if np.any(depth):
+    if np.any(depth) and not effects:
         warnings.append('Глубина рассчитана по испарению. Проверьте сетку. Выброс расплава и плазменное экранирование не учтены.')
     def integral(a):
         return float(area@(a.sum(axis=1) if a.ndim == 2 else a))
@@ -295,8 +316,10 @@ def solve(spec, options, report):
     lost = integral(removed)
     sink = integral(rear_loss)
     overflow = integral(surplus)
-    balance = abs(absorbed_j-retained-carrier_j-lost-sink-overflow)/max(absorbed_j, 1e-300)
-    optical_error = abs(pulse-integral(reflected)-integral(transmitted)-absorbed_j)/pulse
+    fragment_j = integral(effects.fragment_heat) if effects else 0.
+    plasma_j = integral(effects.screened) if effects else 0.
+    balance = abs(absorbed_j-retained-carrier_j-lost-sink-overflow-fragment_j)/max(absorbed_j, 1e-300)
+    optical_error = abs(pulse-integral(reflected)-integral(transmitted)-absorbed_j-plasma_j)/pulse
     if not np.isfinite(balance+optical_error) or max(balance, optical_error) > 1e-6:
         raise ArithmeticError('Нарушен баланс энергии. Проверьте коэффициенты и сетку.')
     profile_rows = np.column_stack((.5*(r[1:]+r[:-1])*radius*1e6, depth*1e9,
@@ -308,9 +331,18 @@ def solve(spec, options, report):
                 peak_K=peak.tolist(), liquid_pct=(100*peak_liquid).tolist(),
                 regrown_pct=(100*grown).tolist(), remaining_pct=(100*mass/mass0).tolist(),
                 final_liquid_pct=(100*liquid).tolist())
-    return dict(model='processing', map=grid, warnings=warnings, history=log, profile=profile_rows.tolist(),
-                peak_K=float(peak.max()), crater_nm=float(depth.max()*1e9), volume_um3=integral(depth)*1e18,
-                mass_pg=integral(mass0-mass)*1e15, melt_nm=float(maximum_melt.max()*1e9),
+    extra = {}
+    mass_pg = integral(mass0-mass)*1e15
+    volume = integral(depth)*1e18
+    if effects:
+        summary, columns = effects.summary(grid, depth, fluence, mass0, mass, warnings)
+        extra['effects'] = summary
+        profile_rows = np.column_stack((profile_rows, columns))
+        mass_pg = summary['vapor_pg']+summary['spall_pg']
+        volume = integral(effects.recession+effects.cut_depth)*1e18
+    return dict(model='processing', **extra, map=grid, warnings=warnings, history=log, profile=profile_rows.tolist(),
+                peak_K=float(peak.max()), crater_nm=float(depth.max()*1e9), volume_um3=volume,
+                mass_pg=mass_pg, melt_nm=float(maximum_melt.max()*1e9),
                 regrown_nm=float(profile_rows[:, 3].max()), liquid_ns=float(dwell.max()*1e9),
                 reflected_uJ=integral(reflected)*1e6, transmitted_uJ=integral(transmitted)*1e6,
                 incident_uJ=pulse*1e6, absorbed_uJ=absorbed_j*1e6, retained_uJ=retained*1e6,

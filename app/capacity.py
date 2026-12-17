@@ -46,6 +46,11 @@ def estimate(kind,d,nbytes=0):
             cells = layers*32*24*mesh**2
             ram += 256*MiB + cells*4096
             disk += 32*MiB + cells*512
+            if options.get('effects'):
+                from surface import parameters
+                parameters(options, layers)
+                ram += 16*MiB + cells*512
+                disk += 4*MiB + cells*64
         elif kind in ('photons', 'ttm', 'convergence'):
             mesh = _count(options['laser'].get('mesh', 1), 1, 2)
             cells = layers*16*24*mesh**2
