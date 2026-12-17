@@ -97,6 +97,8 @@ body>header .brand:after{display:block}
 #ls-history{height:220px;position:relative}
 #ls-status{color:var(--blue)}
 
+.ls-doc label.ls-effect{flex-direction:row;align-items:center;gap:8px;margin:12px 0 4px;font-weight:600}
+.ls-effect input[type=checkbox]{width:16px;height:16px;accent-color:var(--blue)}
 .ls-doc [hidden]{display:none!important}
 .ls-doc textarea{width:100%;resize:vertical;min-height:48px;font:inherit}
 #ls-map{width:100%;height:auto;display:block;cursor:crosshair}

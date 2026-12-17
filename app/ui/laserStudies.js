@@ -1,4 +1,4 @@
-import {processingInputs,readProcess,fillProcess,results,drawResults} from './processing.js'
+import {processingInputs,readEffects,toggleEffects,readProcess,fillProcess,results,drawResults} from './processing.js'
 import {fieldSummary,renderFields} from './deposition.js'
 import {$,esc,num,dialog,download,table,chart} from './common.js'
 
@@ -16,10 +16,20 @@ export function laserReferences(){
    <a target="_blank" rel="noopener" href="https://doi.org/10.1103/PhysRevB.28.3272">Температурная зависимость оптических свойств Si, 1983</a>
    <h3>Плавление, кристаллизация и абляция</h3>
    <p>В осевых ячейках энтальпия учитывает скрытое тепло. Доля расплава при T плавления меняется от 0 до 1. После затвердевания оценка кристаллической доли приближается к доступной доле с заданным временем релаксации. Размер и ориентация зёрен не вычисляются.</p>
-   <p>На поверхности при кипении избыток энергии расходуется на испарение и уменьшает массу. Профиль кратера — толщина удалённого материала в каждом кольце. Боковая диффузия, гидродинамика, откол и экранирование плазмой не учтены. Введите собственные коэффициенты для рабочего диапазона T и λ. Кнопка примера подставляет только условные числа.</p>
+   <p>На поверхности при кипении избыток энергии расходуется на испарение и уменьшает массу. Глубина равна сумме толщин испарения и откола за вычетом притока расплава. Отрицательная глубина означает валик. Боковая теплопроводность не учтена. Введите собственные коэффициенты для рабочего диапазона T и λ. Кнопка примера подставляет только условные числа.</p>
    <a target="_blank" rel="noopener" href="https://doi.org/10.1016/0307-904X(87)90154-5">Энтальпийный метод фазового перехода, 1987</a>
    <a target="_blank" rel="noopener" href="https://doi.org/10.1103/PhysRevLett.53.182">Измерение плавления и повторного роста в Si, 1984</a>
    <a target="_blank" rel="noopener" href="https://journals.rcsi.science/2658-4670/article/view/316743">Численное моделирование лазерной абляции, 2020</a>
+   <h3>Гидродинамика расплава</h3>
+   <p>Вязкая тонкая плёнка течёт между кольцами под действием градиента поверхностного натяжения и капиллярного давления. Поток на единицу окружности q = h²(dγ/dT)∂ᵣT/(2η) − h³∂ᵣp/(3η), p = −γ∇²H. Здесь h — толщина полностью жидкого слоя, H — высота поверхности, η — вязкость. При dγ/dT &lt; 0 расплав течёт от горячего центра. Масса, тепло и носители переносятся вместе. Нужны малые уклоны, без разбрызгивания и смешения слоёв.</p>
+   <a target="_blank" rel="noopener" href="https://doi.org/10.1103/PhysRevFluids.1.063901">Dong и Kondic · эффект Марангони в тонкой плёнке, 2016</a>
+   <h3>Механический откол</h3>
+   <p>Быстрый нагрев создаёт давление Δp = ΓΔQ/Δz, где Γ — параметр Грюнайзена, ΔQ — мгновенный вклад лазера в тепло на единицу площади. Волна сжатия отражается от свободной поверхности со сменой знака. При превышении прочности на растяжение в твёрдой фазе отделяется верхняя часть кольца. Один слой, один откол на кольцо, тыльная граница пропускает звук. Карта показывает максимум растяжения в МПа. Развитие трещин и пластичность не рассчитываются.</p>
+   <a target="_blank" rel="noopener" href="https://www.nature.com/articles/lsa2016256">Наблюдение лазерного откола металлов, 2017</a>
+   <h3>Плазменное экранирование</h3>
+   <p>Перед отражением на мишени интенсивность уменьшается в exp(κM) раз. M — масса факела над единицей площади в кг/м². Испарение пополняет её, рассеяние уменьшает с заданным временем. Отколовшиеся фрагменты в факел не входят. Коэффициент κ в м²/кг и время рассеяния требуют калибровки. Ионизация и излучение плазмы не решаются.</p>
+   <a target="_blank" rel="noopener" href="https://www.nature.com/articles/s41598-024-54928-7">Ослабление излучения облаком абляции, 2024</a>
+   <a target="_blank" rel="noopener" href="https://eta.lbl.gov/publications/observation-plasma-shielding">Наблюдение плазменного экранирования по форме импульса</a>
    <h3>Карта энергии и нагрев</h3>
    <p>Пакеты стартуют по выбранному профилю пятна и движутся в трёх измерениях. Карта усредняет по азимуту. Ячейка с N поглощениями получает N·E/N₀ джоулей при N₀ траекториях. Для плотности энергии делим на объём кольца π(r₂²−r₁²)Δz. Белые линии отмечают границы слоёв.</p>
    <p>В нагрев одного импульса передаётся только энергия внутри карты. Профиль по времени берётся из «Лазера». Сравните несколько выборок, удвойте радиус и проверьте сходимость пиков. Интервалы Уилсона для суммарных долей не описывают шум отдельных ячеек. Изолированная или фиксированная тыльная сторона задаётся в параметрах лазера.</p>
@@ -132,6 +142,7 @@ export function experiment(env,cfg,physics){
  function reset(){
   if(busy)return
   const mc=select.value==='photons',analysis=select.value==='convergence',process=select.value==='processing'
+  toggleEffects()
   $('ls-material').hidden=$('ls-material').disabled=!process
   $('ls-convergence').hidden=$('ls-convergence').disabled=!analysis
   $('ls-mc').hidden=$('ls-mc').disabled=!(mc||analysis)
@@ -160,10 +171,11 @@ export function experiment(env,cfg,physics){
   const ttm=layers.map((l,i)=>({name:l.name,material:JSON.stringify(l.mat),ce:read('ce'+i),cl:read('cl'+i),ke:read('ke'+i),
    kl:read('kl'+i),g:read('exchange'+i),table:$('ls-table'+i).value.trim()}))
   if(kind==='pulse_train')laser.rate=rate
-  const options=kind==='processing'?{laser,process,shield}:mc?{laser,medium:medium.map(({mus,g})=>({mus,g})),histories,generator,seed:generator==='system'?'':$('ls-seed').value}:kind==='ttm'?{laser}:{laser,physics,pulses}
+  const effects=readEffects(read)
+  const options=kind==='processing'?{laser,process,shield,effects}:mc?{laser,medium:medium.map(({mus,g})=>({mus,g})),histories,generator,seed:generator==='system'?'':$('ls-seed').value}:kind==='ttm'?{laser}:{laser,physics,pulses}
   if(kind==='convergence')Object.assign(options,{batches,tolerance,mapRadius})
   if(['photons','ttm'].includes(kind))Object.assign(options,{thermal,mapRadius,...(thermal==='two'?{ttm}:thermal==='single'?{physics}:{})})
-  env.saveSettings({...cfg,experiment:{kind,batches,tolerance,process,shield,thermal:$('ls-heat').value,ttm,mapRadius,generator,medium,histories,pulses,rate,wavelength:cfg.wavelength}})
+  env.saveSettings({...cfg,experiment:{kind,batches,tolerance,process,shield,effects,thermal:$('ls-heat').value,ttm,mapRadius,generator,medium,histories,pulses,rate,wavelength:cfg.wavelength}})
   busy=true;$('ls-options').disabled=$('ls-go').disabled=true;$('ls-stop').disabled=false
   const update=(p,label)=>status.textContent=label+' · '+Math.round(p)+' %'
   try{
