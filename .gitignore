@@ -1,0 +1,11 @@
+/out/
+__pycache__/
+*.py[cod]
+.venv/
+.env
+*.optics.json
+!examples/*.optics.json
+session*.json
+*.log
+!handover/*.log
+/setup/payload.zip
