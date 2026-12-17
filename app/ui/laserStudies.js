@@ -5,12 +5,26 @@ import {$,esc,num,dialog,download,table,chart} from './common.js'
 export function laserReferences(){
  dialog('Библиотека моделей · лазерное воздействие',`
   <article class="ls-doc">
+   <h3>Объёмная плазма · газовая динамика</h3>
+   <p>В «Связанном 3D» отметка объёмной плазмы включает сетку x, y, z. Через грани переносятся массы состояний 0…+3, три компоненты импульса и энергия. Поток Русанова, шаг по условию Куранта. Испарение питает нижний ряд, боковые и верхняя грани открыты. Скорость газа общая, температуры электронов и тяжёлых частиц различны. Сетка привязана к исходной плоскости мишени. Магнитных сил и раздельного дрейфа зарядов нет.</p>
+   <a target="_blank" rel="noopener" href="https://www.mathnet.ru/eng/zvmmf7987">В. В. Русанов · расчёт взаимодействия ударных волн с препятствиями</a>
+   <a target="_blank" rel="noopener" href="https://www.sciencedirect.com/science/article/pii/0169433295003738">Трёхмерное расширение лазерного факела</a>
+   <h3>Спектральный перенос</h3>
+   <p>Задайте 2–8 полос от нуля до бесконечности. Доля энергии в каждой вычисляется интегрированием закона Планка. Для полосы задаются массовый коэффициент поглощения газа и ε поверхности. Прямой и обратный проход через ячейки по высоте учитывают собственное излучение, поглощение и диффузное отражение. Источник определяется температурой тяжёлых частиц. Бокового переноса света, рассеяния и отдельных спектральных линий нет.</p>
+   <a target="_blank" rel="noopener" href="https://ojs.cvut.cz/ojs/index.php/PPT/article/view/9046">Многополосное описание излучения плазмы</a>
+   <h3>Вязкий нагрев расплава</h3>
+   <p>Тепло от молекулярной и вихревой вязкости LES равно потере кинетической энергии при парном вязком обмене. В расчёте учитывается поправка конечного шага. Давление, капиллярные силы и торможение при затвердевании считаются отдельно и в этот источник не входят.</p>
+   <a target="_blank" rel="noopener" href="https://planets.utsc.utoronto.ca/~pawel/PHYD57/monaghan-sph2005.pdf">Monaghan · SPH, вязкое нагревание и уравнение энергии</a>
+   <h3>Оптика и кинетика на GPU</h3>
+   <p>В объёмном режиме OpenCL FP64 рассчитывает экранирование Друде, отражение и нелинейные потери в мишени, перенос по полосам, обмен энергией и переходы между четырьмя зарядами. CPU готовит свойства материала и источники Планка, интегрирует движение газа и частиц.</p>
+   <a target="_blank" rel="noopener" href="https://www.sciencedirect.com/science/article/pii/S0010465514002616">Дискретные ординаты на CPU и GPU</a>
+   <a target="_blank" rel="noopener" href="https://doi.org/10.1088/0953-4075/25/11/026">Нестационарная ионизация в лазерной плазме</a>
    <h3>Связанный 3D · теплоперенос и затвердевание</h3>
    <p>С первого шага частицы SPH несут массу, энтальпию и носители. Соседние частицы обмениваются теплом попарно при гармонической теплопроводности. На плато T плавления энергия меняет жидкую долю. При охлаждении скорость гасится, твёрдые частицы фиксируются и продолжают проводить тепло. Доля повторной кристаллизации релаксирует с заданным временем.</p>
    <a target="_blank" rel="noopener" href="https://doi.org/10.1080/10407790.2017.1293972">Теплопроводность и изменение фазы в SPH</a>
    <a target="_blank" rel="noopener" href="https://www.sciencedirect.com/science/article/pii/S0898122118306175">Лазерное плавление сплава методом SPH</a>
    <h3>Подвижная поверхность и факел</h3>
-   <p>На каждом шаге лучи вдоль −z проходят через частицы в порядке текущих координат. Унос массы питает факел с четырьмя зарядами. Давление, экранирование и обратное излучение факела меняют движение и нагрев поверхности. Бокового переноса газа и акустического откола в этом режиме нет.</p>
+   <p>На каждом шаге лучи вдоль −z проходят через частицы в порядке текущих координат. Унос массы питает факел с четырьмя зарядами. Давление, экранирование и обратное излучение факела меняют движение и нагрев поверхности. В базовом режиме газ расширяется по независимым столбцам, в объёмном движется по трём осям. Акустический откол доступен отдельно.</p>
    <a target="_blank" rel="noopener" href="https://volkov.eng.ua.edu/Publications/2019-ASME-IMECE-Shah.pdf">Оптические лучи и частицы SPH</a>
    <a target="_blank" rel="noopener" href="https://doi.org/10.7498/aps.75.20251464">Радиационный перенос при лазерной абляции</a>
    <h3>Перенос излучения · серое приближение</h3>
@@ -221,6 +235,10 @@ export function experiment(env,cfg,physics){
   const effects=readEffects(read,layers)
   const options=kind==='processing'?{laser,process,shield,effects}:mc?{laser,medium:medium.map(({mus,g})=>({mus,g})),histories,generator,seed:generator==='system'?'':$('ls-seed').value}:kind==='ttm'?{laser}:{laser,physics,pulses}
   if(linked)options.coupled={side:read('side'),epsilon:read('epsilon'),grey:read('grey'),device:$('ls-device').value,adapter:read('adapter')}
+  if(linked&&$('ls-volume').checked){
+   const bands=$('ls-bands').value.trim().split(/\r?\n/).filter(r=>r.trim()).map(r=>r.trim().split(/\s+/).map(Number))
+   options.coupled.volume={nz:read('nzgas'),bands}
+  }
   if(kind==='convergence')Object.assign(options,{batches,tolerance,mapRadius})
   if(['photons','ttm'].includes(kind))Object.assign(options,{thermal,mapRadius,...(thermal==='two'?{ttm}:thermal==='single'?{physics}:{})})
   env.saveSettings({...cfg,experiment:{kind:select.value,coupled:options.coupled,batches,tolerance,process,shield,effects,thermal:$('ls-heat').value,ttm,mapRadius,generator,medium,histories,pulses,rate,wavelength:cfg.wavelength}})

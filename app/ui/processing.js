@@ -1,4 +1,5 @@
 import {$,esc,num,chart,legend,csv,table} from './common.js'
+import {plumePanel,showPlume} from './plume.js'
 import {sprayPanel,showSpray} from './spray.js'
 import {fieldSummary,renderFields} from './deposition.js'
 
@@ -89,6 +90,13 @@ export function toggleEffects(){
  }
  block.disabled=block.hidden=!linked
  $('ls-adapter').disabled=$('ls-device').value!=='GPU'
+ const volume=linked&&$('ls-volume').checked
+ $('ls-bands-panel').hidden=$('ls-bands-panel').disabled=!volume
+ for(const id of ['epsilon','grey']){
+  const el=$('ls-'+id)
+  el.disabled=el.closest('label').hidden=volume
+ }
+ $('ls-length_nm').closest('label').firstChild.nodeValue=volume?'Шаг газа по z, нм':'Начальная высота, нм'
  $('ls-classic-note').hidden=linked
  $('ls-sph-params').querySelector('small').hidden=linked
  for(const k of ['lift','spot_um','span_ns']){
@@ -131,14 +139,22 @@ export function processingInputs(layers,saved,wavelength,val){
  return `<fieldset id="ls-material">
  <fieldset id="ls-linked">
  <h3>Объёмный расчёт от начала импульса</h3>
- <p>Выберите устройство для парных сил и переноса тепла. Лазер и факел рассчитываются на CPU. Для GPU нужен системный драйвер OpenCL с FP64. Номер с нуля среди совместимых GPU.</p>
+ <p>В объёмном режиме GPU рассчитывает SPH, поглощение лазера, спектральное излучение и кинетику. Движение газа рассчитывается на CPU. В режиме отдельных столбцов GPU ускоряет только SPH и теплопроводность. Для GPU нужен системный драйвер OpenCL с FP64. Номер с нуля среди совместимых GPU.</p>
  <div class="ls-params">
- <label>Устройство SPH<select id="ls-device"><option>CPU</option><option value="GPU" ${c.device==='GPU'?'selected':''}>GPU · OpenCL FP64</option></select></label>
+ <label>Устройство<select id="ls-device"><option>CPU</option><option value="GPU" ${c.device==='GPU'?'selected':''}>GPU · OpenCL FP64</option></select></label>
  ${val('adapter','Номер GPU',c.adapter??0,0,31,1)}
  ${val('side','Частиц вдоль x и y',c.side??17,3,41,1)}
  ${val('epsilon','Излучательная способность',c.epsilon??.6,0,1)}
  ${val('grey','Поглощение ИК в газе, м²/кг',c.grey??2000,0,1e10)}
- </div><small>До 4096 частиц. Шаг задаётся ниже, в гидродинамике. Смещение по x относится к пучку. Факел над каждым столбцом x, y. Акустический откол доступен отдельно в методе «Нелинейная оптика, плавление и кратер». Параметры по умолчанию условные.</small>
+ </div>
+ <label class="ls-effect"><input type="checkbox" id="ls-volume" ${!saved.coupled||c.volume?'checked':''}>Объёмная плазма, спектральный перенос и вязкий нагрев</label>
+ <fieldset id="ls-bands-panel">
+ ${val('nzgas','Ячеек газа по z',c.volume?.nz??8,3,32,1)}
+ <label>Полосы · верхняя граница в нм, поглощение газа в м²/кг, излучательная способность тела
+ <textarea rows="5" id="ls-bands" required>${esc((c.volume?.bands||[[400,3000,.4],[900,2000,.5],[3000,1000,.6],[0,500,.7]]).map(r=>r.join(' ')).join('\n'))}</textarea></label>
+ <small>От 2 до 8 строк по возрастанию границ. Последняя граница 0 означает бесконечность. Коэффициенты для примера условные. До 16 384 ячеек. Высота ячейки задаётся в разделе плазмы.</small>
+ </fieldset>
+ <small>До 4096 частиц. Шаг задаётся ниже, в гидродинамике. Смещение по x относится к пучку. Без отметки рассчитываются независимые столбцы с серым излучением. Акустический откол доступен отдельно в методе «Нелинейная оптика, плавление и кратер». Параметры по умолчанию условные.</small>
  </fieldset>
  <p>Одна экспозиция, осесимметричный пучок. На входе отражение по Френелю, внутри прямой проход без интерференции. Плотность и теплоёмкость задаются здесь. Энергия и время остывания берутся из вкладки «Лазер».</p>
  <div class="row"><button type="button" id="ls-synthetic">Заполнить пустые поля</button>
@@ -171,8 +187,9 @@ export function fillProcess(layers){
  for(const [key,[,,params]] of Object.entries(mechanisms)){
   if(key==='spall'&&layers.length>1)layers.forEach((_,i)=>fill(acousticParams(i),'-'+i))
   else fill(params)
-  if(advanced[key])fill(advanced[key][3])
+  if(key==='plasma'&&$('ls-kind').value==='coupled'&&$('ls-volume').checked&&!$('ls-length_nm').value)$('ls-length_nm').value=2000
   if(key==='flow'&&$('ls-kind').value==='coupled'&&!$('ls-spacing_nm').value)$('ls-spacing_nm').value=2000
+  if(advanced[key])fill(advanced[key][3])
   fill(extensions[key][2])
  }
  layers.forEach((_,i)=>fields.forEach(([key,,example])=>{
@@ -235,18 +252,20 @@ const plots3D=[
  ['Излучение, мкДж',['Возврат к телу','Испущено телом','Ушло наружу'],[7,8,9]],
  ['Скорость, м/с',['Максимум'],[10]]
 ]
+const plotsFor=data=>data.plasma?.volume?[...plots3D,['Вязкий нагрев, мкДж',['Накоплено'],[11]]]:plots3D
 function coupledView(data){
  const last=data.history.at(-1)
- const names={outside:'Вне квадрата',reflection:'Отражение',transmission:'Прохождение',thermal:'Энтальпия тела',carriers:'Носители',rear:'Термостат',vapor:'Пар вне факела',through:'Избыток при пробое',gas:'Факел с учётом рассеяния',radiation:'Ушедшее излучение'}
+ const names={viscous_input:'Вклад вязкости (вычтен из итогового тепла)',outside:'Вне квадрата',reflection:'Отражение',transmission:'Прохождение',thermal:'Энтальпия тела',carriers:'Носители',rear:'Термостат',vapor:'Пар вне факела',through:'Избыток при пробое',gas:'Факел с учётом рассеяния',radiation:'Ушедшее излучение'}
  return `<h3>Связанный 3D · ${esc(data.device)} · ${data.steps} шагов</h3>
  ${cards([['Пик температуры',data.peak_K,'К'],['Скорость до',data.speed_m_s,'м/с'],['Испарилось',last[4],'пг'],['Возврат излучения',last[7],'мкДж']])}
  ${sprayPanel(data.spray)}
- <div class="row"><select aria-label="График" id="ls-graph">${plots3D.map(([name])=>'<option>'+name+'</option>').join('')}</select>
+ ${plumePanel(data)}
+ <div class="row"><select aria-label="График" id="ls-graph">${plotsFor(data).map(([name])=>'<option>'+name+'</option>').join('')}</select>
  <button id="ls-csv" type="button">Динамика CSV</button></div>
  <div id="ls-history"></div><div id="ls-values"></div>
  <h3>Энергия импульса · ${fmt(data.pulse_uJ)} мкДж</h3>
  ${table(['Вклад','мкДж'],Object.entries(data.budget_uJ).map(([k,v])=>[names[k],fmt(v)]))}
- <p>Тепловой и оптический баланс без механической работы расплава. Невязка энергии ${fmt(100*data.energy_error)} %, массы ${fmt(100*data.mass_error)} %.</p>
+ <p>${data.plasma.volume?'Учтено тепло парной вязкости. Работа давления и прочие механические потери в баланс не входят.':'Тепловой и оптический баланс без механической работы расплава.'} Невязка энергии ${fmt(100*data.energy_error)} %, массы ${fmt(100*data.mass_error)} %.</p>
  ${plumeBudget(data.plasma)}
  ${data.warnings.map(w=>'<p class="warning">'+esc(w)+'</p>').join('')}`
 }
@@ -283,15 +302,16 @@ function plumeBudget(p){
 export function drawResults(data){
  if(data.model==='coupled'){
   showSpray(data.spray)
+  showPlume(data.plasma)
   const graph=$('ls-graph')
   graph.onchange=()=>{
-   const [,labels,cols]=plots3D[graph.selectedIndex]
+   const [,labels,cols]=plotsFor(data)[graph.selectedIndex]
    const rows=data.history.map(r=>[r[0],...cols.map(i=>r[i])])
    chart($('ls-history'),rows,labels,false,null,'нс')
    $('ls-values').innerHTML=table(['нс',...labels],[rows.at(-1).map(fmt)])
   }
   graph.onchange()
-  $('ls-csv').onclick=()=>csv('coupled',['time_ns','solid_peak_K','liquid_pg','grown_pg','vapor_pg','heavy_K','electron_K','return_uJ','emission_uJ','escape_uJ','speed_m_s','ne_m3','ion_pct','front_m_s','pressure_MPa','height_um','mean_charge','neutral_pct','ion1_pct','ion2_pct','ion3_pct'],
+  $('ls-csv').onclick=()=>csv('coupled',['time_ns','solid_peak_K','liquid_pg','grown_pg','vapor_pg','heavy_K','electron_K','return_uJ','emission_uJ','escape_uJ','speed_m_s',...(data.plasma.volume?['viscous_uJ']:[]),'ne_m3','ion_pct',data.plasma.volume?'max_gas_speed_m_s':'front_m_s','pressure_MPa',data.plasma.volume?'z99_um':'height_um','mean_charge','neutral_pct','ion1_pct','ion2_pct','ion3_pct'],
    data.history.map((r,i)=>[...r,...data.plasma.history[i].slice(2),...data.plasma.kinetic.history[i].slice(2)]))
   return
  }
