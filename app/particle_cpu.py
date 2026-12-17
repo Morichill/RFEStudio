@@ -32,10 +32,15 @@ def evaluate(p, cfg, d):
     f = volume[a]*volume[b]*grad*distance/(distance**2+.01*d*d)
     eta = cfg['eta']+rho*nut
     visc = f*(eta[a]+eta[b])
+    visc_force = visc[:, None]*dv
+    visc_accel = np.column_stack([total(a, y)-total(b, y) for y in visc_force.T])/mass[:, None]
+    visc_accel[liquid <= 0] = 0.
+    power = .5*visc*np.sum(dv**2, axis=1)
     force = (cohesion*np.minimum(liquid[a], liquid[b])-compress)[:, None]*direction+visc[:, None]*dv
     accel = np.column_stack([total(a, y)-total(b, y) for y in force.T])/mass[:, None]
     accel[liquid <= 0] = 0.
     link = 4*k[a]*k[b]*f/np.where(k[a]+k[b] > 0, k[a]+k[b], 1.)
     heat = link*(temp[b]-temp[a])
     return np.column_stack((accel, drho, total(a, heat)-total(b, heat),
-                            total(a, link)+total(b, link), nut))
+                            total(a, link)+total(b, link), nut, visc_accel,
+                            total(a, power)+total(b, power), (total(a, visc)+total(b, visc))/mass))

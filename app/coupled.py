@@ -22,6 +22,9 @@ def settings(options, layers):
         raise ValueError('Номер OpenCL GPU должен быть целым от 0 до 31.')
     _num(c.get('epsilon'), 'Излучательная способность', 0, 1)
     _num(c.get('grey'), 'Серое поглощение, м²/кг', 0, 1e10)
+    if 'volume' in c:
+        import spectral
+        spectral.validate(c['volume'], c['side']**2)
     effects = surface.parameters(options, layers)
     if (set(effects) != {'flow', 'plasma'} or effects['flow'].get('model') != 'sph'
             or effects['plasma'].get('model') != 'kinetic'):
@@ -68,7 +71,7 @@ def columns(x, live, d, side):
 
 
 def laser_step(light, ordered, start, sizes, rays, props, tables, layer, temp, ambient,
-               volume, pairs, wavelength, area, clipped):
+               volume, pairs, wavelength, area, clipped, gpu=None):
     """Single pass, local saturation at each particle entrance. Returns W."""
     n = props['n']+props['dn']*(temp-ambient)
     k = props['k']+props['dk']*(temp-ambient)
@@ -83,13 +86,22 @@ def laser_step(light, ordered, start, sizes, rays, props, tables, layer, temp, a
         k[mask] = np.interp(temp[mask], t, ki)
     if np.any((n <= 0) | (n > 100) | (k < 0) | (k > 100)):
         raise ValueError('Проверьте диапазон n(T), k(T).')
+    if sizes.max() > 128:
+        raise ValueError('Более 128 частиц на луч. Проверьте шаг и сжатие.')
+    if gpu:
+        i = ordered
+        nr = len(light)
+        cells = np.column_stack((n[i], k[i], volume[i]/area, props['sigma'][i]*pairs[i]/volume[i],
+                                 props['isat'][i], props['beta'][i]))
+        res = gpu.run('laser', nr, [nr, wavelength], [light, start, sizes, cells], 2*(nr+len(i)))
+        loss, two = np.zeros((2, len(temp)))
+        loss[i], two[i] = res[2*nr:].reshape(-1, 2).T*area
+        return loss, two, res[:nr].sum()*area, res[nr:2*nr].sum()*area
     top = ordered[start[rays]]
     reflected = light[rays]*(((n[top]-1)**2+k[top]**2)/((n[top]+1)**2+k[top]**2))
     flux = light.copy()
     flux[rays] -= reflected
     loss, two = np.zeros((2, len(temp)))
-    if sizes.max() > 128:
-        raise ValueError('Более 128 частиц на луч. Проверьте шаг и сжатие.')
     for row in range(sizes.max()):
         active = rays[sizes[rays] > row]
         i = ordered[start[active]+row]
@@ -179,11 +191,21 @@ def solve(spec, options, report):
         if c['device'] == 'GPU':
             from particle_gpu import GPU
             report(0, 'Подготовка OpenCL FP64')
-            gpu = GPU(c['adapter'], len(geometry[1]))
+            gpu = GPU(c['adapter'], len(geometry[1]), 'volume' in c)
         return evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report)
     finally:
         if gpu is not None:
             gpu.close()
+
+
+def dissipate(v, mass, rates, dt):
+    """Viscous kick and exact kinetic loss including finite-step correction."""
+    dv = dt*rates[:, 7:10]
+    heat = dt*rates[:, 10]-.5*mass*np.sum(dv*dv, axis=1)
+    if np.any(heat < -1e-12*dt*rates[:, 10]):
+        raise ArithmeticError('Слишком большой шаг вязкой диссипации.')
+    v += dv
+    return np.maximum(0., heat)
 
 
 def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
@@ -231,8 +253,17 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
     if radius < 4*d:
         warnings.append('На радиус пучка приходится менее четырёх шагов. Проверьте сходимость.')
     areas = np.full(nr, area)
-    gas = KineticPlume(plasma, nr, wavelength, areas)
-    gas.radiation = np.zeros(nr)
+    extended = 'volume' in c
+    viscous = 0.
+    if extended:
+        from volume_plume import VolumePlume
+        from spectral import Spectrum
+        config = c['volume']
+        gas = VolumePlume(plasma, side, config['nz'], wavelength, d, gpu)
+        spectrum = Spectrum(config['bands'], config['nz'], nr, ambient, area, gpu)
+    else:
+        gas = KineticPlume(plasma, nr, wavelength, areas)
+        gas.radiation = np.zeros(nr)
     evaluate = gpu.evaluate if gpu else particle_cpu.evaluate
     device = gpu.name if gpu else 'CPU · NumPy'
     reflected = transmitted = absorbed = removed = surplus = sink = 0.
@@ -258,14 +289,14 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
             volume = mass/density
             k = p['ks']+(p['kl']-p['ks'])*liquid
             pressure = rho*sound**2/7*np.maximum(0., (density/rho)**7-1)
-            rates = np.zeros((n, 7))
+            rates = np.zeros((n, 12))
             if len(live):
                 packed = np.column_stack((x, volume, v, pressure, temp, k, density, liquid,
                                           mass/rho, rho, np.zeros(n), mass))
                 rates[live] = evaluate(packed[live], flow, d)
                 if not np.isfinite(rates).all():
                     raise ArithmeticError('Проверьте шаг SPH и сжатие частиц.')
-            accel, drho, heat, link, nut = rates[:, :3], *rates[:, 3:].T
+            accel, drho, heat, link, nut = rates[:, :3], *rates[:, 3:7].T
             eddy = max(eddy, nut.max())
             back = np.zeros(n)
             if cfg.get('rear') == 'fixed':
@@ -276,6 +307,13 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
             dt = min(left, .16*d/(sound+speed), .06*d*d/viscosity, .4/max(1., rate.max()))
             if flow['gamma']:
                 dt = min(dt, .1*np.sqrt(rho.min()*d**3/flow['gamma']))
+            if extended:
+                dt = min(dt, .7/max(1., rates[:, 11].max()))
+                visc_heat = dissipate(v, mass, rates, dt)
+                viscous += visc_heat.sum()
+                energy += visc_heat
+                # The viscous acceleration has already been integrated.
+                accel -= rates[:, 7:10]
             left -= dt
             rear = back*(temp-ambient)
             sink += dt*rear.sum()
@@ -284,7 +322,8 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
             if fraction:
                 light, _ = gas.optics(incident, dt)
                 loss, two, refl, trans = laser_step(light, order, start, sizes, rays, p, tables, layer,
-                                                    temp, ambient, volume, pairs, wavelength*1e-9, area, clipped)
+                                                    temp, ambient, volume, pairs, wavelength*1e-9, area, clipped,
+                                                    gpu if extended else None)
                 reflected += refl*dt
                 transmitted += trans*dt
                 absorbed += loss.sum()*dt
@@ -300,9 +339,12 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
             surface_t, available = np.zeros((2, nr))
             surface_t[rays] = temp[top]
             available[rays] = .25*np.maximum(0., energy[top])/area
-            qs, qg, out, down, up = radiation.exchange(
-                c['grey']*gas.mass, surface_t, gas.heavy, ambient, c['epsilon'], dt,
-                available, .25*gas.eh, sizes > 0)
+            if extended:
+                qs, qg, out, down, up = spectrum.exchange(gas, surface_t, available, dt, sizes > 0)
+            else:
+                qs, qg, out, down, up = radiation.exchange(
+                    c['grey']*gas.mass, surface_t, gas.heavy, ambient, c['epsilon'], dt,
+                    available, .25*gas.eh, sizes > 0)
             energy[top] += qs[rays]*area
             gas.eh += qg
             gas.radiation += qg
@@ -330,7 +372,7 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
             else:
                 gx, gy = tangential(surface_t.reshape(side, side), (sizes > 0).reshape(side, side), d)
             stress = np.column_stack((flow['slope']*gx.ravel(), flow['slope']*gy.ravel(),
-                                      -gas.pressure-flow['recoil']*dm/(area*dt)))
+                                      -gas.pressure[:nr]-flow['recoil']*dm/(area*dt)))
             accel[top] += stress[rays]*(area/original[top, None])
             density = np.maximum(rho, density+dt*drho)
             density[new_f == 0] = rho[new_f == 0]
@@ -360,12 +402,18 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
                     float(vaporized*1e15), float(gas.heavy.max()), float(gas.temp.max()),
                     float(returned*1e6), float(emitted*1e6), float(escaped*1e6),
                     float(np.linalg.norm(v, axis=1).max())])
+        if extended:
+            log[-1].append(float(viscous*1e6))
         if j in snapshots:
             frame, drops = capture(end, x, v, mass, rho, temp, liquid, d, base)
             frames.append(frame)
 
     plume = gas.results(areas)
-    plume['net_radiation_uJ'] = float(areas@gas.radiation*1e6)
+    plume['net_radiation_uJ'] = float(gas.area@gas.radiation*1e6)
+    if extended:
+        plume['spectrum'] = spectrum.result()
+        if spectrum.limited:
+            warnings.append('Излучение ограничено доступной тепловой энергией. Проверьте временное разрешение.')
     if buried:
         warnings.append('Под поверхностью достигнуто перегревание. Испарение разрешено только с открытой стороны.')
     if gas.underresolved or gas.stiff:
@@ -374,10 +422,12 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
         warnings.append('Выход за температурную таблицу, использованы крайние значения. Слои '+str(sorted(clipped)))
     if speed > .1*sound or compression > .1:
         warnings.append('Заметная сжимаемость. Проверьте скорость звука и разрешение.')
-    budget = dict(outside=outside, reflection=reflected+areas@gas.reflected,
+    budget = dict(outside=outside, reflection=reflected+gas.area@gas.reflected,
                   transmission=transmitted, thermal=energy.sum(), carriers=carriers.sum(),
-                  rear=sink, vapor=removed-areas@gas.injected, through=surplus,
+                  rear=sink, vapor=removed-gas.area@gas.injected, through=surplus,
                   gas=(plume['remaining_uJ']+plume['escaped_uJ'])*1e-6, radiation=escaped)
+    if extended:
+        budget['viscous_input'] = -viscous
     error = abs(pulse-sum(budget.values()))/pulse
     mass_error = abs(original.sum()-mass.sum()-vaporized)/original.sum()
     if not np.isfinite(error+mass_error) or max(error, mass_error) > 1e-7:

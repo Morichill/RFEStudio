@@ -26,7 +26,8 @@ __kernel void pairs(__global const Particle *particles, __global const int *offs
     int index=(int)a.rest.z;
     int3 cell=(int3)(index%nx,(index/nx)%ny,index/(nx*ny));
     double3 acceleration=(double3)(0.), gx=acceleration, gy=acceleration, gz=acceleration;
-    double heat=0., conductance=0.;
+    double heat=0., conductance=0., power=0., rate=0.;
+    double3 av=(double3)(0.);
     double spacing=support/2.2;
     double norm=210./(PI*support*support*support*support);
     double cap=480./PI*gamma/(support*support*support*support*support);
@@ -54,10 +55,13 @@ __kernel void pairs(__global const Particle *particles, __global const int *offs
                 double coupling=k>0?4.*a.mat.y*b.mat.y/k*f:0.;
                 heat+=coupling*(b.mat.x-a.mat.x);
                 conductance+=coupling;
+                double visc=f*(2.*eta+a.rest.y*eddy[i]+b.rest.y*eddy[j]);
+                power+=.5*visc*dot(dv,dv);
+                rate+=visc/a.rest.w;
                 if(a.mat.w<=0.)continue;
+                av+=visc*dv/a.rest.w;
                 double pressure=a.rest.w*b.rest.w*grad*(a.vel.w/(a.mat.z*a.mat.z)+b.vel.w/(b.mat.z*b.mat.z));
                 double attract=cap*a.rest.x*b.rest.x*q*(1.-q*q)*(1.-q*q)*min(a.mat.w,b.mat.w);
-                double visc=f*(2.*eta+a.rest.y*eddy[i]+b.rest.y*eddy[j]);
                 acceleration+=((attract-pressure)*dir+visc*dv)/a.rest.w;
             }
         }
@@ -68,12 +72,15 @@ __kernel void pairs(__global const Particle *particles, __global const int *offs
         double3 off=(double3)(gx.y+gy.x,gx.z+gz.x,gy.z+gz.y);
         double scale=cs*spacing;
         eddy[i]=scale*scale*sqrt(2.*dot(diag,diag)+dot(off,off))*a.mat.w;
-        out[7*i+3]=-trace*a.mat.z;
+        out[12*i+3]=-trace*a.mat.z;
     }else{
-        vstore3(acceleration,0,out+7*i);
-        out[7*i+4]=heat;
-        out[7*i+5]=conductance;
-        out[7*i+6]=eddy[i];
+        vstore3(acceleration,0,out+12*i);
+        out[12*i+4]=heat;
+        out[12*i+5]=conductance;
+        out[12*i+6]=eddy[i];
+        vstore3(av,0,out+12*i+7);
+        out[12*i+10]=power;
+        out[12*i+11]=rate;
     }
 }
 """
@@ -136,7 +143,7 @@ def devices(cl):
 
 
 class GPU:
-    def __init__(self, index, maximum):
+    def __init__(self, index, maximum, extended=False):
         try:
             self.cl = library()
         except OSError as exc:
@@ -149,9 +156,10 @@ class GPU:
         self.name = 'OpenCL FP64 · '+self.name
         self.cleanup = []
         self.limit = 64*maximum
-        sizes = (128*maximum, (self.limit+1)*4, 4*maximum, 8*maximum, 56*maximum)
-        self.bytes = sum(sizes)
-        if max(sizes) > largest or self.bytes > RESERVE or RESERVE > total:
+        sizes = (128*maximum, (self.limit+1)*4, 4*maximum, 8*maximum, 96*maximum)
+        extra = (4*2**20, 2*2**20) if extended else ()
+        self.bytes = sum(sizes+extra)
+        if max(sizes+extra) > largest or self.bytes > RESERVE or RESERVE > total:
             raise ValueError('Недостаточно памяти выбранного GPU.')
         err = I()
         def new(kind, *args, method=None):
@@ -163,7 +171,11 @@ class GPU:
         try:
             self.context = new('Context', None, 1, ct.byref(P(dev)), None, None)
             self.queue = new('CommandQueue', self.context, dev, 0)
-            source = ct.c_char_p(SOURCE.encode())
+            code = SOURCE
+            if extended:
+                from optical_gpu import KERNELS
+                code += KERNELS
+            source = ct.c_char_p(code.encode())
             prog = new('Program', self.context, 1, ct.byref(source), None, method='ProgramWithSource')
             if cl.clBuildProgram(prog, 0, None, None, None, None):
                 buf = ct.create_string_buffer(16384)
@@ -171,6 +183,11 @@ class GPU:
                 raise RuntimeError('Сборка OpenCL: '+buf.value.decode('utf8', 'replace')[:500])
             self.kernel = new('Kernel', prog, b'pairs')
             self.buffers = [new('MemObject', self.context, 1, size, None, method='Buffer') for size in sizes]
+            if extended:
+                self.kernels = {name: new('Kernel', prog, name.encode())
+                                for name in ('laser', 'shield', 'react', 'spectrum')}
+                self.scratch = [new('MemObject', self.context, 1, size, None, method='Buffer') for size in extra]
+                self.sizes = extra
         except Exception:
             self.close()
             raise
@@ -179,6 +196,25 @@ class GPU:
         while self.cleanup:
             release, obj = self.cleanup.pop()
             release(obj)
+
+    def run(self, name, count, params, arrays, length):
+        src = np.concatenate([np.asarray(a, dtype='float64').ravel() for a in arrays])
+        if not 0 < src.nbytes <= self.sizes[0] or not 0 < length*8 <= self.sizes[1]:
+            raise ValueError('Недостаточно места для расчёта оптики или кинетики на GPU.')
+        dest = np.empty(length)
+        cl, kernel = self.cl, self.kernels[name]
+        check(cl.clEnqueueWriteBuffer(self.queue, self.scratch[0], 1, 0, src.nbytes, src.ctypes.data,
+                                      0, None, None), name)
+        args = [P(x) for x in self.scratch]+[ct.c_double(x) for x in params]
+        for i, arg in enumerate(args):
+            check(cl.clSetKernelArg(kernel, i, ct.sizeof(arg), ct.byref(arg)), name)
+        check(cl.clEnqueueNDRangeKernel(self.queue, kernel, 1, None, ct.byref(S(count)),
+                                        None, 0, None, None), name)
+        check(cl.clEnqueueReadBuffer(self.queue, self.scratch[1], 1, 0, dest.nbytes, dest.ctypes.data,
+                                     0, None, None), name)
+        if not np.isfinite(dest).all():
+            raise ArithmeticError('Ошибка вычислений OpenCL в ядре '+name)
+        return dest
 
     def evaluate(self, particles, cfg, d):
         radius = 2.2*d
@@ -200,7 +236,7 @@ class GPU:
         particles[:, 14] = keys
         order = keys.argsort(kind='stable').astype(np.int32)
         offsets = np.r_[0, np.bincount(keys, minlength=nx*ny*nz).cumsum()].astype(np.int32)
-        out = np.empty((size, 7))
+        out = np.empty((size, 12))
         cl = self.cl
         for buf, data in zip(self.buffers, (particles, offsets, order)):
             check(cl.clEnqueueWriteBuffer(self.queue, buf, 1, 0, data.nbytes, data.ctypes.data, 0, None, None), 'запись')
