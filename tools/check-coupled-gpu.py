@@ -13,11 +13,12 @@ import processing
 from tests.test_coupled import case
 
 
-def compare(adapter, side, volume=False, spatial=False):
+def compare(adapter, side, volume=False, spatial=False, angular=False):
+    spatial = spatial or angular
     volume = volume or spatial
     if volume:
         import optics
-        path = Path(__file__).resolve().parents[1]/'media'/('spatial-inputs.json' if spatial else 'volume-inputs.json')
+        path = Path(__file__).resolve().parents[1]/'media'/('angular-inputs.json' if angular else 'spatial-inputs.json' if spatial else 'volume-inputs.json')
         record = json.loads(path.read_text(encoding='utf8'))
         options = record['options']
         spec, _ = optics.spec(dict(record['project'], wavelengths=[options['laser']['wavelength']]), {})
@@ -67,6 +68,11 @@ def compare(adapter, side, volume=False, spatial=False):
                     lambda r: [line['samples'] for line in r['plasma']['spectrum']['lines']]):
             for a, b in zip(*map(get, runs), strict=True):
                 np.testing.assert_allclose(a, b, rtol=1e-8, atol=1e-12, equal_nan=False)
+        if angular:
+            a, b = [r['plasma'] for r in runs]
+            np.testing.assert_equal(a['volume']['grid']['amr'], b['volume']['grid']['amr'])
+            for key in ('lower_count', 'upper_count', 'peak_W', 'spontaneous_pJ'):
+                np.testing.assert_allclose(a['spectrum']['lines'][0][key], b['spectrum']['lines'][0][key], rtol=1e-8)
         for d in range(3):
             np.testing.assert_allclose(*(r['plasma']['volume']['grid']['edges_um'][d] for r in runs),
                                        rtol=1e-8, atol=1e-10)
@@ -79,5 +85,6 @@ if __name__ == '__main__':
     parser.add_argument('--side', type=int)
     parser.add_argument('--volume', action='store_true', help='3D plume and spectral radiation example')
     parser.add_argument('--spatial', action='store_true', help='Adaptive plume, 3D streams and resolved lines')
+    parser.add_argument('--angular', action='store_true', help='Octree AMR, scattering and atomic transitions')
     args = parser.parse_args()
-    compare(args.adapter, args.side, args.volume, args.spatial)
+    compare(args.adapter, args.side, args.volume, args.spatial, args.angular)

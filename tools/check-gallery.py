@@ -23,21 +23,27 @@ def reproduce(name, key):
         next(data)
         reference = np.array(list(data), dtype=float)
     values = result[key]
-    if name in ('coupled','volume','spatial'):
+    if name in ('coupled','volume','spatial','angular'):
         gas = result['plasma']
         values = np.column_stack((values, np.array(gas['history'])[:, 2:],
                                   np.array(gas['kinetic']['history'])[:, 2:]))
-        if name in ('volume', 'spatial'):
+        if name in ('volume', 'spatial', 'angular'):
             with (base/f'{name}-spectrum.csv').open(encoding='utf-8-sig', newline='') as handle:
                 spectrum = np.loadtxt(handle, delimiter=';', skiprows=1)
             np.testing.assert_allclose(gas['spectrum']['bands'], spectrum, rtol=1e-7, atol=1e-15)
             assert gas['volume']['mass_error'] < 1e-9 and gas['energy_error'] < 1e-9
-        if name == 'spatial':
+        if name in ('spatial', 'angular'):
             lines = [[l['center_nm'], l['charge'], *row] for l in gas['spectrum']['lines'] for row in l['samples']]
             for key, data in [('lines', lines), ('grid', gas['volume']['grid']['history'])]:
-                sample = np.loadtxt(base/f'spatial-{key}.csv', delimiter=';', skiprows=1)
+                sample = np.loadtxt(base/f'{name}-{key}.csv', delimiter=';', skiprows=1)
                 np.testing.assert_allclose(data, sample, rtol=1e-7, atol=1e-14)
             assert gas['spectrum']['error'] < 1e-9
+            if name == 'angular':
+                line = gas['spectrum']['lines'][0]
+                ref = np.loadtxt(base/'angular-levels.csv', delimiter=';', skiprows=1)
+                np.testing.assert_allclose([line['center_nm'], *line['transition'], line['lower_count'],
+                                            line['upper_count'], line['peak_W'], line['spontaneous_pJ']],
+                                           ref, rtol=1e-7, atol=1e-14)
         assert result['energy_error'] < 1e-9 and result['mass_error'] < 1e-9
     if name == 'dynamic':
         effects = result['effects']
@@ -107,7 +113,32 @@ def grey_slab():
     np.testing.assert_allclose(numerical, exact, rtol=.005, atol=0.)
 
 
+def angular_study():
+    """Repeat the angular, mesh and scattering sensitivity controls from the README."""
+    record = json.loads((ROOT/'media/angular-inputs.json').read_text(encoding='utf-8'))
+    options = record['options']
+    spec, _ = optics.spec(dict(record['project'], wavelengths=[options['laser']['wavelength']]), {})
+    controls = options['coupled']['volume']['spatial']['angular']
+    for directions, parents, scatter, energy, escape, peak in [
+            (8, 6, 500, 671.136703, 487.202354, 5.3785504),
+            (24, 6, 500, 671.193552, 477.989531, 5.1348835),
+            (8, 0, 500, 682.496731, 468.294751, 5.0832311),
+            (8, 6, 0, 671.122759, 491.425728, 5.3785371)]:
+        controls.update(directions=directions, parents=parents, scatter=scatter)
+        result = studies.run(record['kind'], spec, options, lambda *_: None)
+        spectrum = result['plasma']['spectrum']
+        line = spectrum['lines'][0]
+        values = [line['spontaneous_pJ'], sum(spectrum['leakage_uJ'])*1e6,
+                  max(sample[-1] for sample in line['samples'])]
+        print(directions, parents, scatter, *values)
+        np.testing.assert_allclose(values, [energy, escape, peak], rtol=1e-6)
+        assert max(result['energy_error'], spectrum['error']) < 1e-9
+
+
 if __name__ == '__main__':
+    if sys.argv[1:] == ['--angular-study']:
+        angular_study()
+        sys.exit(0)
     grey_slab()
     reproduce('convergence', 'curves')
     reproduce('crater', 'profile')
@@ -117,3 +148,4 @@ if __name__ == '__main__':
     reproduce('coupled', 'history')
     reproduce('volume', 'history')
     reproduce('spatial', 'history')
+    reproduce('angular', 'history')
