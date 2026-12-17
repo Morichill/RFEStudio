@@ -48,7 +48,11 @@ def estimate(kind,d,nbytes=0):
             disk += 32*MiB + cells*512
             if options.get('effects'):
                 from surface import parameters
-                parameters(options, layers)
+                modes = parameters(options, layers)
+                if modes.get('flow', {}).get('model') == 'ns':
+                    # Sparse axisymmetric pressure projection, face graph and maps.
+                    ram += 128*MiB + cells*12288
+                    disk += 8*MiB + cells*192
                 ram += 16*MiB + cells*512
                 disk += 4*MiB + cells*64
         elif kind in ('photons', 'ttm', 'convergence'):

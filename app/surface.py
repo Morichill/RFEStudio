@@ -14,14 +14,34 @@ def parameters(options, layers):
         'plasma': [('opacity', 0, 1e10), ('lifetime_ns', 1e-6, 1e12)]}
     if not isinstance(cfg, dict) or cfg.keys()-limits.keys():
         raise ValueError('Проверьте выбор механизмов абляции.')
-    if 'spall' in cfg and layers != 1:
-        raise ValueError('Для акустического откола нужен один однородный слой.')
+    extended = {
+        'flow': ('ns', [('recoil', 0, 1e5)]),
+        'plasma': ('lte', [('mass_u', 1, 500), ('ion_eV', .1, 100),
+                           ('collision_Hz', 1e6, 1e18), ('length_nm', .1, 1e7),
+                           ('heat_fraction', 0, 1)])}
+
+    def checked(fields, schema):
+        return {name: _num(fields.get(name), name, lo, hi) for name, lo, hi in schema}
+
     result = {}
     for key, fields in cfg.items():
         if not isinstance(fields, dict):
             raise ValueError('Заполните коэффициенты абляции.')
-        result[key] = {name: _num(fields.get(name), name, lo, hi)
-                       for name, lo, hi in limits[key]}
+        if key == 'spall' and 'layers' in fields:
+            rows = fields['layers']
+            if not isinstance(rows, list) or len(rows) != layers or not all(isinstance(r, dict) for r in rows):
+                raise ValueError('Нужны акустические параметры каждого слоя.')
+            bond = [('bond_MPa', 1e-6, 1e6)]
+            result[key] = dict(layers=[checked(row, limits[key]+(bond if i else []))
+                                       for i, row in enumerate(rows)])
+            continue
+        if key == 'spall' and layers != 1:
+            raise ValueError('Укажите параметры откола по слоям и прочность каждой границы.')
+        result[key] = checked(fields, limits[key])
+        if 'model' in fields:
+            if key not in extended or fields['model'] != extended[key][0]:
+                raise ValueError('Неизвестная модель поверхности.')
+            result[key].update(checked(fields, extended[key][1]), model=fields['model'])
     return result
 
 
@@ -127,10 +147,21 @@ class Release:
 
 
 class Surface:
-    def __init__(self, cfg, mass, rho, dz, nz, radii, area):
+    def __init__(self, cfg, mass, rho, dz, nz, radii, area, wavelength=532.):
         self.cfg, self.rho, self.nz = cfg, rho, nz
         self.radii, self.area = radii, area
-        self.wave = Release(cfg['spall'], mass.shape, dz[0]) if 'spall' in cfg else None
+        self.wave = self.stack = self.melt = self.plume = None
+        if 'layers' in cfg.get('spall', {}):
+            from stackwave import StackRelease
+            self.wave = self.stack = StackRelease(cfg['spall']['layers'], mass.shape, dz, rho, nz)
+        elif 'spall' in cfg:
+            self.wave = Release(cfg['spall'], mass.shape, dz[0])
+        if cfg.get('flow', {}).get('model') == 'ns':
+            from melt import Melt
+            self.melt = Melt(cfg['flow'], mass.shape, rho, dz, nz, radii, area)
+        if cfg.get('plasma', {}).get('model') == 'lte':
+            from plume import Plume
+            self.plume = Plume(cfg['plasma'], len(mass), wavelength)
         self.plasma = cfg.get('plasma')
         (self.column, self.screened, self.vapor, self.fragments, self.fragment_heat,
          self.recession, self.cut_depth, self.tau_max) = np.zeros((8, len(mass)))
@@ -139,18 +170,25 @@ class Surface:
     def illuminate(self, incident, dt):
         if not self.plasma:
             return incident
+        if self.plume:
+            light, tau = self.plume.optics(incident, dt)
+            self.tau_max = np.maximum(self.tau_max, tau)
+            self.screened = self.plume.absorbed+self.plume.reflected
+            return light
         tau = self.column*self.plasma['opacity']
         self.tau_max = np.maximum(self.tau_max, tau)
         self.screened += dt*incident*(-np.expm1(-tau))
         return incident*np.exp(-tau)
 
-    def step(self, before, fields, temp, liquid, heat, dt, acoustic):
+    def step(self, before, fields, temp, liquid, heat, dt, acoustic, carried=None):
         mass, energy, carriers, pairs = fields
         dm = before-mass
         vapor = dm.sum(axis=1)
         self.vapor += vapor
         self.recession += (dm/self.rho).sum(axis=1)
-        if self.plasma:
+        if self.plume:
+            self.plume.step(vapor, carried, dt)
+        elif self.plasma:
             # Constant evaporation rate over the interval, exact linear decay.
             x = dt/(self.plasma['lifetime_ns']*1e-9)
             self.column *= math.exp(-x)
@@ -163,11 +201,23 @@ class Surface:
                 self.fragment_heat += ((energy+carriers)*cap).sum(axis=1)
                 for field in fields:
                     field[cap] = 0.
-        if 'flow' in self.cfg and liquid.any():
+        if self.melt:
+            load = vapor*self.cfg['flow']['recoil']/dt
+            if self.plume:
+                load += self.plume.pressure
+            self.melt.advance(fields, liquid, temp, load, dt)
+            self.flow_steps = self.melt.steps
+        elif 'flow' in self.cfg and liquid.any():
             steps, steep = advect(self.cfg['flow'], fields, self.rho, self.nz, temp, liquid,
                                   self.radii, self.area, dt, 48000-self.flow_steps)
             self.flow_steps += steps
             self.steep |= steep
+
+    def sample(self, time):
+        if self.melt:
+            self.melt.sample(time)
+        if self.plume:
+            self.plume.sample(time)
 
     def summary(self, grid, depth, fluence, initial, mass, warnings):
         tension = np.zeros_like(depth)
@@ -182,7 +232,18 @@ class Surface:
         error = abs(self.area@residual)/(self.area.sum()*initial.sum())
         if not np.isfinite(error) or error > 1e-9:
             raise ArithmeticError('Нарушен баланс массы. Проверьте шаг течения.')
-        return dict(enabled=list(self.cfg), mass_error=float(error),
+        details = {}
+        if self.stack:
+            details['stack'] = self.stack.results(self.area)
+        if self.melt:
+            details['melt'] = self.melt.results(grid, warnings)
+        if self.plume:
+            details['plume'] = self.plume.results(self.area)
+            if self.plume.underresolved:
+                warnings.append('Факел расширяется более чем на 25 % за шаг. Проверьте результат на мелкой сетке.')
+            if self.plume.peaks[2].max() > 90:
+                warnings.append('Ионизация выше 90 %. Проверьте вклад многократной ионизации.')
+        return dict(enabled=list(self.cfg), **details, mass_error=float(error),
                     vapor_pg=float(self.area@self.vapor*1e15),
                     spall_pg=float(self.area@self.fragments*1e15),
                     fragment_uJ=float(self.area@self.fragment_heat*1e6),

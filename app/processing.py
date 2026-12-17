@@ -179,12 +179,18 @@ def solve(spec, options, report):
     mass0 = rho*dz
     kmax = np.maximum(props['ks'], props['kl'])
     alpha_max = float(np.max(kmax/(rho*cp)))
-    if math.sqrt(alpha_max*times[-1]) > .2*radius:
+    cfg_effects = surface.parameters(options, len(layers))
+    hydro = cfg_effects.get('flow', {}).get('model') == 'ns'
+    if hydro:
+        from melt import radial_heat
+    if not hydro and math.sqrt(alpha_max*times[-1]) > .2*radius:
         warnings.append('Длина диффузии превышает 20 % радиуса пучка. Проверьте влияние поперечного теплоотвода.')
     # Half-cell resistance provides a bound even with a dissimilar neighbour.
     inverse_dt = float(np.max(5*kmax/(rho*cp*dz**2)))
+    if hydro:
+        inverse_dt = max(inverse_dt, 5*alpha_max/(r[1]*radius)**2)
     if times[-1]*inverse_dt > MAX_STEPS:
-        raise ValueError('Для осевой диффузии нужно более 24 000 шагов. Укоротите интервал или укрупните сетку.')
+        raise ValueError('Для теплопроводности нужно более 24 000 шагов. Укоротите интервал или укрупните сетку.')
     mass = np.tile(mass0, (nr, 1))
     def empty():
         return np.zeros_like(mass)
@@ -198,11 +204,11 @@ def solve(spec, options, report):
     maximum_melt = np.zeros(nr)
     plume = _num(options.get('shield', 0), 'Порог экранирования, Вт/м²', 0, 1e35)
     peak_intensity = beam['beam']['intensity_W_cm2']*1e4
-    cfg_effects = surface.parameters(options, len(layers))
-    effects = surface.Surface(cfg_effects, mass, rho, dz, nz, r*radius, area) if cfg_effects else None
+    effects = surface.Surface(cfg_effects, mass, rho, dz, nz, r*radius, area, wavelength) if cfg_effects else None
     wave = effects.wave if effects else None
     if wave:
-        release_end = (6 if gaussian else 1)*tau+2*dz.sum()/cfg_effects['spall']['sound']
+        window = 6*wave.transit if effects.stack else 2*dz.sum()/cfg_effects['spall']['sound']
+        release_end = (6 if gaussian else 1)*tau+window
         if times[-1] < release_end:
             warnings.append('Волна разгрузки может не успеть пройти образец. Увеличьте время остывания.')
     if plume and peak_intensity >= plume and 'plasma' in cfg_effects:
@@ -219,7 +225,7 @@ def solve(spec, options, report):
         rate = max(inverse_dt, wave.frequency) if acoustic else inverse_dt
         divisions = max(1, math.ceil(duration*rate))
         if steps+divisions > MAX_STEPS:
-            raise ValueError('Достигнут предел временной сетки. Сократите время остывания.')
+            raise ValueError('Превышен предел 24 000 шагов. Укоротите экспозицию или охлаждение, проверьте скорость звука и толщину слоёв.')
         steps += divisions
         dt = duration/divisions
         incident = fluence*(fraction/duration)
@@ -229,6 +235,11 @@ def solve(spec, options, report):
             q, back = exchange(temp, liquid, width, mass, props, dt, ambient, fixed)
             rear_loss += back
             energy += q
+            if hydro:
+                local_t, f = phase(np.divide(energy, mass, out=empty(), where=mass > 0),
+                                   ambient, cp, tm, fusion)
+                conductivity = props['ks']+(props['kl']-props['ks'])*f
+                energy += radial_heat(width, r*radius, local_t, conductivity, dt, area)
             heat = 0.
             if fraction:
                 n, k = indices(temp, ambient, props, nz, clipped)
@@ -287,7 +298,7 @@ def solve(spec, options, report):
             peak = np.maximum(peak, np.where(receded, props['tb'], temp))
             peak_liquid = np.maximum(peak_liquid, np.where(receded, 1., liquid))
             if effects:
-                effects.step(before, (mass, energy, carriers, pairs), temp, liquid, heat, dt, acoustic)
+                effects.step(before, (mass, energy, carriers, pairs), temp, liquid, heat, dt, acoustic, carried)
                 h = np.divide(energy, mass, out=empty(), where=mass > 0)
                 temp, liquid = phase(h, ambient, cp, tm, fusion)
             grown = freeze(peak_liquid, liquid, grown, dt, props['crystal_ns']*1e-9)
@@ -296,6 +307,8 @@ def solve(spec, options, report):
             melt = np.sum(liquid*mass/rho, axis=1)
             maximum_melt = np.maximum(maximum_melt, melt)
         depth = np.sum((mass0-mass)/rho, axis=1)
+        if effects:
+            effects.sample(end)
         log.append([end*1e9, float(temp.max()), reflectance if fraction else None,
                     float(melt.max()*1e9), float(depth.max()*1e9)])
     if clipped:
