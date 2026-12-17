@@ -144,7 +144,7 @@ func extract(a assets, stage string, desktop bool, progress notify) (*manifest, 
 	if total > 1536*MiB {
 		return nil, errors.New("Превышен допустимый размер данных.")
 	}
-	for _, key := range []string{"RFEStudio.exe", "Uninstall.exe", "app/server.py", "app/ui/index.html", "START_RU.txt", "OpticsRuntime.tar.gz", "app/data/ri.sqlite", "app/data/glass.sqlite"} {
+	for _, key := range []string{"RFEStudio.exe", "Uninstall.exe", "app/server.py", "app/ui/index.html", "START_RU.txt", "runtime/python.exe", "runtime/python313._pth", "runtime/meep/_meep.pyd", "app/data/ri.sqlite", "app/data/glass.sqlite"} {
 		if !exact[key] {
 			return nil, fmt.Errorf("Не найден файл %s", key)
 		}
@@ -154,7 +154,7 @@ func extract(a assets, stage string, desktop bool, progress notify) (*manifest, 
 	for _, f := range z.File {
 		label := "Устанавливаем рабочие файлы"
 		switch {
-		case f.Name == "OpticsRuntime.tar.gz":
+		case strings.HasPrefix(f.Name, "runtime/"):
 			label = "Копируем вычислительную среду Meep"
 		case strings.HasPrefix(f.Name, "app/data/"):
 			label = "Копируем справочники материалов"

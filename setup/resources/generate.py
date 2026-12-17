@@ -8,6 +8,8 @@ if not ICON.exists() and (HERE.parents[1]/'dist35').exists(): ICON = HERE.parent
 if not ICON.exists() and (HERE.parents[1]/'dist35').exists(): ICON = HERE.parents[1]/'dist35/win/Optics.ico'
 if not ICON.is_file():
     ICON = HERE.parents[1] / 'win' / 'Optics.ico'
+if not ICON.is_file():
+    ICON = HERE.parents[1] / 'platform/amd64/win/Optics.ico'
 # (COFF Machine, architecture-specific ADDR32NB relocation)
 TARGETS = {'amd64': (0x8664, 3), 'arm64': (0xaa64, 2)}
 ROLES = {'setup': 'Установка', 'uninstall': 'Удаление'}

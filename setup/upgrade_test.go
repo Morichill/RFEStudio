@@ -67,3 +67,32 @@ func TestUpgradeFrom31(t *testing.T) {
 		assertOnly(t, filepath.Dir(dir), dir)
 	})
 }
+
+// An installed WSL distribution is external to the application directory.
+// Replacing the bundled tarball must leave the user's files intact.
+func TestUpgradeWSLToNative(t *testing.T) {
+	dir, s := firstInstall(t)
+	m, err := metadata(dir)
+	mustOK(t, err)
+	for _, name := range []string{"runtime/python.exe", "runtime/python313._pth", "runtime/meep/_meep.pyd"} {
+		mustOK(t, os.Remove(filepath.Join(dir, name)))
+		delete(m.Files, name)
+	}
+	mustOK(t, os.Remove(filepath.Join(dir, "runtime", "meep")))
+	mustOK(t, os.Remove(filepath.Join(dir, "runtime")))
+	archive := "OpticsRuntime.tar.gz"
+	body := []byte("legacy image")
+	m.Files[archive] = hashBytes(body)
+	mustOK(t, os.WriteFile(filepath.Join(dir, archive), body, 0600))
+	raw, err := json.Marshal(m)
+	mustOK(t, err)
+	mustOK(t, os.WriteFile(filepath.Join(dir, markerName), raw, 0600))
+	mustOK(t, os.WriteFile(filepath.Join(dir, "user.optics.json"), []byte("keep"), 0600))
+	saved, err := installApp(sample(t, "native"), dir, true, s.wiring(), passProgress)
+	mustOK(t, err)
+	checkInstalled(t, dir, "native", true, s)
+	assertFile(t, filepath.Join(saved, "user.optics.json"), "keep")
+	if _, err := os.Stat(filepath.Join(dir, archive)); !os.IsNotExist(err) {
+		t.Fatal("legacy tarball in the native installation")
+	}
+}

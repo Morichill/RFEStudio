@@ -22,9 +22,9 @@ type sampleEntry struct {
 
 func sampleFiles(tag string) []sampleEntry {
 	files := []sampleEntry{}
-	for _, name := range []string{"RFEStudio.exe", "Uninstall.exe", "app/server.py", "app/ui/index.html", "START_RU.txt", "OpticsRuntime.tar.gz", "app/data/ri.sqlite", "app/data/glass.sqlite", "docs/Пример.md", "examples/Si.csv"} {
+	for _, name := range []string{"RFEStudio.exe", "Uninstall.exe", "app/server.py", "app/ui/index.html", "START_RU.txt", "runtime/python.exe", "runtime/python313._pth", "runtime/meep/_meep.pyd", "app/data/ri.sqlite", "app/data/glass.sqlite", "docs/Пример.md", "examples/Si.csv"} {
 		body := tag + "|" + name
-		if name == "OpticsRuntime.tar.gz" {
+		if name == "runtime/meep/_meep.pyd" {
 			body += strings.Repeat("x", 280000)
 		}
 		files = append(files, sampleEntry{name, body, 0600})

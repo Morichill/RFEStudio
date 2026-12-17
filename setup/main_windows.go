@@ -197,19 +197,6 @@ func checkDestination() error {
 		return e
 	}
 	need := uint64(370 * MiB)
-	if old == nil {
-		if strings.EqualFold(filepath.VolumeName(home), filepath.VolumeName(parent)) {
-			need += 2048 * MiB
-		} else {
-			free, e := pcFree(home)
-			if e != nil {
-				return e
-			}
-			if free < 2048*MiB {
-				return fmt.Errorf("Для WSL в профиле Windows нужно 2048 МиБ. Свободно %d МиБ.", free/MiB)
-			}
-		}
-	}
 	if n < need {
 		return fmt.Errorf("Недостаточно места на диске %s Требуется %d МиБ. Свободно %d МиБ.", filepath.VolumeName(parent), need/MiB, n/MiB)
 	}
@@ -257,9 +244,9 @@ func makeControls() {
 		setCheck(desktopCheck, desktop)
 		setCheck(autoCheck, true)
 	}
-	noteText := "При первом запуске программа подготовит среду WSL 2. Для установки компонента Windows могут потребоваться интернет и перезагрузка."
+	noteText := "Python и Meep для Windows входят в комплект. Для расчётов не нужны WSL и подключение к интернету."
 	if uninstall {
-		noteText = "Проекты, библиотеки, профиль окна и вычислительная среда WSL 2 останутся на компьютере. При повторной установке их можно будет использовать снова."
+		noteText = "Профиль и пользовательские данные сохранятся. Ранее зарегистрированные среды WSL останутся на компьютере."
 	}
 	note = label(noteText, 30, 343, 565, 50, 0, smallFont)
 	if uninstall {
@@ -374,7 +361,7 @@ func complete(r outcome) {
 	default:
 		if uninstall {
 			setTitle(opTitle, "Программа удалена")
-			setTitle(description, "Среда WSL 2 и пользовательские данные сохранены.")
+			setTitle(description, "Пользовательские данные сохранены.")
 		} else {
 			setTitle(opTitle, "Установка завершена")
 			setTitle(description, "Открыть RFE Studio можно через меню «Пуск».")
