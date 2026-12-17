@@ -1,0 +1,76 @@
+{
+  "version": "0.1",
+  "kind": "processing",
+  "project": {
+    "name": "Кремний · лазер 532 нм",
+    "mode": "tmm",
+    "lo": 532,
+    "hi": 1064,
+    "count": 1,
+    "px": 360,
+    "py": 360,
+    "dx": 5,
+    "r": 210,
+    "t": 210,
+    "pad": 300,
+    "pml": 500,
+    "decay": 120,
+    "pol": "Ex",
+    "layers": [
+      {
+        "name": "Кремний",
+        "color": "#799be9",
+        "shape": "film",
+        "x": 180,
+        "y": 120,
+        "thickness": 10000,
+        "mat": "main/Si/Franta-300K",
+        "incoherent": false,
+        "physics": "si"
+      }
+    ]
+  },
+  "options": {
+    "laser": {
+      "wavelength": 532,
+      "mode": "energy",
+      "power": 6,
+      "duration": 10,
+      "rate": 1000,
+      "temporal": "gaussian",
+      "profile": "gaussian",
+      "radius": 1000,
+      "f": 100,
+      "m2": 1,
+      "defocus": 0,
+      "ambient": 300,
+      "rear": "fixed",
+      "cool": 3000,
+      "mesh": 1
+    },
+    "process": [
+      {
+        "name": "Кремний",
+        "material": "\"main/Si/Franta-300K\"",
+        "rho": 2000,
+        "cp": 1000,
+        "ks": 6,
+        "kl": 4,
+        "tm": 1200,
+        "tb": 2400,
+        "fusion": 400000,
+        "vapor": 3000000,
+        "crystal_ns": 5,
+        "beta": 1e-08,
+        "sigma": 1e-22,
+        "isat": 100000000000000,
+        "carrier_ns": 1,
+        "stored": 0.25,
+        "dn": 0.0001,
+        "dk": 1e-05,
+        "table": ""
+      }
+    ],
+    "shield": 0
+  }
+}
