@@ -48,7 +48,9 @@
 дополнительную отметку. До трёх уровней AMR, направленное рассеяние
 и кинетика уровней описаны в docs/MultilevelPlume.md. Для фотоионизации,
 радиационной накачки, таблицы CR и уширения Штарка откройте
-docs/PhotoPlume.md. На GPU OpenCL FP64 доступен расчёт уровней CR.
+docs/PhotoPlume.md. Для загрузки NIST и CHIANTI, фотоионизации возбуждённых
+уровней, рекомбинации RR и DR и экранирования см. docs/AtomicPlume.md.
+На GPU OpenCL FP64 доступны расчёт уровней CR и профили Фойгта.
 См. AngularPlume.md, AdaptivePlume.md,
 LaserCoupled.md и VolumePlume.md.
 

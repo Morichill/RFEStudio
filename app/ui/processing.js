@@ -1,3 +1,4 @@
+import {importer} from './atomicImport.js'
 import {$,esc,num,chart,legend,csv,table} from './common.js'
 import {plumePanel,showPlume} from './plume.js'
 import {sprayPanel,showSpray} from './spray.js'
@@ -177,6 +178,7 @@ export function processingInputs(layers,saved,wavelength,val){
  ${val('scatter','Рассеяние газа, м²/кг',angular?.scatter??500,0,1e8)}
  ${val('phase-g','Средний косинус g · −0,95…0,95',angular?.g??0,-.95,.95)}
  </div>
+ ${importer(angular)}
  <label>Переходы · нижний и верхний уровни в см⁻¹, веса gₗ и gᵤ, A в с⁻¹, заряд 0…3, ширина в нм
  <textarea rows="3" id="ls-transitions" placeholder="Пусто для расчёта без переходов">${esc((angular?.transitions||[]).map(r=>r.join(' ')).join('\n'))}</textarea></label>
  <button id="ls-atom" type="button">Переход Si I · 197,76 нм</button>
@@ -192,9 +194,17 @@ export function processingInputs(layers,saved,wavelength,val){
  <label>Таблица CR · Tₑ в К, затем все Υ и все ширины Штарка в нм при 10²³ м⁻³
  <textarea id="ls-rates" rows="3" placeholder="Пусто для постоянных Υ без Штарка">${esc((angular?.rates||[]).map(r=>r.join(' ')).join('\n'))}</textarea></label>
  <button id="ls-photo-demo" type="button">Пример фотопроцессов · один переход</button>
- <small>Условные данные. От 2 до 64 строк по возрастанию Tₑ. Интерполяция по ln Tₑ, за границами действуют крайние значения. Исходная ширина задаётся без Штарка. Сечения только для основных состояний. Исключите двойной учёт в фоновом поглощении.</small>
+ <small>Условные данные. От 2 до 64 строк по возрастанию Tₑ. Интерполяция по ln Tₑ, за границами действуют крайние значения. Исходная ширина задаётся без Штарка. Эти три сечения относятся к основным состояниям. Исключите двойной учёт в фоновом поглощении.</small>
+ <label>Фотоионизация возбуждённых уровней · заряд, уровень в см⁻¹, сечение в м²
+ <textarea id="ls-excited" rows="2" placeholder="Например, 0 50566.414 2e-22">${esc((angular?.excited||[]).map(row=>row.join(' ')).join('\n'))}</textarea></label>
+ <label>Рекомбинация · Tₑ в К, три RR, затем три DR в м³/с для зарядов +1, +2, +3
+ <textarea id="ls-capture" rows="3" placeholder="Пусто для прежнего коэффициента рекомбинации">${esc((angular?.capture||[]).map(row=>row.join(' ')).join('\n'))}</textarea></label>
+ <small>Таблица заменяет локальную рекомбинацию. Энергия фотонов поступает в перенос. RR — радиационная, DR — диэлектронная.</small>
+ <label class="ls-effect"><input type="checkbox" id="ls-ipd" ${angular?.ipd?'checked':''}>Понижение порогов · электронное экранирование Дебая</label>
+ <button id="ls-continuum-demo" type="button">Пример Si I · возбуждение и рекомбинация</button>
+ <small>Условные сечения и коэффициенты. Дебаевская оценка применима при слабой связи.</small>
  </fieldset>
- <small>При g &gt; 0 преобладает рассеяние вперёд, при g &lt; 0 — назад. Грани соседей согласуются в пределах 2:1. Для двух уровней начните с 12 делений. При выборе GPU угловой перенос, динамика газа и заряды идут на GPU. GPU также решает кинетику уровней CR. Лазерные лучи в газе и профили линий рассчитываются на CPU. Лимит 1,2 млн комбинаций ячейки, интервала и направления.</small>
+ <small>При g &gt; 0 преобладает рассеяние вперёд, при g &lt; 0 — назад. Грани соседей согласуются в пределах 2:1. Для двух уровней начните с 12 делений. При выборе GPU угловой перенос, динамика газа и заряды идут на GPU. GPU также решает кинетику уровней CR. GPU вычисляет профили Фойгта. Лазерные лучи в газе трассирует CPU. Лимит 1,2 млн комбинаций ячейки, интервала и направления.</small>
  </fieldset>
  <small id="ls-axial-note">Шесть направлений вдоль координатных осей. Меняются размеры ячеек газа, число ячеек сохраняется. До 450 000 пар «ячейка и спектральный интервал».</small>
  </fieldset>

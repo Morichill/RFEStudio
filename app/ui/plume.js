@@ -7,7 +7,7 @@ export function plumePanel(data){
  const {volume:v,spectrum:s}=data.plasma
  if(!v)return ''
  const cr=data.plasma.kinetic?.excitation
- const ph=cr?.photons
+ const ph=cr?.photons, bf=cr?.continuum,last=bf?.history.at(-1)
  const levels=s.lines?.filter(l=>l.transition)||[]
  const max=Math.max(...s.bands.map(r=>r[6]),1e-99)
  return `<section id="plume-view">
@@ -25,7 +25,12 @@ export function plumePanel(data){
  ${v.grid?.amr?`<p>AMR · ${v.grid.amr.parents} базовых ячеек → <b>${v.grid.amr.leaves} активных</b> · делений ${v.grid.amr.divisions??v.grid.amr.split.length} · глубина до ${v.grid.amr.depth||1}. Направлений · ${s.angular.directions} (${s.angular.backend||'CPU'}). Рассеяние · ${fmt(s.angular.scatter)} м²/кг · g = ${s.angular.g??0}. До ${s.angular.max_hops} проходов.</p>`:''}
  ${cr?`<h3>Неравновесные уровни · CR · ${cr.backend}</h3>
  <p>Энергия возбуждения в газе · ${fmt(cr.remaining_pJ)} пДж. Случаев расхода свыше 95 % энергии электронов · ${cr.limited}. Случаев инверсии · ${cr.inverted}.</p>
- ${ph?`<p>Фотоионизации из Z = 0, 1, 2 · ${ph.ionized.map(fmt).join(' / ')} шт. Энергия фотоэлектронов · ${fmt(ph.electron_pJ)} пДж. Ограничений при насыщении · ${ph.limited}.</p>
+ ${bf?`<h3>Рекомбинация и понижение порогов</h3>
+ ${table(['Канал','Радиационная, шт.','Диэлектронная, шт.','Макс. Δχ, эВ'],[0,1,2].map(z=>[(z+1)+' → '+z,fmt(last[1+z]),fmt(last[4+z]),fmt(last[9+z])]))}
+ <p>Испущено до перепоглощения · RR ${fmt(last[7])} пДж · DR ${fmt(last[8])} пДж.</p>
+ ${bf.excited.length?table(['Заряд','Уровень, см⁻¹','Фотоионизации, шт.'],bf.excited.map(([z,v],i)=>[z,v,fmt(last[i+12])])):''}
+ <button type="button" id="pl-continuum-csv">Рекомбинация CSV</button>`:''}
+ ${ph?`<p>Фотоионизации основных состояний из Z = 0, 1, 2 · ${ph.ionized.map(fmt).join(' / ')} шт. Энергия фотоэлектронов · ${fmt(ph.electron_pJ)} пДж. Ограничений при насыщении · ${ph.limited}.</p>
  ${table(['λ, нм','Накачка, шт.','Макс. добавка Штарка, нм'],levels.map((l,j)=>[num(l.center_nm,6),fmt(ph.pumped[j]),fmt(ph.stark_nm[j])]))}
  <button type="button" id="pl-photo-csv">Фото CSV</button>`:''}
  <div class="row"><select id="pl-cr-level" aria-label="История возбуждения"><option>Энергия возбуждения, пДж</option>${cr.levels.map(([z,e])=>'<option>Заряд '+z+' · '+e+' см⁻¹, шт.</option>').join('')}</select>
@@ -59,6 +64,8 @@ export function showPlume({volume:v,spectrum:s,kinetic}){
  const canvas=$('pl-map'),ctx=canvas.getContext('2d'),plane=$('pl-plane'),field=$('pl-field'),slice=$('pl-slice')
  const cr=kinetic?.excitation
  if(cr){
+  const bf=cr.continuum
+  if(bf)$('pl-continuum-csv').onclick=()=>csv('continuum',['time_ns','RR_1','RR_2','RR_3','DR_1','DR_2','DR_3','RR_pJ','DR_pJ','peak_IPD_0_eV','peak_IPD_1_eV','peak_IPD_2_eV',...bf.excited.map(([z,v])=>'photo_Z'+z+'_'+v+'_cm_inv')],bf.history)
   const ph=cr.photons
   if(ph)$('pl-photo-csv').onclick=()=>csv('photons',['time_ns','photoelectron_pJ','ionized_Z0','ionized_Z1','ionized_Z2',...ph.pumped.map((_,i)=>'pumped_'+(i+1)),...ph.stark_nm.map((_,i)=>'peak_stark_nm_'+(i+1))],ph.history)
   const level=$('pl-cr-level')
