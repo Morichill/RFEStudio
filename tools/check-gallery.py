@@ -24,7 +24,7 @@ def reproduce(name, key):
         reference = np.array(list(data), dtype=float)
     np.testing.assert_allclose(result[key], reference, rtol=1e-6, atol=1e-8)
     print(f'{name}: {len(reference)} matching rows')
-    if name == 'crater':
+    if name in ('crater', 'surface'):
         print('depth (nm), base mesh:', result['crater_nm'])
         options['laser']['mesh'] = 2
         fine = studies.run(record['kind'], spec, options, lambda *_: None)
@@ -36,3 +36,4 @@ def reproduce(name, key):
 if __name__ == '__main__':
     reproduce('convergence', 'curves')
     reproduce('crater', 'profile')
+    reproduce('surface', 'profile')
