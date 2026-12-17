@@ -9,7 +9,8 @@ from importlib import import_module
 
 import solver
 
-LABELS = {'volume':'Объёмная сцена · серия','adaptive': 'Локальная сетка МКЭ', 'nearfield': 'Сечение поля', 'design': 'Оптимизация', 'refine': 'Сходимость сетки'}
+LASER_STUDIES = {'photons': 'Перенос фотонов', 'pulse_train': 'Серия импульсов'}
+LABELS = {**LASER_STUDIES, 'volume':'Объёмная сцена · серия','adaptive': 'Локальная сетка МКЭ', 'nearfield': 'Сечение поля', 'design': 'Оптимизация', 'refine': 'Сходимость сетки'}
 
 
 def envelope(kind, project, options):
@@ -30,6 +31,12 @@ def envelope(kind, project, options):
 def run(kind, spec, options, report):
     if kind not in LABELS:
         raise ValueError('Неизвестный тип исследования.')
+    if kind == 'photons':
+        import photons
+        return photons.solve(spec, options, report)
+    if kind == 'pulse_train':
+        import laser
+        return laser.run(spec, pulses=options['pulses'], report=report)
     if kind == 'adaptive': spec['mode']='tmm'
     if kind in ('nearfield','refine'):
         spec['mode'] = 'meep'

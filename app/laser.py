@@ -230,8 +230,28 @@ def _time_steps(tau, gaussian, cool, mesh):
     return times,np.r_[fractions,np.zeros(len(tail))]
 
 
+def _pulse_train(tau, gaussian, cool, mesh, count, rate):
+    """Construct non-overlapping pulses. Each pulse deposits unit integrated weight."""
+    span = (6 if gaussian else 1)*tau
+    period = 1/rate
+    if period < span*(1-1e-12):
+        raise ValueError('Период должен быть не короче 6τ для гауссовых импульсов или τ для прямоугольных.')
+    period = max(period, span)
+    times, weights = [0.], []
+    for i in range(count):
+        gap = cool if i == count-1 else period-span
+        if gap < span*1e-12:
+            gap = 0.
+        t, w = _time_steps(tau,gaussian,gap,mesh)
+        times.extend(t[1:]+period*i)
+        weights.extend(w)
+    if np.any(np.diff(times) <= 0):
+        raise ValueError('Временные масштабы слишком различаются. Проверьте частоту, длительность и охлаждение.')
+    return np.asarray(times), np.asarray(weights)
+
+
 def _diffuse(z_width, capacity, conductivity, abs_cells, times,
-             fractions, rear, radial, layer_ids, count, ambient):
+             fractions, rear, radial, layer_ids, count, ambient, report=None):
     """Finite volumes in (r,z), backwards Euler, insulated outer edge.
 
     A disk's exact area is the radial mass. Diagonalise the self-adjoint
@@ -271,7 +291,9 @@ def _diffuse(z_width, capacity, conductivity, abs_cells, times,
     surface = [np.zeros(nr)]
     spatial_peak = [0.]
     removed = 0.
-    for a, b, weight in zip(times[:-1],times[1:],fractions):
+    for step, (a, b, weight) in enumerate(zip(times[:-1],times[1:],fractions)):
+        if report and step % 25 == 0:
+            report(100*step/len(fractions), 'Теплоперенос в серии импульсов')
         dt = b-a
         rhs = x*mass[None,:] + weight*projected
         band[0,1:] = dt*lower[:-1]
@@ -292,7 +314,7 @@ def _diffuse(z_width, capacity, conductivity, abs_cells, times,
         if g_back:
             removed += float(area @ temperatures[:,-1])*g_back*dt
     stored = float((area @ temperatures) @ mass)
-    deposited = float((area @ fluence)*abs_cells.sum())
+    deposited = float((area @ fluence)*abs_cells.sum()*np.sum(fractions))
     rel_error = abs(stored+removed-deposited)/deposited if deposited else 0.
     if not math.isfinite(rel_error) or rel_error>.03 or not np.isfinite(peak_slice).all():
         raise ArithmeticError('Не сошёлся тепловой баланс. Уменьшите контраст масштабов по глубине и времени.')
@@ -459,8 +481,8 @@ def _apply_changes(out, layers, physics, nks, d, lam, la, means, peaks, ambient)
     out.update(layers=result,Rhot=rh,Thot=th,Ahot=ah)
 
 
-def run(data):
-    """Laser API. One exposure, one sample, no persistent state."""
+def run(data, *, pulses=1, report=None):
+    """Laser API. One sample and an isolated exposure or a pulse train."""
     cfg = data.get('laser',{})
     out = _beam(cfg)
     if data.get('preview'):
@@ -522,7 +544,18 @@ def run(data):
     out.update(R=R,T=T,A=sum(la),wavelength=wavelength)
     if sum(la)<1e-12:
         warnings.append('Практически нет поглощения на выбранной длине волны. Проверьте значения коэффициента экстинкции k.')
-    times,fractions = _time_steps(tau,gaussian,cool,mesh)
+    if type(pulses) is not int or not 1 <= pulses <= 32:
+        raise ValueError('Допустимо от 1 до 32 импульсов.')
+    if pulses > 1:
+        if cfg.get('mode') == 'cw':
+            raise ValueError('Выберите импульсный режим излучения.')
+        rate = _num(cfg.get('rate'), 'Частота, Гц', 1e-9, 1e15)
+        times,fractions = _pulse_train(tau,gaussian,cool,mesh,pulses,rate)
+        warnings[:] = [s for s in warnings if not s.startswith('Средняя мощность пересчитана')]
+        warnings.append('Оптические свойства неизменны. Энергия нагрева дана за серию, параметры пучка и фотогенерация — за один импульс.')
+        out.update(pulses=pulses, rate_Hz=rate, incident_uJ=pulses*out['beam']['energy_uJ'])
+    else:
+        times,fractions = _time_steps(tau,gaussian,cool,mesh)
     layer_ids = np.repeat(np.arange(len(layers)),[len(g)-1 for g in grids])
     dz = np.concatenate([np.diff(g) for g in grids])
     capacity = np.array(capacities)[layer_ids]
@@ -531,7 +564,7 @@ def run(data):
     radial = _radial_mesh(out['beam']['radius_um']*1e-6,float(diff.max()),times[-1],
                           cfg.get('profile','gaussian'),out['beam']['energy_uJ']*1e-6,mesh)
     heat,means,peaks = _diffuse(dz,capacity,conductivity,omega,times,fractions,rear,
-                                radial,layer_ids,len(layers),ambient)
+                                radial,layer_ids,len(layers),ambient,report)
     out.update(heat)
     if out['energy_error']>.0001:
         warnings.append('Невязка теплового баланса больше 0,01 %. Проверьте сетку и время расчёта.')

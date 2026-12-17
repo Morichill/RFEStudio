@@ -20,7 +20,7 @@ def worker_args(*args):
 
 
 worker_flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
-MIN_TESTS=170
+MIN_TESTS=182
 state=Path(os.environ.get('OPTICS_HOME',str(Path.home()/'.optics-studio')))
 state.mkdir(parents=True,exist_ok=True)
 scheduler=capacity.Scheduler(state)
@@ -93,8 +93,16 @@ def launch_study(kind,data):
         if 'process' in job and job['process'].poll() is None:
             raise ValueError('Уже идёт расчёт. Дождитесь окончания или остановите его.')
         p=data['project']
-        s,notes=spec(p,data.get('materials',{}))
-        s['mode']=p['mode']
+        if kind == 'pulse_train':
+            options = data['options']
+            s = dict(project=p, materials=data.get('materials',{}),
+                     laser=options['laser'], physics=options['physics'])
+            notes = []
+        else:
+            if kind == 'photons':
+                p = dict(p, wavelengths=[data['options']['laser']['wavelength']])
+            s,notes=spec(p,data.get('materials',{}))
+            s['mode']=p['mode']
         if (kind in ('volume','nearfield','refine') or (kind=='design' and s['mode']=='meep')) and not has_meep:
             raise ValueError('Для запуска этой задачи нужен PyMeep.')
         tmp=tempfile.TemporaryDirectory(prefix='optics-study-')

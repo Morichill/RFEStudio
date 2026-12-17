@@ -33,7 +33,26 @@ def estimate(kind,d,nbytes=0):
     shape=None
     gpu=0
     limits=[]
-    if kind in studies.LABELS:
+    if kind in studies.LASER_STUDIES:
+        options = d.get('options', {})
+        if not isinstance(options,dict) or not isinstance(options.get('laser'), dict):
+            raise ValueError('Проверьте параметры лазера.')
+        layers = _count(len(d['project']['layers']),1,100)
+        label = studies.LASER_STUDIES[kind]
+        if kind == 'photons':
+            import photons
+            histories = _count(options.get('histories'),100,500000)
+            ram += 160*MiB + min(histories, photons.BATCH)*1024 + layers*4096
+            disk += 16*MiB
+        else:
+            pulses = _count(options.get('pulses'),2,32)
+            mesh = _count(options['laser'].get('mesh',1),1,2)
+            # Up to 520 time intervals per pulse and mesh level. Retain the
+            # radial surface history plus the tridiagonal and field buffers.
+            steps = pulses*mesh*520
+            ram += (256+44*mesh+layers*2)*MiB + steps*(8*1024+1024)
+            disk += 24*MiB + steps*512
+    elif kind in studies.LABELS:
         # A refinement or search is admitted at the largest requested mesh.
         upper,pixels=studies.envelope(kind,d['project'],d.get('options',{}))
         bound=estimate('run',{'project':upper},nbytes)
@@ -49,7 +68,7 @@ def estimate(kind,d,nbytes=0):
         bound['ram']+=112*MiB+pixels*2500
         bound['disk']+=24*MiB+pixels*900
         return bound
-    if kind in ('run','gpu'):
+    elif kind in ('run','gpu'):
         p=d['project']
         if p['mode'] not in ('meep','tmm'):raise ValueError('Неизвестный решатель оптики.')
         n=_count(len(p['wavelengths']),1,5001)
