@@ -23,24 +23,28 @@ def reproduce(name, key):
         next(data)
         reference = np.array(list(data), dtype=float)
     values = result[key]
-    if name in ('coupled','volume','spatial','angular'):
+    if name in ('coupled','volume','spatial','angular','multilevel'):
         gas = result['plasma']
         values = np.column_stack((values, np.array(gas['history'])[:, 2:],
                                   np.array(gas['kinetic']['history'])[:, 2:]))
-        if name in ('volume', 'spatial', 'angular'):
+        if name in ('volume', 'spatial', 'angular', 'multilevel'):
             with (base/f'{name}-spectrum.csv').open(encoding='utf-8-sig', newline='') as handle:
                 spectrum = np.loadtxt(handle, delimiter=';', skiprows=1)
             np.testing.assert_allclose(gas['spectrum']['bands'], spectrum, rtol=1e-7, atol=1e-15)
             assert gas['volume']['mass_error'] < 1e-9 and gas['energy_error'] < 1e-9
-        if name in ('spatial', 'angular'):
+        if name in ('spatial', 'angular', 'multilevel'):
             lines = [[l['center_nm'], l['charge'], *row] for l in gas['spectrum']['lines'] for row in l['samples']]
             for key, data in [('lines', lines), ('grid', gas['volume']['grid']['history'])]:
                 sample = np.loadtxt(base/f'{name}-{key}.csv', delimiter=';', skiprows=1)
                 np.testing.assert_allclose(data, sample, rtol=1e-7, atol=1e-14)
             assert gas['spectrum']['error'] < 1e-9
-            if name == 'angular':
+            if name == 'multilevel':
+                history = np.loadtxt(base/'multilevel-history.csv', delimiter=';', skiprows=1)
+                np.testing.assert_allclose(gas['kinetic']['excitation']['history'], history,
+                                           rtol=1e-7, atol=1e-12)
+            if name in ('angular', 'multilevel'):
                 line = gas['spectrum']['lines'][0]
-                ref = np.loadtxt(base/'angular-levels.csv', delimiter=';', skiprows=1)
+                ref = np.loadtxt(base/f'{name}-levels.csv', delimiter=';', skiprows=1)
                 np.testing.assert_allclose([line['center_nm'], *line['transition'], line['lower_count'],
                                             line['upper_count'], line['peak_W'], line['spontaneous_pJ']],
                                            ref, rtol=1e-7, atol=1e-14)
@@ -135,7 +139,31 @@ def angular_study():
         assert max(result['energy_error'], spectrum['error']) < 1e-9
 
 
+def multilevel_study():
+    """Change one control at a time on identical beam, mesh and atomic inputs."""
+    record = json.loads((ROOT/'media/multilevel-inputs.json').read_text(encoding='utf-8'))
+    options = record['options']
+    spec, _ = optics.spec(dict(record['project'], wavelengths=[options['laser']['wavelength']]), {})
+    controls = options['coupled']['volume']['spatial']['angular']
+    upsilon = controls.pop('upsilon')
+    print('populations;depth;g;spontaneous_pJ;escape_pJ;center_pJ_nm;balance')
+    for depth, g, cr in [(2, .55, False), (2, .55, True), (2, 0., True), (1, .55, True)]:
+        if cr:
+            controls['upsilon'] = upsilon
+        controls.update(g=g, depth=depth)
+        result = studies.run(record['kind'], spec, options, lambda *_: None)
+        spectrum = result['plasma']['spectrum']
+        line = spectrum['lines'][0]
+        center = min(line['samples'], key=lambda row: abs(row[0]-line['center_nm']))
+        print(spectrum['angular']['populations'], depth, g, line['spontaneous_pJ'],
+              sum(spectrum['leakage_uJ'])*1e6, center[-1], spectrum['error'], sep=';', flush=True)
+        assert max(result['energy_error'], spectrum['error']) < 1e-9
+
+
 if __name__ == '__main__':
+    if sys.argv[1:] == ['--multilevel-study']:
+        multilevel_study()
+        sys.exit(0)
     if sys.argv[1:] == ['--angular-study']:
         angular_study()
         sys.exit(0)
@@ -149,3 +177,4 @@ if __name__ == '__main__':
     reproduce('volume', 'history')
     reproduce('spatial', 'history')
     reproduce('angular', 'history')
+    reproduce('multilevel', 'history')

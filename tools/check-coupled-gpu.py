@@ -13,12 +13,19 @@ import processing
 from tests.test_coupled import case
 
 
-def compare(adapter, side, volume=False, spatial=False, angular=False):
+def compare(adapter, side, volume=False, spatial=False, angular=False, multilevel=False, stress=False):
+    multilevel = multilevel or stress
+    angular = angular or multilevel
     spatial = spatial or angular
     volume = volume or spatial
-    if volume:
+    if stress:
+        from tests.test_multilevel import case as stress_case
+        spec, options, controls = stress_case()
+        controls.update(depth=3, parents=28, directions=24, g=-.6)
+    elif volume:
         import optics
-        path = Path(__file__).resolve().parents[1]/'media'/('angular-inputs.json' if angular else 'spatial-inputs.json' if spatial else 'volume-inputs.json')
+        name = 'multilevel' if multilevel else 'angular' if angular else 'spatial' if spatial else 'volume'
+        path = Path(__file__).resolve().parents[1]/'media'/f'{name}-inputs.json'
         record = json.loads(path.read_text(encoding='utf8'))
         options = record['options']
         spec, _ = optics.spec(dict(record['project'], wavelengths=[options['laser']['wavelength']]), {})
@@ -70,6 +77,11 @@ def compare(adapter, side, volume=False, spatial=False, angular=False):
                 np.testing.assert_allclose(a, b, rtol=1e-8, atol=1e-12, equal_nan=False)
         if angular:
             a, b = [r['plasma'] for r in runs]
+            if (a['spectrum']['angular']['backend'], b['spectrum']['angular']['backend']) != ('OpenCL FP64', 'CPU'):
+                raise AssertionError('Expected the GPU angular solver and CPU reference')
+            if multilevel:
+                np.testing.assert_allclose(a['kinetic']['excitation']['history'],
+                                           b['kinetic']['excitation']['history'], rtol=1e-8, atol=1e-10)
             np.testing.assert_equal(a['volume']['grid']['amr'], b['volume']['grid']['amr'])
             for key in ('lower_count', 'upper_count', 'peak_W', 'spontaneous_pJ'):
                 np.testing.assert_allclose(a['spectrum']['lines'][0][key], b['spectrum']['lines'][0][key], rtol=1e-8)
@@ -86,5 +98,7 @@ if __name__ == '__main__':
     parser.add_argument('--volume', action='store_true', help='3D plume and spectral radiation example')
     parser.add_argument('--spatial', action='store_true', help='Adaptive plume, 3D streams and resolved lines')
     parser.add_argument('--angular', action='store_true', help='Octree AMR, scattering and atomic transitions')
+    parser.add_argument('--multilevel', action='store_true', help='Nested AMR, anisotropic GPU transfer and CR kinetics')
+    parser.add_argument('--stress', action='store_true', help='Three levels, 24 ordinates, g=-0.6 and CR')
     args = parser.parse_args()
-    compare(args.adapter, args.side, args.volume, args.spatial, args.angular)
+    compare(args.adapter, args.side, args.volume, args.spatial, args.angular, args.multilevel, args.stress)
