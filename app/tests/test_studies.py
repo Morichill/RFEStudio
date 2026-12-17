@@ -29,6 +29,20 @@ def cases():
 
 
 class StudyAdmission(unittest.TestCase):
+    def test_read_during_replace(self):
+        path = Path('output.json')
+        with patch.object(server.time, 'sleep') as wait, patch.object(Path, 'read_text') as read:
+            read.side_effect = [PermissionError(), '{"done": true}']
+            self.assertTrue(server.read_result(path)['done'])
+            wait.assert_called_once_with(.04)
+            read.reset_mock()
+            read.side_effect = PermissionError()
+            with self.assertRaises(PermissionError):
+                server.read_result(path)
+            self.assertEqual(read.call_count, 10)
+            read.side_effect = FileNotFoundError()
+            self.assertFalse(server.read_result(path)['done'])
+
     def test_denial_precedes_lookup_and_start(self):
         for kind,options in cases().items():
             for resource in ('ram','disk'):

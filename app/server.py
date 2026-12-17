@@ -7,6 +7,7 @@ from optics import BASE, EC_META, spec, tmm, sample, ri
 from glass_src import glass
 import solver, capacity, studies
 import platform
+import time
 for variable in ('OMP_NUM_THREADS','OPENBLAS_NUM_THREADS','MKL_NUM_THREADS'):
     os.environ[variable]='1'
 def physics():
@@ -20,7 +21,7 @@ def worker_args(*args):
 
 
 worker_flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
-MIN_TESTS=271
+MIN_TESTS=272
 state=Path(os.environ.get('OPTICS_HOME',str(Path.home()/'.optics-studio')))
 state.mkdir(parents=True,exist_ok=True)
 scheduler=capacity.Scheduler(state)
@@ -46,6 +47,19 @@ def atomic(path,obj):
     tmp.write_text(json.dumps(obj,ensure_ascii=False,allow_nan=False),encoding='utf8')
     tmp.replace(path)
 
+def read_result(path):
+    # Windows can deny a concurrent read during the worker's atomic replace.
+    for attempt in range(10):
+        try:
+            return json.loads(path.read_text('utf8'))
+        except FileNotFoundError:
+            return dict(rows=[], done=False, stage='Загрузка PyMeep')
+        except PermissionError:
+            if attempt == 9:
+                raise
+            time.sleep(.04)
+
+
 def poll(token=None):
     with lock:
         if token is not None and job.get('token')!=token:
@@ -55,7 +69,7 @@ def poll(token=None):
         process=job['process']
         f=job['file']
         code=process.poll()
-        data=json.loads(f.read_text('utf8')) if f.exists() else dict(rows=[],done=False,stage='Загрузка PyMeep')
+        data=read_result(f)
         # A final JSON may precede process teardown and release of its reservation.
         if token and code is None and data.get('done'):
             try:code=process.wait(timeout=.12)
