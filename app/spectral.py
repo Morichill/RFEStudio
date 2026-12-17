@@ -29,6 +29,11 @@ def validate(settings, nr):
         raise ValueError('Границы от 1 нм должны возрастать, последняя 0 означает ∞. Требуется 0 ≤ ε ≤ 1.')
 
 
+    if 'spatial' in settings:
+        from spatial import bins
+        bins(settings, nr)
+
+
 def fractions(t, edge):
     t = np.atleast_1d(t)
     cut = h*c*1e9/(k*edge[:-1, None]*np.maximum(t, 1e-15))

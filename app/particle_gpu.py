@@ -143,7 +143,7 @@ def devices(cl):
 
 
 class GPU:
-    def __init__(self, index, maximum, extended=False):
+    def __init__(self, index, maximum, extended=False, spatial=False):
         try:
             self.cl = library()
         except OSError as exc:
@@ -158,6 +158,8 @@ class GPU:
         self.limit = 64*maximum
         sizes = (128*maximum, (self.limit+1)*4, 4*maximum, 8*maximum, 96*maximum)
         extra = (4*2**20, 2*2**20) if extended else ()
+        if spatial:
+            extra = (10*2**20, 20*2**20)
         self.bytes = sum(sizes+extra)
         if max(sizes+extra) > largest or self.bytes > RESERVE or RESERVE > total:
             raise ValueError('Недостаточно памяти выбранного GPU.')
@@ -174,7 +176,8 @@ class GPU:
             code = SOURCE
             if extended:
                 from optical_gpu import KERNELS
-                code += KERNELS
+                from gas_gpu import KERNELS as GAS
+                code += KERNELS+GAS
             source = ct.c_char_p(code.encode())
             prog = new('Program', self.context, 1, ct.byref(source), None, method='ProgramWithSource')
             if cl.clBuildProgram(prog, 0, None, None, None, None):
@@ -185,7 +188,7 @@ class GPU:
             self.buffers = [new('MemObject', self.context, 1, size, None, method='Buffer') for size in sizes]
             if extended:
                 self.kernels = {name: new('Kernel', prog, name.encode())
-                                for name in ('laser', 'shield', 'react', 'spectrum')}
+                                for name in ('laser', 'shield', 'react', 'spectrum', 'euler', 'rays3')}
                 self.scratch = [new('MemObject', self.context, 1, size, None, method='Buffer') for size in extra]
                 self.sizes = extra
         except Exception:

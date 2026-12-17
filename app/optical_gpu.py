@@ -38,7 +38,7 @@ __kernel void shield(__global const double *src, __global double *dest,
         double mod=hypot(real,imag);
         double n=sqrt(.5*(mod+real)), k=n>0.?imag/(2.*n):sqrt(.5*(mod-real));
         peak=max(peak,((n-1.)*(n-1.)+k*k)/((n+1.)*(n+1.)+k*k));
-        dest[2*nr+j]=k*scale;
+        dest[2*nr+j]=k*scale*src[nr+2*count+j];
     }
     double flux=src[i]*(1.-peak);
     for(int z=nz-1;z>=0;z--){
@@ -57,7 +57,8 @@ __kernel void react(__global const double *src, __global double *dest,
                     double dt, double dz, double exchange, double impact, double recombine,
                     double e, double t1, double t2, double t3){
     int id=get_global_id(0);
-    __global const double *a=src+id*6;
+    __global const double *a=src+id*7;
+    dz=a[6];
     __global double *out=dest+id*8;
     double n=a[0]+a[1]+a[2]+a[3], ne=a[1]+2*a[2]+3*a[3];
     if(n<=0.){for(int i=0;i<8;i++)out[i]=0.;return;}

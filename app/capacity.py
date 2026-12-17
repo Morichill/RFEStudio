@@ -61,6 +61,11 @@ def estimate(kind,d,nbytes=0):
                     grid3d = controls['volume']
                     voxels = grid3d['nz']*controls['side']**2
                     ram += 32*MiB + voxels*(2048+len(grid3d['bands'])*320)
+                    if 'spatial' in grid3d:
+                        from spatial import bins
+                        bands = len(bins(grid3d, controls['side']**2))
+                        ram += 16*MiB + voxels*(bands*192+1024)
+                        disk += 2*MiB
                     disk += 8*MiB + voxels*512
                 disk += 48*MiB
             elif options.get('effects'):

@@ -191,7 +191,7 @@ def solve(spec, options, report):
         if c['device'] == 'GPU':
             from particle_gpu import GPU
             report(0, 'Подготовка OpenCL FP64')
-            gpu = GPU(c['adapter'], len(geometry[1]), 'volume' in c)
+            gpu = GPU(c['adapter'], len(geometry[1]), 'volume' in c, 'spatial' in c.get('volume', {}))
         return evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report)
     finally:
         if gpu is not None:
@@ -260,7 +260,14 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
         from spectral import Spectrum
         config = c['volume']
         gas = VolumePlume(plasma, side, config['nz'], wavelength, d, gpu)
-        spectrum = Spectrum(config['bands'], config['nz'], nr, ambient, area, gpu)
+        if 'spatial' in config:
+            from gas_grid import Grid
+            from spatial import SpatialSpectrum
+            opts = config['spatial']
+            gas.grid = Grid(gas.shape, gas.spacing, opts['strength'], opts['interval'])
+            spectrum = SpatialSpectrum(config, gas.grid, ambient, gpu)
+        else:
+            spectrum = Spectrum(config['bands'], config['nz'], nr, ambient, area, gpu)
     else:
         gas = KineticPlume(plasma, nr, wavelength, areas)
         gas.radiation = np.zeros(nr)
@@ -371,8 +378,11 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
                 gy, gx = np.gradient(surface_t.reshape(side, side), d)
             else:
                 gx, gy = tangential(surface_t.reshape(side, side), (sizes > 0).reshape(side, side), d)
+            traction = gas.pressure[:nr]
+            if extended and gas.grid:
+                traction = gas.grid.surface(traction, reverse=True)
             stress = np.column_stack((flow['slope']*gx.ravel(), flow['slope']*gy.ravel(),
-                                      -gas.pressure[:nr]-flow['recoil']*dm/(area*dt)))
+                                      -traction-flow['recoil']*dm/(area*dt)))
             accel[top] += stress[rays]*(area/original[top, None])
             density = np.maximum(rho, density+dt*drho)
             density[new_f == 0] = rho[new_f == 0]

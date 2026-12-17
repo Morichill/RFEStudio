@@ -6,12 +6,17 @@ from kinetics import KineticPlume, Z
 from plume import drude, ratio
 
 
-def fluxes(u, velocity, pressure, sound, spacing, dt):
+def fluxes(u, velocity, pressure, sound, spacing, dt, grid=None):
     """Unsplit local Lax-Friedrichs flux. Open faces except at the target z=0.
 
     u[..., :4] carries mass by charge, then momentum, total energy excluding
     binding, and two advected heat tracers for partition of pressure work.
     """
+    if grid:
+        height = grid.length.reshape(grid.shape)
+        u = u/height[..., None]
+        pressure = pressure/height
+        weights = height*grid.weight.reshape(grid.shape)
     delta = np.zeros_like(u)
     escaped = np.zeros(u.shape[-1])
     for i, dx in enumerate(spacing):
@@ -24,10 +29,19 @@ def fluxes(u, velocity, pressure, sound, spacing, dt):
         lo, hi = [slice(None)]*3, [slice(None)]*3
         lo[axis], hi[axis] = slice(None, -1), slice(1, None)
         a, b = tuple(lo), tuple(hi)
+        if grid:
+            dx = 1.
         link = (.5*dt/dx)*((f[a]+f[b])-np.maximum(speed[a], speed[b])[..., None]*(u[b]-u[a]))
-        delta[a] -= link
-        delta[b] += link
+        if grid:
+            width = grid.width[i].reshape(tuple(-1 if j == axis else 1 for j in range(3)))
+            delta[a] -= link/width[a][..., None]
+            delta[b] += link/width[b][..., None]
+        else:
+            delta[a] -= link
+            delta[b] += link
         for end, sign in ((0, -1), (-1, 1)):
+            if grid:
+                dx = grid.width[i][end]
             face = [slice(None)]*3
             face[axis] = end
             j = tuple(face)
@@ -37,7 +51,11 @@ def fluxes(u, velocity, pressure, sound, spacing, dt):
             else:
                 out = (.5*dt/dx)*(sign*f[j]+speed[j][..., None]*u[j])
                 delta[j] -= out
+                if grid:
+                    out *= weights[j][..., None]
                 escaped += out.sum(axis=(0, 1))
+    if grid:
+        return (u+delta)*height[..., None], escaped
     return u+delta, escaped
 
 
@@ -48,6 +66,7 @@ class VolumePlume(KineticPlume):
         self.dz = cfg['length_nm']*1e-9
         self.spacing = (d, d, self.dz)
         self.gpu = gpu
+        self.grid = None
         n = self.nr*nz
         super().__init__(cfg, n, wavelength, np.full(n, d*d))
         self.momentum = np.zeros((n, 3))
@@ -57,31 +76,36 @@ class VolumePlume(KineticPlume):
 
     def optics(self, incident, dt):
         """Peak-density Fresnel estimate once, then attenuate from top to bottom."""
+        if self.grid:
+            original = incident
+            incident = self.grid.surface(incident)
         neutral = self.mass*(1-self.x)*self.cfg['opacity']
         collision = self.cfg['collision_Hz']
         nr, nz = self.nr, self.nz
         if self.gpu:
             w = self.omega
             factor = e**2/(epsilon_0*m_e)/(w*w+collision**2)
-            data = self.gpu.run('shield', nr, [nr, nz, factor, collision/w, 2*w*self.dz/c],
-                                [incident, self.ne, neutral], 2*nr*(nz+1))
+            data = self.gpu.run('shield', nr, [nr, nz, factor, collision/w, 2*w/c],
+                                [incident, self.ne, neutral, self.length], 2*nr*(nz+1))
             reflected, out = data[:2*nr].reshape(2, nr)
             absorbed, electrons = data[2*nr:].reshape(2, -1)
         else:
             r, alpha = drude(self.ne, self.omega, collision)
             reflected = incident*r.reshape(nz, nr).max(axis=0)
-            tau = (alpha*self.dz+neutral).reshape(nz, nr)
+            tau = (alpha*self.length+neutral).reshape(nz, nr)
             out = incident-reflected
             loss = np.empty_like(tau)
             for i in reversed(range(nz)):
                 loss[i] = out*(-np.expm1(-tau[i]))
                 out = out-loss[i]
             absorbed = loss.ravel()
-            electrons = absorbed*ratio(alpha*self.dz, tau.ravel())
+            electrons = absorbed*ratio(alpha*self.length, tau.ravel())
         self.reflected[:nr] += reflected*dt
         self.pending = absorbed*dt
         self.light_e = electrons*dt
         self.absorbed += self.pending
+        if self.grid:
+            out = original*self.grid.surface(ratio(out, incident), reverse=True)
         return out, None
 
     def react(self, dt):
@@ -91,7 +115,7 @@ class VolumePlume(KineticPlume):
         result = self.gpu.run('react', len(self.mass),
                               [dt, self.dz, cfg['exchange_ps']*1e-12, cfg['impact'],
                                cfg['recombine'], e, *self.threshold],
-                              [np.column_stack((self.pop, self.ee, self.eh))], 8*len(self.mass))
+                              [np.column_stack((self.pop, self.ee, self.eh, self.length))], 8*len(self.mass))
         y = result.reshape(-1, 8)
         self.pop, self.ee, self.eh = y[:, :4].copy(), y[:, 4].copy(), y[:, 5].copy()
         self.limited += int(y[:, 6].sum())
@@ -101,20 +125,33 @@ class VolumePlume(KineticPlume):
     def transport(self, dt):
         u = np.column_stack((self.pop*self.atom, self.momentum,
                             self.ee+self.eh+.5*self.mass*self.speed**2, self.ee, self.eh))
+        widths = self.grid.width if self.grid else [np.full(n, dx) for n, dx in zip(self.shape[::-1], self.spacing)]
+        smallest = np.array([w.min() for w in widths])
         left = dt
         for _ in range(64):
             mass = u[:, :4].sum(axis=1)
             v = np.divide(u[:, 4:7], mass[:, None], out=np.zeros_like(self.momentum), where=mass[:, None] > 0)
             pressure = (2/3)*np.maximum(0., u[:, 7]-.5*np.sum(u[:, 4:7]*v, axis=1))
             sound = np.sqrt((5/3)*ratio(pressure, mass))
-            inv = np.sum(np.max(np.abs(v)+sound[:, None], axis=0)/self.spacing)
+            inv = np.sum(np.max(np.abs(v)+sound[:, None], axis=0)/smallest)
             step = min(left, .42/max(inv, 1.))
             self.substeps += 1
-            u, lost = fluxes(u.reshape(*self.shape, 10), v.reshape(*self.shape, 3),
-                             pressure.reshape(self.shape), sound.reshape(self.shape), self.spacing, step)
-            u = u.reshape(-1, 10)
+            if self.gpu:
+                result = self.gpu.run('euler', len(u), [self.shape[2], self.nz, step],
+                                      [*widths, u], 15*len(u)).reshape(-1, 15)
+                u = result[:, :10]
+                loss = result[:, 10:]
+                lost = self.grid.weight@loss if self.grid else loss.sum(axis=0)
+                escaped_energy = lost[4]
+            else:
+                u, lost = fluxes(u.reshape(*self.shape, 10), v.reshape(*self.shape, 3),
+                                 pressure.reshape(self.shape), sound.reshape(self.shape), self.spacing, step,
+                                 self.grid)
+                u = u.reshape(-1, 10)
+                escaped_energy = lost[7]
             self.lost += lost[:4].sum()
-            self.escaped[0] += lost[7]+lost[:4]@self.potential/self.atom
+            weight = self.grid.weight[0] if self.grid else 1.
+            self.escaped[0] += (escaped_energy+lost[:4]@self.potential/self.atom)/weight
             left -= step
             if left <= 1e-12*dt:
                 break
@@ -137,6 +174,9 @@ class VolumePlume(KineticPlume):
             return
         face = slice(0, self.nr)
         self.supplied += vapor.sum()
+        if self.grid:
+            vapor = self.grid.surface(vapor)
+            carried = self.grid.surface(carried)
         old = self.mass[face].copy()
         self.mass[face] += vapor
         mix = ratio(old, self.mass[face])
@@ -160,31 +200,35 @@ class VolumePlume(KineticPlume):
         self.transport(dt)
         self.react(.5*dt)
         keep = np.exp(-dt/(self.cfg['lifetime_ns']*1e-9))
-        self.lost += self.mass.sum()*(1-keep)
+        self.lost += (self.grid.weight@self.mass if self.grid else self.mass.sum())*(1-keep)
         self.escaped += (self.u+.5*self.mass*self.speed**2)*(1-keep)
         for field in (self.pop, self.momentum, self.mass, self.ee, self.eh):
             field *= keep
         self.state()
+        if self.grid:
+            self.grid.adapt(self)
         self.max_z = np.maximum(self.max_z, self.mean)
         self.peaks = np.maximum(self.peaks, self.values())
 
     def sample(self, time):
         super().sample(time)
-        profile = self.mass.reshape(self.nz, self.nr).sum(axis=1)
+        profile = (self.mass*self.area).reshape(self.nz, self.nr).sum(axis=1)
         z = np.searchsorted(profile.cumsum(), .99*profile.sum())+1 if profile.any() else 0
-        self.log[-1][-1] = float(z*self.dz*1e6)
+        self.log[-1][-1] = float((self.grid.edges[2][z] if self.grid else z*self.dz)*1e6)
 
     def results(self, area):
         r = super().results(self.area)
-        mass_error = abs(self.supplied-self.lost-self.mass.sum())/max(self.supplied, 1e-300)
+        mass_error = abs(self.supplied-self.lost-self.mass@self.area/area[0])/max(self.supplied, 1e-300)
         if not np.isfinite(mass_error) or mass_error > 1e-7:
             raise ArithmeticError('Нарушен баланс массы объёмной плазмы.')
         velocity = np.divide(self.momentum, self.mass[:, None], out=np.zeros_like(self.momentum),
                              where=self.mass[:, None] > 0)
-        fields = np.column_stack((self.mass/self.dz, self.ne, self.temp, self.heavy, self.mean,
+        fields = np.column_stack((self.mass/self.length, self.ne, self.temp, self.heavy, self.mean,
                                   self.pressure*1e-6, velocity))
         r['volume'] = dict(shape=list(self.shape), spacing_um=(np.array(self.spacing)*1e6).tolist(),
                            fields=fields.tolist(), mass_error=float(mass_error), steps=self.substeps,
                            remaining_pg=float(self.mass@self.area*1e15),
                            escaped_pg=float(self.lost*area[0]*1e15))
+        if self.grid:
+            r['volume']['grid'] = self.grid.result()
         return r
