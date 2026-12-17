@@ -1,0 +1,216 @@
+"""OpenCL 1.2 FP64 particle kernels. Uses only the OS driver, no Python bindings."""
+import ctypes as ct
+import sys
+
+import numpy as np
+
+P, U, B, S, I = ct.c_void_p, ct.c_uint, ct.c_uint64, ct.c_size_t, ct.c_int
+RESERVE = 64*2**20
+
+# Eight double2 records per particle. The neighbour grid is sorted on the host.
+SOURCE = r"""
+#pragma OPENCL EXTENSION cl_khr_fp64 : enable
+#define PI 3.14159265358979323846
+typedef struct {
+    double4 pos;  // x y z volume
+    double4 vel;  // vx vy vz pressure
+    double4 mat;  // T k density phase
+    double4 rest; // rest volume, rest density, grid index, mass
+} Particle;
+__kernel void pairs(__global const Particle *particles, __global const int *offsets,
+                    __global const int *order, __global double *eddy,
+                    __global double *out, int nx, int ny, int nz,
+                    double support, double cs, double gamma, double eta, int pass){
+    int i=get_global_id(0);
+    Particle a=particles[i];
+    int index=(int)a.rest.z;
+    int3 cell=(int3)(index%nx,(index/nx)%ny,index/(nx*ny));
+    double3 acceleration=(double3)(0.), gx=acceleration, gy=acceleration, gz=acceleration;
+    double heat=0., conductance=0.;
+    double spacing=support/2.2;
+    double norm=210./(PI*support*support*support*support);
+    double cap=480./PI*gamma/(support*support*support*support*support);
+    for(int z=max(0,cell.z-1);z<=min(nz-1,cell.z+1);z++)
+    for(int y=max(0,cell.y-1);y<=min(ny-1,cell.y+1);y++)
+    for(int x=max(0,cell.x-1);x<=min(nx-1,cell.x+1);x++){
+        int bin=x+nx*(y+ny*z);
+        for(int n=offsets[bin];n<offsets[bin+1];n++){
+            int j=order[n];
+            if(i==j)continue;
+            Particle b=particles[j];
+            double3 dx=b.pos.xyz-a.pos.xyz;
+            double rr=dot(dx,dx);
+            if(rr>=support*support)continue;
+            if(rr<1.e-14*spacing*spacing){heat=NAN;continue;}
+            double r=sqrt(rr), q=r/support, w=1.-q;
+            double grad=norm*q*w*w*w;
+            double3 dir=dx/r, dv=b.vel.xyz-a.vel.xyz;
+            if(!pass){
+                double3 g=dir*(grad*b.pos.w);
+                gx+=dv.x*g;gy+=dv.y*g;gz+=dv.z*g;
+            }else{
+                double f=a.pos.w*b.pos.w*grad*r/(rr+.01*spacing*spacing);
+                double k=a.mat.y+b.mat.y;
+                double coupling=k>0?4.*a.mat.y*b.mat.y/k*f:0.;
+                heat+=coupling*(b.mat.x-a.mat.x);
+                conductance+=coupling;
+                if(a.mat.w<=0.)continue;
+                double pressure=a.rest.w*b.rest.w*grad*(a.vel.w/(a.mat.z*a.mat.z)+b.vel.w/(b.mat.z*b.mat.z));
+                double attract=cap*a.rest.x*b.rest.x*q*(1.-q*q)*(1.-q*q)*min(a.mat.w,b.mat.w);
+                double visc=f*(2.*eta+a.rest.y*eddy[i]+b.rest.y*eddy[j]);
+                acceleration+=((attract-pressure)*dir+visc*dv)/a.rest.w;
+            }
+        }
+    }
+    if(!pass){
+        double trace=gx.x+gy.y+gz.z;
+        double3 diag=(double3)(gx.x,gy.y,gz.z)-trace/3.;
+        double3 off=(double3)(gx.y+gy.x,gx.z+gz.x,gy.z+gz.y);
+        double scale=cs*spacing;
+        eddy[i]=scale*scale*sqrt(2.*dot(diag,diag)+dot(off,off))*a.mat.w;
+        out[7*i+3]=-trace*a.mat.z;
+    }else{
+        vstore3(acceleration,0,out+7*i);
+        out[7*i+4]=heat;
+        out[7*i+5]=conductance;
+        out[7*i+6]=eddy[i];
+    }
+}
+"""
+
+
+def check(code, where):
+    if code:
+        raise RuntimeError(f'OpenCL · {where}, код {code}. Проверьте драйвер и память устройства.')
+
+
+def library():
+    if sys.platform == 'win32':
+        cl = ct.WinDLL('OpenCL.dll', winmode=0x800)
+    elif sys.platform == 'darwin':
+        cl = ct.CDLL('/System/Library/Frameworks/OpenCL.framework/OpenCL')
+    else:
+        cl = ct.CDLL('libOpenCL.so.1')
+    def bind(name, *args, ptr=False):
+        f = getattr(cl, 'cl'+name)
+        f.restype = P if ptr else I
+        f.argtypes = args
+    bind('GetPlatformIDs', U, P, P)
+    bind('GetDeviceIDs', P, B, U, P, P)
+    bind('GetDeviceInfo', P, U, S, P, P)
+    bind('CreateContext', P, U, P, P, P, P, ptr=True)
+    bind('CreateCommandQueue', P, P, B, P, ptr=True)
+    bind('CreateProgramWithSource', P, U, P, P, P, ptr=True)
+    bind('BuildProgram', P, U, P, P, P, P)
+    bind('GetProgramBuildInfo', P, P, U, S, P, P)
+    bind('CreateKernel', P, ct.c_char_p, P, ptr=True)
+    bind('CreateBuffer', P, B, S, P, P, ptr=True)
+    bind('SetKernelArg', P, U, S, P)
+    bind('EnqueueNDRangeKernel', P, P, U, P, P, P, U, P, P)
+    for op in ('Read', 'Write'):
+        bind('Enqueue'+op+'Buffer', P, P, U, S, S, P, U, P, P)
+    for kind in ('Context', 'CommandQueue', 'Program', 'Kernel', 'MemObject'):
+        bind('Release'+kind, P)
+    return cl
+
+
+def devices(cl):
+    count = U()
+    check(cl.clGetPlatformIDs(0, None, ct.byref(count)), 'платформы')
+    platforms = (P*count.value)()
+    check(cl.clGetPlatformIDs(count, platforms, None), 'список платформ')
+    for platform in platforms:
+        code = cl.clGetDeviceIDs(platform, 4, 0, None, ct.byref(count))
+        if code == -1:
+            continue
+        check(code, 'адаптеры')
+        ids = (P*count.value)()
+        check(cl.clGetDeviceIDs(platform, 4, count, ids, None), 'список GPU')
+        for device in ids:
+            def info(key, number=False):
+                value = B() if number else ct.create_string_buffer(32768)
+                check(cl.clGetDeviceInfo(device, key, ct.sizeof(value), ct.byref(value), None), 'параметры')
+                return value.value if number else value.value.decode('utf8', 'replace').strip()
+            if info(0x1032, True) and 'cl_khr_fp64' in info(0x1030).split():
+                yield device, info(0x102c)+' '+info(0x102b), info(0x101f, True), info(0x1010, True)
+
+
+class GPU:
+    def __init__(self, index, maximum):
+        try:
+            self.cl = library()
+        except OSError as exc:
+            raise ValueError('Нет системного драйвера OpenCL. Установите драйвер GPU или выберите CPU.') from exc
+        cl = self.cl
+        cards = list(devices(cl))
+        if not 0 <= index < len(cards):
+            raise ValueError('Нет выбранного GPU OpenCL с FP64. Доступно устройств: '+str(len(cards)))
+        dev, self.name, total, largest = cards[index]
+        self.name = 'OpenCL FP64 · '+self.name
+        self.cleanup = []
+        self.limit = 64*maximum
+        sizes = (128*maximum, (self.limit+1)*4, 4*maximum, 8*maximum, 56*maximum)
+        self.bytes = sum(sizes)
+        if max(sizes) > largest or self.bytes > RESERVE or RESERVE > total:
+            raise ValueError('Недостаточно памяти выбранного GPU.')
+        err = I()
+        def new(kind, *args, method=None):
+            func = getattr(cl, 'clCreate'+(method or kind))
+            obj = func(*args, ct.byref(err))
+            check(err.value, kind)
+            self.cleanup.append((getattr(cl, 'clRelease'+kind), obj))
+            return obj
+        try:
+            self.context = new('Context', None, 1, ct.byref(P(dev)), None, None)
+            self.queue = new('CommandQueue', self.context, dev, 0)
+            source = ct.c_char_p(SOURCE.encode())
+            prog = new('Program', self.context, 1, ct.byref(source), None, method='ProgramWithSource')
+            if cl.clBuildProgram(prog, 0, None, None, None, None):
+                buf = ct.create_string_buffer(16384)
+                cl.clGetProgramBuildInfo(prog, dev, 0x1183, len(buf), buf, None)
+                raise RuntimeError('Сборка OpenCL: '+buf.value.decode('utf8', 'replace')[:500])
+            self.kernel = new('Kernel', prog, b'pairs')
+            self.buffers = [new('MemObject', self.context, 1, size, None, method='Buffer') for size in sizes]
+        except Exception:
+            self.close()
+            raise
+
+    def close(self):
+        while self.cleanup:
+            release, obj = self.cleanup.pop()
+            release(obj)
+
+    def evaluate(self, particles, cfg, d):
+        radius = 2.2*d
+        particles = np.array(particles, dtype='float64', order='C', copy=True)
+        size = len(particles)
+        if size < 1 or particles.shape != (size, 16) or size*64 > self.limit:
+            raise ValueError('Превышен размер буфера частиц.')
+        pos = particles[:, :3]
+        pos -= pos.min(axis=0)
+        if not np.isfinite(pos).all() or pos.max()/radius > self.limit:
+            raise ValueError('Частицы вышли за пределы сетки OpenCL.')
+        # Use the same floor operations on host and device by assigning bin
+        # indices on the host. The spare input field carries the bin index.
+        bins = np.floor(pos/radius).astype(np.int64)
+        nx, ny, nz = map(int, bins.max(axis=0)+1)
+        if nx*ny*nz > self.limit:
+            raise ValueError('Область разлёта превышает размер сетки OpenCL.')
+        keys = bins[:, 0]+nx*(bins[:, 1]+ny*bins[:, 2])
+        particles[:, 14] = keys
+        order = keys.argsort(kind='stable').astype(np.int32)
+        offsets = np.r_[0, np.bincount(keys, minlength=nx*ny*nz).cumsum()].astype(np.int32)
+        out = np.empty((size, 7))
+        cl = self.cl
+        for buf, data in zip(self.buffers, (particles, offsets, order)):
+            check(cl.clEnqueueWriteBuffer(self.queue, buf, 1, 0, data.nbytes, data.ctypes.data, 0, None, None), 'запись')
+        args = [P(x) for x in self.buffers]+[I(nx), I(ny), I(nz)]+[
+            ct.c_double(x) for x in (radius, cfg['cs'], cfg['gamma'], cfg['eta'])]
+        for phase in range(2):
+            for i, arg in enumerate(args+[I(phase)]):
+                check(cl.clSetKernelArg(self.kernel, i, ct.sizeof(arg), ct.byref(arg)), 'параметр ядра')
+            check(cl.clEnqueueNDRangeKernel(self.queue, self.kernel, 1, None, ct.byref(S(size)),
+                                            None, 0, None, None), 'запуск')
+        check(cl.clEnqueueReadBuffer(self.queue, self.buffers[-1], 1, 0, out.nbytes,
+                                      out.ctypes.data, 0, None, None), 'чтение')
+        return out

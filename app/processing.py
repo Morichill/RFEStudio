@@ -141,6 +141,9 @@ def evaporate(mass, energy, carriers, boil, vapor):
 
 
 def solve(spec, options, report):
+    if 'coupled' in options:
+        from coupled import solve as coupled
+        return coupled(spec, options, report)
     cfg, layers = options['laser'], spec['layers']
     if not 1 <= len(layers) <= MAX_LAYERS or any(l['shape'] != 'film' for l in layers):
         raise ValueError('Выберите 1–12 плоских слоёв.')

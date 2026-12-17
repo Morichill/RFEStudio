@@ -74,7 +74,7 @@ def clusters(x, v, mass, rho, spacing, base):
         tags[mask] = len(droplets)+1
         droplets.append(dict(id=len(droplets)+1, particles=int(mask.sum()),
                               mass_pg=float(weights.sum()*1e15),
-                              diameter_um=float((6*weights.sum()/(np.pi*rho))**(1/3)*1e6),
+                              diameter_um=float((6*np.sum(weights/np.broadcast_to(rho, mass.shape)[mask])/np.pi)**(1/3)*1e6),
                               xyz_um=(np.average(x[mask], axis=0, weights=weights)*1e6).tolist(),
                               velocity=np.average(v[mask], axis=0, weights=weights).tolist()))
     return tags, droplets

@@ -1,0 +1,396 @@
+"""Lagrangian thermal WCSPH with moving laser rays and kinetic plume columns."""
+import numpy as np
+
+import particle_cpu
+import radiation
+import spray
+import surface
+from kinetics import KineticPlume
+from laser import _beam, _beam_shape, _encircled, _num, _time_steps, _HC
+from processing import coefficients, freeze, phase, MAX_LAYERS
+
+MAX_STEPS = 4096
+
+
+def settings(options, layers):
+    c = options['coupled']
+    if not isinstance(c, dict) or c.get('device') not in ('CPU', 'GPU'):
+        raise ValueError('Выберите CPU или GPU для связанного расчёта.')
+    if type(c.get('side')) is not int or not 3 <= c['side'] <= 41:
+        raise ValueError('Нужно от 3 до 41 узла по каждой стороне.')
+    if type(c.get('adapter')) is not int or not 0 <= c['adapter'] <= 31:
+        raise ValueError('Номер OpenCL GPU должен быть целым от 0 до 31.')
+    _num(c.get('epsilon'), 'Излучательная способность', 0, 1)
+    _num(c.get('grey'), 'Серое поглощение, м²/кг', 0, 1e10)
+    effects = surface.parameters(options, layers)
+    if (set(effects) != {'flow', 'plasma'} or effects['flow'].get('model') != 'sph'
+            or effects['plasma'].get('model') != 'kinetic'):
+        raise ValueError('Для связанного 3D выберите SPH и неравновесную плазму без акустического откола.')
+    return c, effects['flow'], effects['plasma']
+
+
+def slab(layers, side, d):
+    lengths = np.array([_num(l['thickness'], 'Толщина', .01, 1e10)*1e-9 for l in layers])
+    count = np.maximum(1, np.floor(lengths/d+.5)).astype(int)
+    if lengths.min() < .5*d:
+        raise ValueError('Уменьшите шаг SPH до двух толщин самого тонкого слоя или меньше.')
+    if count.sum()*side**2 > spray.MAX_PARTICLES:
+        raise ValueError('Более 4096 частиц. Уменьшите сторону сетки или увеличьте шаг SPH.')
+    widths = np.repeat(lengths/count, count)
+    z = widths/2-np.cumsum(widths)
+    grid = (np.arange(side)-(side-1)/2)*d
+    y, x = np.meshgrid(grid, grid, indexing='ij')
+    xy = np.column_stack((x.ravel(), y.ravel()))
+    points = np.column_stack((np.repeat(xy, len(z), axis=0), np.tile(z, len(xy))))
+    return xy, points, np.tile(widths, len(xy)), np.tile(np.repeat(np.arange(len(layers)), count), len(xy))
+
+
+def footprint(xy, d, radius, offset, profile):
+    if d > 2*radius:
+        raise ValueError('Для разрешения пучка нужен меньший шаг частиц.')
+    sub = ((np.arange(12)+.5)/12-.5)*d
+    r = np.hypot((xy[:, 0]-offset)[:, None, None]+sub, xy[:, 1, None, None]+sub[:, None])
+    weights = _beam_shape(r/radius, profile).mean(axis=(1, 2))*d*d/(_encircled(10., profile)*radius**2)
+    if not weights.any():
+        raise ValueError('Пучок вне образца. Проверьте смещение.')
+    return weights/max(1., weights.sum())
+
+
+def columns(x, live, d, side):
+    # The ray order follows moving particles, not their initial layer indices.
+    ix, iy = np.clip(np.floor(x[live, :2]/d+side/2).astype(int), 0, side-1).T
+    cell = ix+side*iy
+    order = np.lexsort((-x[live, 2], cell))
+    sizes = np.bincount(cell, minlength=side**2)
+    start = sizes.cumsum()-sizes
+    rays = np.flatnonzero(sizes)
+    return live[order], start, sizes, rays
+
+
+def laser_step(light, ordered, start, sizes, rays, props, tables, layer, temp, ambient,
+               volume, pairs, wavelength, area, clipped):
+    """Single pass, local saturation at each particle entrance. Returns W."""
+    n = props['n']+props['dn']*(temp-ambient)
+    k = props['k']+props['dk']*(temp-ambient)
+    for j, table in enumerate(tables):
+        if table is None:
+            continue
+        mask = layer == j
+        t, nr, ki = table
+        if np.any(mask & (volume > 0) & ((temp < t[0]) | (temp > t[-1]))):
+            clipped.add(j+1)
+        n[mask] = np.interp(temp[mask], t, nr)
+        k[mask] = np.interp(temp[mask], t, ki)
+    if np.any((n <= 0) | (n > 100) | (k < 0) | (k > 100)):
+        raise ValueError('Проверьте диапазон n(T), k(T).')
+    top = ordered[start[rays]]
+    reflected = light[rays]*(((n[top]-1)**2+k[top]**2)/((n[top]+1)**2+k[top]**2))
+    flux = light.copy()
+    flux[rays] -= reflected
+    loss, two = np.zeros((2, len(temp)))
+    if sizes.max() > 128:
+        raise ValueError('Более 128 частиц на луч. Проверьте шаг и сжатие.')
+    for row in range(sizes.max()):
+        active = rays[sizes[rays] > row]
+        i = ordered[start[active]+row]
+        intensity = flux[active]
+        sat = props['isat'][i]
+        base = (4*np.pi/wavelength)*k[i]
+        alpha = base/(1+np.divide(intensity, sat, out=np.zeros_like(sat), where=sat > 0))
+        alpha += props['sigma'][i]*pairs[i]/volume[i]
+        length = volume[i]/area
+        delta = -np.expm1(-alpha*length)
+        path = np.divide(delta, alpha, out=length.copy(), where=alpha > 0)
+        u = props['beta'][i]*path*intensity
+        absorbed = intensity*(delta+u)/(1+u)
+        ratio = np.divide(np.log1p(u), u, out=np.ones_like(u), where=u > 0)
+        loss[i] = absorbed*area
+        two[i] = np.maximum(0., absorbed-alpha*path*intensity*ratio)*area
+        flux[active] = np.maximum(0., intensity-absorbed)
+    return loss, two, reflected.sum()*area, flux.sum()*area
+
+
+def tangential(field, present, d):
+    """One-sided derivative at holes and external faces. No fictitious 0 K neighbour."""
+    out = []
+    for axis in (1, 0):
+        edge = np.diff(field, axis=axis)/d
+        valid = np.diff(present.astype(int), axis=axis) == 0
+        pads = [(0, 0), (0, 0)]
+        pads[axis] = (1, 1)
+        def both(y):
+            a = np.pad(y, pads)
+            lo, hi = [slice(None)]*2, [slice(None)]*2
+            lo[axis], hi[axis] = slice(None, -1), slice(1, None)
+            return a[tuple(lo)]+a[tuple(hi)]
+        out.append(both(edge*valid)/np.maximum(1, both(valid.astype(int))))
+    return out
+
+
+def ablate(order, start, sizes, rays, mass, energy, carriers, pairs, boil, vapor):
+    dm, carried = np.zeros((2, len(sizes)))
+    extra = 0.
+    depth = 0
+    while len(rays):
+        i = order[start[rays]+depth]
+        excess = energy[i]-mass[i]*boil[i]
+        active = excess > 0
+        rays, i = rays[active], i[active]
+        old = mass[i]
+        lost = np.minimum(old, excess[active]/vapor[i])
+        gone = lost >= old*(1-1e-12)
+        lost[gone] = old[gone]
+        dm[rays] += lost
+        carried[rays] += lost*(boil[i]+vapor[i])+carriers[i]*(lost/old)
+        mass[i] -= lost
+        carriers[i] *= mass[i]/old
+        pairs[i] *= mass[i]/old
+        energy[i] = mass[i]*boil[i]
+        depth += 1
+        rays = rays[gone]
+        overflow = np.maximum(0., excess[active][gone]-lost[gone]*vapor[i[gone]])
+        deeper = sizes[rays] > depth
+        extra += overflow[~deeper].sum()
+        rays = rays[deeper]
+        energy[order[start[rays]+depth]] += overflow[deeper]
+    return dm, carried, extra
+
+
+def capture(time, x, v, mass, rho, temp, liquid, d, base):
+    tags = np.full(len(x), -2)
+    live = mass > 0
+    drops = []
+    if live.any():
+        tags[live], drops = spray.clusters(x[live], v[live], mass[live], rho[live], d, base)
+    return dict(time_ns=float(time*1e9), xyz_um=(x*1e6).tolist(), tags=tags.tolist(),
+                temperature_K=temp.tolist(), liquid=liquid.tolist(), mass_pg=(mass*1e15).tolist(),
+                count=len(drops), detached_pg=float(mass[tags > 0].sum()*1e15)), drops
+
+
+def solve(spec, options, report):
+    layers, cfg = spec['layers'], options['laser']
+    if not 1 <= len(layers) <= MAX_LAYERS or any(l['shape'] != 'film' for l in layers):
+        raise ValueError('Нужны 1–12 плоских слоёв.')
+    c, flow, plasma = settings(options, len(layers))
+    side, d = c['side'], flow['spacing_nm']*1e-9
+    geometry = slab(layers, side, d)
+    gpu = None
+    try:
+        if c['device'] == 'GPU':
+            from particle_gpu import GPU
+            report(0, 'Подготовка OpenCL FP64')
+            gpu = GPU(c['adapter'], len(geometry[1]))
+        return evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report)
+    finally:
+        if gpu is not None:
+            gpu.close()
+
+
+def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
+    beam = _beam(cfg)
+    warnings = list(beam['warnings'])
+    ambient = _num(cfg.get('ambient', 300), 'Начальная температура', .01, 1e5)
+    wavelength = cfg['wavelength']
+    mesh = cfg.get('mesh', 1)
+    if (mesh not in (1, 2) or spec['wavelengths'] != [wavelength]
+            or cfg.get('rear', 'insulated') not in ('fixed', 'insulated')):
+        raise ValueError('Проверьте сетку, длину волны и тыльную границу.')
+    shield = _num(options.get('shield', 0), 'Порог экранирования', 0, 1e35)
+    if shield and beam['beam']['intensity_W_cm2']*1e4 >= shield:
+        warnings.append('Превышена заданная граница интенсивности. Проверьте калибровку факела.')
+    tau = cfg['duration']*1e-9
+    cool = _num(cfg.get('cool', 0), 'Остывание, нс', 0, 1e13)*1e-9
+    gaussian = cfg.get('mode') != 'cw' and cfg.get('temporal', 'gaussian') == 'gaussian'
+    times, weights = _time_steps(tau, gaussian, cool, int(mesh))
+    side, d, sound = c['side'], flow['spacing_nm']*1e-9, flow['sph_sound']
+    if np.any(np.diff(times) <= 0) or times[-1]*sound > .16*d*MAX_STEPS:
+        raise ValueError('Проверьте время. Предел 4096 шагов SPH. Сократите экспозицию или остывание.')
+    area = d*d
+    xy, x, dz, layer = geometry
+    base = x[:, 2].min()-dz[-1]/2
+    n, nr = len(x), len(xy)
+    props = coefficients(spec['layers'], options, 1, ambient, wavelength)
+    tables = props.pop('tables')
+    p = {k: v[layer] for k, v in props.items()}
+    rho, cp = p['rho'], p['cp']
+    boil = cp*(p['tb']-ambient)+p['fusion']
+    photon_pair = 2*_HC/(wavelength*1e-9)
+    mass = rho*area*dz
+    original = mass.copy()
+    density = rho.copy()
+    v = np.zeros_like(x)
+    temp = np.full(n, ambient)
+    energy, carriers, pairs, grown, peak, liquid = np.zeros((6, n))
+    pulse = beam['beam']['energy_uJ']*1e-6
+    radius = beam['beam']['radius_um']*1e-6
+    coverage = footprint(xy, d, radius, flow['offset_um']*1e-6, cfg.get('profile', 'gaussian'))
+    fluence = coverage*pulse/area
+    outside = pulse*(1-coverage.sum())
+    if outside > .01*pulse:
+        warnings.append(f'За границей расчётного квадрата {100*outside/pulse:.2f} % энергии пучка.')
+    if radius < 4*d:
+        warnings.append('На радиус пучка приходится менее четырёх шагов. Проверьте сходимость.')
+    areas = np.full(nr, area)
+    gas = KineticPlume(plasma, nr, wavelength, areas)
+    gas.radiation = np.zeros(nr)
+    evaluate = gpu.evaluate if gpu else particle_cpu.evaluate
+    device = gpu.name if gpu else 'CPU · NumPy'
+    reflected = transmitted = absorbed = removed = surplus = sink = 0.
+    returned = emitted = escaped = vaporized = compression = eddy = speed = 0.
+    max_temp = ambient
+    steps, clipped, log = 0, set(), []
+    buried = False
+    frames = [capture(0., x, v, mass, rho, temp, liquid, d, base)[0]]
+    snapshots = set(np.linspace(0, len(weights)-1, 17, dtype=int))
+    for j, fraction in enumerate(weights):
+        duration = times[j+1]-times[j]
+        incident = fluence*(fraction/duration)
+        left = duration
+        while left > 1e-13*duration:
+            if steps >= MAX_STEPS:
+                raise ValueError('Более 4096 шагов SPH. Сократите расчёт или измените разрешение.')
+            if steps % 5 == 0:
+                report(99*j/len(weights), device+' · тепло, движение и излучение')
+            steps += 1
+            live = np.flatnonzero(mass > 0)
+            order, start, sizes, rays = columns(x, live, d, side)
+            top = order[start[rays]]
+            volume = mass/density
+            k = p['ks']+(p['kl']-p['ks'])*liquid
+            pressure = rho*sound**2/7*np.maximum(0., (density/rho)**7-1)
+            rates = np.zeros((n, 7))
+            if len(live):
+                packed = np.column_stack((x, volume, v, pressure, temp, k, density, liquid,
+                                          mass/rho, rho, np.zeros(n), mass))
+                rates[live] = evaluate(packed[live], flow, d)
+                if not np.isfinite(rates).all():
+                    raise ArithmeticError('Проверьте шаг SPH и сжатие частиц.')
+            accel, drho, heat, link, nut = rates[:, :3], *rates[:, 3:].T
+            eddy = max(eddy, nut.max())
+            back = np.zeros(n)
+            if cfg.get('rear') == 'fixed':
+                wall = x[:, 2] <= base+.51*dz
+                back[wall] = 2*k[wall]*volume[wall]/dz[wall]**2
+            rate = np.divide(link+back, mass*cp, out=np.zeros(n), where=mass > 0)
+            viscosity = (flow['eta']/rho+nut).max()
+            dt = min(left, .16*d/(sound+speed), .06*d*d/viscosity, .4/max(1., rate.max()))
+            if flow['gamma']:
+                dt = min(dt, .1*np.sqrt(rho.min()*d**3/flow['gamma']))
+            left -= dt
+            rear = back*(temp-ambient)
+            sink += dt*rear.sum()
+            energy += dt*(heat-rear)
+
+            if fraction:
+                light, _ = gas.optics(incident, dt)
+                loss, two, refl, trans = laser_step(light, order, start, sizes, rays, p, tables, layer,
+                                                    temp, ambient, volume, pairs, wavelength*1e-9, area, clipped)
+                reflected += refl*dt
+                transmitted += trans*dt
+                absorbed += loss.sum()*dt
+                reserve = two*dt*p['stored']
+                carriers += reserve
+                pairs += two*dt/photon_pair
+                energy += dt*loss-reserve
+            decay = -np.expm1(-dt/(p['carrier_ns']*1e-9))
+            energy += carriers*decay
+            carriers *= 1-decay
+            pairs *= 1-decay
+
+            surface_t, available = np.zeros((2, nr))
+            surface_t[rays] = temp[top]
+            available[rays] = .25*np.maximum(0., energy[top])/area
+            qs, qg, out, down, up = radiation.exchange(
+                c['grey']*gas.mass, surface_t, gas.heavy, ambient, c['epsilon'], dt,
+                available, .25*gas.eh, sizes > 0)
+            energy[top] += qs[rays]*area
+            gas.eh += qg
+            gas.radiation += qg
+            escaped += out.sum()*area
+            returned += down.sum()*area
+            emitted += up.sum()*area
+
+            before = mass.copy()
+            dm, carried, excess = ablate(order, start, sizes, rays, mass, energy, carriers, pairs, boil, p['vapor'])
+            removed += carried.sum()
+            vaporized += dm.sum()
+            surplus += excess
+            gas.step(dm/area, carried/area, dt)
+            h = np.divide(energy, mass, out=np.zeros(n), where=mass > 0)
+            buried |= bool(np.any(h > boil*(1+1e-10)))
+            temp, new_f = phase(h, ambient, cp, p['tm'], p['fusion'])
+            peak = np.maximum(peak, np.where(mass < before, 1., new_f))
+            max_temp = max(max_temp, np.where(mass < before, p['tb'], temp).max())
+            grown = freeze(peak, new_f, grown, dt, p['crystal_ns']*1e-9)
+
+            # Surface traction on the particle exposed at the start of the step.
+            # Scale projected area with the remaining mass of a receding particle.
+            if len(rays) == nr:
+                gy, gx = np.gradient(surface_t.reshape(side, side), d)
+            else:
+                gx, gy = tangential(surface_t.reshape(side, side), (sizes > 0).reshape(side, side), d)
+            stress = np.column_stack((flow['slope']*gx.ravel(), flow['slope']*gy.ravel(),
+                                      -gas.pressure-flow['recoil']*dm/(area*dt)))
+            accel[top] += stress[rays]*(area/original[top, None])
+            density = np.maximum(rho, density+dt*drho)
+            density[new_f == 0] = rho[new_f == 0]
+            compression = max(compression, (density/rho-1).max())
+            # Drag through the mushy zone; no motion of fully solid material.
+            drag = (1-new_f)**2*flow['eta']/(rho*d*d*(new_f**3+1e-6))
+            v = (v+dt*new_f[:, None]*accel)/(1+dt*drag[:, None])
+            v[new_f == 0] = 0.
+            liquid = new_f
+            speed = max(speed, np.linalg.norm(v, axis=1).max())
+            if (compression > .35 or speed > .5*sound or not np.isfinite(v).all()
+                    or not np.isfinite(h).all() or h.min() < -1e-6):
+                raise ArithmeticError('Нарушен предел слабой сжимаемости или устойчивости SPH. Проверьте возбуждение и шаг.')
+            x += dt*v
+            extent = side*d/2
+            for axis in (0, 1):
+                wall = np.abs(x[:, axis]) > extent
+                v[wall, axis] = 0.
+                x[:, axis] = np.clip(x[:, axis], -extent, extent)
+            bottom = x[:, 2] < base+.5*dz
+            v[bottom, 2] = 0.
+            x[bottom, 2] = base+.5*dz[bottom]
+
+        end = times[j+1]
+        gas.sample(end)
+        log.append([float(end*1e9), float(temp.max()), float(mass@liquid*1e15), float(mass@grown*1e15),
+                    float(vaporized*1e15), float(gas.heavy.max()), float(gas.temp.max()),
+                    float(returned*1e6), float(emitted*1e6), float(escaped*1e6),
+                    float(np.linalg.norm(v, axis=1).max())])
+        if j in snapshots:
+            frame, drops = capture(end, x, v, mass, rho, temp, liquid, d, base)
+            frames.append(frame)
+
+    plume = gas.results(areas)
+    plume['net_radiation_uJ'] = float(areas@gas.radiation*1e6)
+    if buried:
+        warnings.append('Под поверхностью достигнуто перегревание. Испарение разрешено только с открытой стороны.')
+    if gas.underresolved or gas.stiff:
+        warnings.append('Быстрое расширение или реакции в факеле. Проверьте сходимость по времени.')
+    if clipped:
+        warnings.append('Выход за температурную таблицу, использованы крайние значения. Слои '+str(sorted(clipped)))
+    if speed > .1*sound or compression > .1:
+        warnings.append('Заметная сжимаемость. Проверьте скорость звука и разрешение.')
+    budget = dict(outside=outside, reflection=reflected+areas@gas.reflected,
+                  transmission=transmitted, thermal=energy.sum(), carriers=carriers.sum(),
+                  rear=sink, vapor=removed-areas@gas.injected, through=surplus,
+                  gas=(plume['remaining_uJ']+plume['escaped_uJ'])*1e-6, radiation=escaped)
+    error = abs(pulse-sum(budget.values()))/pulse
+    mass_error = abs(original.sum()-mass.sum()-vaporized)/original.sum()
+    if not np.isfinite(error+mass_error) or max(error, mass_error) > 1e-7:
+        raise ArithmeticError('Нарушен баланс энергии или массы в связанном расчёте.')
+    tags = np.asarray(frame['tags'])
+    spray_data = dict(frames=frames, drops=drops, particles=n, spacing_um=d*1e6,
+                      layer_ids=(layer+1).tolist(), velocity_m_s=v.tolist(),
+                      particle_mass_pg=frame['mass_pg'], crystallized=grown.tolist(),
+                      attached_pg=float(mass[tags == 0].sum()*1e15),
+                      unresolved_pg=float(mass[tags == -1].sum()*1e15),
+                      max_eddy_m2_s=float(eddy), max_compression=float(compression))
+    return dict(model='coupled', device=device, buffer_bytes=gpu.bytes if gpu else 0,
+                spray=spray_data, steps=steps, history=log, plasma=plume, warnings=warnings,
+                pulse_uJ=float(pulse*1e6), absorbed_uJ=float(absorbed*1e6),
+                peak_K=float(max_temp), speed_m_s=float(speed), energy_error=float(error),
+                mass_error=float(mass_error), budget_uJ={k: float(v*1e6) for k, v in budget.items()})

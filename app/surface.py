@@ -56,7 +56,10 @@ def parameters(options, layers):
             if not isinstance(model, str) or key not in extended:
                 raise ValueError('Неизвестная модель поверхности.')
             if model in modes and modes[model][0] == key:
-                result[key].update(checked(fields, modes[model][1]))
+                schema = modes[model][1]
+                if model == 'sph' and 'coupled' in options:
+                    schema = [r for r in schema if r[0] not in ('span_ns', 'spot_um', 'lift')]
+                result[key].update(checked(fields, schema))
             elif model != extended[key][0]:
                 raise ValueError('Неизвестная модель поверхности.')
             result[key].update(checked(fields, extended[key][1]), model=model)

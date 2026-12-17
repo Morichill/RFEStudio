@@ -44,9 +44,21 @@ def estimate(kind,d,nbytes=0):
             _count(layers, 1, MAX_LAYERS)
             mesh = _count(options['laser'].get('mesh', 1), 1, 2)
             cells = layers*32*24*mesh**2
-            ram += 256*MiB + cells*4096
-            disk += 32*MiB + cells*512
-            if options.get('effects'):
+            if 'coupled' not in options:
+                ram += 256*MiB + cells*4096
+                disk += 32*MiB + cells*512
+            if 'coupled' in options:
+                from coupled import settings
+                from particle_gpu import RESERVE
+                controls, _, _ = settings(options, layers)
+                gpu = RESERVE if controls['device']=='GPU' else 0
+                label = 'Связанный 3D · SPH и излучение'
+                # No r,z solver or pressure projection. Include 18 frames,
+                # Python objects, JSON copies, sparse graph and pair scratch.
+                from spray import MAX_PARTICLES, MAX_PAIRS
+                ram += MAX_PARTICLES*32768 + MAX_PAIRS*512 + gpu
+                disk += 48*MiB
+            elif options.get('effects'):
                 from surface import parameters
                 modes = parameters(options, layers)
                 if modes.get('flow', {}).get('model') in ('ns', 'sph'):
@@ -202,7 +214,7 @@ def estimate(kind,d,nbytes=0):
         label={'ec':'ЭХ-окно','ec-grid':'Карта ЭХ-окна','glazing':'Стеклопакет','calibration':'После лазера'}[kind]
         ram+=_count(d.get('points',1))*512
     else: raise ValueError('Неизвестная задача.')
-    return dict(kind=kind,label=label,device='GPU' if kind=='gpu' else 'CPU',ram=math.ceil(ram*1.2),
+    return dict(kind=kind,label=label,device='GPU' if kind=='gpu' or gpu else 'CPU',ram=math.ceil(ram*1.2),
                 disk=math.ceil(disk*1.25),vram=gpu,shape=shape,limits=limits)
 
 def available_linux():
@@ -305,7 +317,9 @@ def assess(need,system,others=()):
         v=adapters[0].get('available_bytes') if len(adapters)==1 and adapters[0].get('is_uma') is False else None
         if type(v) in (float,int) and v>=0:
             net['vram']=max(0,int(v)-held['vram'])
-            if net['vram']<need['vram']:notes.append(f'Бюджет DXGI может быть недостаточным. Нужно {pretty(need["vram"])}, доступно {pretty(net["vram"])}.')
+            if net['vram']<need['vram']:(errors if need.get('kind')=='processing' else notes).append(f'Бюджет DXGI может быть недостаточным. Нужно {pretty(need["vram"])}, доступно {pretty(net["vram"])}.')
+        elif need.get('kind')=='processing':
+            notes.append('Бюджет адаптера недоступен. OpenCL проверит объём и выделение буферов. Общая память учтена в ОЗУ.')
         else:notes.append('Точный бюджет выбранного GPU недоступен. Проверяются лимиты WebGPU и выделение буферов. Общая память учтена в ОЗУ.')
     return dict(ok=not errors,need=need,available=net,held=held,reserve=dict(ram=RAM_FLOOR,disk=DISK_FLOOR),
                 system=system,errors=errors,notes=notes)
