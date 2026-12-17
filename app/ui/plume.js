@@ -6,6 +6,7 @@ const fmt=x=>Math.abs(x)>1e4||Math.abs(x)<.01&&x?x.toExponential(3):num(x,4)
 export function plumePanel(data){
  const {volume:v,spectrum:s}=data.plasma
  if(!v)return ''
+ const cr=data.plasma.kinetic?.excitation
  const levels=s.lines?.filter(l=>l.transition)||[]
  const max=Math.max(...s.bands.map(r=>r[6]),1e-99)
  return `<section id="plume-view">
@@ -20,10 +21,15 @@ export function plumePanel(data){
  <p>В газе ${fmt(v.remaining_pg)} пг · ушло ${fmt(v.escaped_pg)} пг · ${v.steps} шагов переноса · невязка массы ${fmt(100*v.mass_error)} %</p>
  ${v.grid?`<p>Перестроений сетки · ${v.grid.history.length}. Уход излучения в пДж по осям x, y, z · ${s.leakage_uJ.map(x=>fmt(x*1e6)).join(' / ')}. Интервалов спектра · ${s.bins}.</p>
  <button type="button" id="pl-grid-csv">Сетка CSV</button>`:''}
- ${v.grid?.amr?`<p>AMR · ${v.grid.amr.parents} базовых ячеек → <b>${v.grid.amr.leaves} активных</b> · разделено ${v.grid.amr.split.length}. Направлений · ${s.angular.directions}. Рассеяние · ${fmt(s.angular.scatter)} м²/кг. До ${s.angular.max_hops} проходов.</p>`:''}
+ ${v.grid?.amr?`<p>AMR · ${v.grid.amr.parents} базовых ячеек → <b>${v.grid.amr.leaves} активных</b> · делений ${v.grid.amr.divisions??v.grid.amr.split.length} · глубина до ${v.grid.amr.depth||1}. Направлений · ${s.angular.directions} (${s.angular.backend||'CPU'}). Рассеяние · ${fmt(s.angular.scatter)} м²/кг · g = ${s.angular.g??0}. До ${s.angular.max_hops} проходов.</p>`:''}
+ ${cr?`<h3>Неравновесные уровни · CR</h3>
+ <p>Энергия возбуждения в газе · ${fmt(cr.remaining_pJ)} пДж. Случаев расхода свыше 95 % энергии электронов · ${cr.limited}. Случаев инверсии · ${cr.inverted}.</p>
+ <div class="row"><select id="pl-cr-level" aria-label="История возбуждения"><option>Энергия возбуждения, пДж</option>${cr.levels.map(([z,e])=>'<option>Заряд '+z+' · '+e+' см⁻¹, шт.</option>').join('')}</select>
+ <button type="button" id="pl-cr-csv" style="flex:none">Кинетика CSV</button></div>
+ <div id="pl-cr-chart" style="height:180px"></div><div id="pl-cr-value" class="ls-stats"></div>`:''}
  ${levels.length?`<h3>Атомные переходы · до перепоглощения</h3>
  ${table(['λ, нм','Нижний, шт.','Верхний, шт.','Пик, Вт','Энергия, пДж'],levels.map(l=>[num(l.center_nm,6),...[l.lower_count,l.upper_count,l.peak_W,l.spontaneous_pJ].map(fmt)]))}
- <small>Числа частиц на последнем шаге обмена. Пик мощности до ограничения энергии. Спектр ниже учитывает поглощение и рассеяние.</small>
+ <small>Числа частиц на последнем шаге обмена. Пик спонтанной мощности до перепоглощения. Спектр ниже учитывает поглощение и рассеяние.</small>
  <button type="button" id="pl-atom-csv">Уровни CSV</button>`:''}
  ${s.lines?.length?`<h3>Линии · энергия за опыт, пДж/нм</h3>
  <div class="row"><select id="pl-line" aria-label="Линия">${s.lines.map(l=>'<option>'+num(l.center_nm,6)+' нм · заряд '+l.charge+'</option>').join('')}</select>
@@ -44,13 +50,31 @@ export function plumePanel(data){
  <span>Вязкий нагрев · ${fmt(-data.budget_uJ.viscous_input*1e6)} пДж</span></div></section>`
 }
 
-export function showPlume({volume:v,spectrum:s}){
+export function showPlume({volume:v,spectrum:s,kinetic}){
  if(!v)return
  const canvas=$('pl-map'),ctx=canvas.getContext('2d'),plane=$('pl-plane'),field=$('pl-field'),slice=$('pl-slice')
- const amr=v.grid?.amr, factor=amr?2:1
+ const cr=kinetic?.excitation
+ if(cr){
+  const level=$('pl-cr-level')
+  level.onchange=()=>{
+   const i=level.selectedIndex+1
+   chart($('pl-cr-chart'),cr.history.map(r=>[r[0],r[i]]),[i===1?'пДж':'шт.'],false,r=>{
+    $('pl-cr-value').textContent=num(r[0],6)+' нс · '+fmt(r[1])+(i===1?' пДж':' шт.')
+   },'нс')
+  }
+  level.onchange()
+  $('pl-cr-csv').onclick=()=>csv('excitation',['time_ns','excitation_pJ',...cr.levels.map(([z,e])=>'count_Z'+z+'_'+e+'_cm_inv')],cr.history)
+ }
+ const amr=v.grid?.amr, factor=amr?2**(amr.depth||1):1
  const dims=[...v.shape].reverse().map(n=>n*factor),[nx,ny,nz]=dims,spacing=v.spacing_um.map(x=>x/factor)
  const cells=[], lookup=new Int32Array(nx*ny*nz)
- if(amr){
+ if(amr?.cells){
+  for(const [x,y,z,step] of amr.cells){
+   for(let k=0;k<step;k++)for(let j=0;j<step;j++)for(let i=0;i<step;i++)
+    lookup[x+i+nx*(y+j+ny*(z+k))]=cells.length
+   cells.push({start:[x,y,z],step})
+  }
+ }else if(amr){
   const split=new Set(amr.split)
   for(let parent=0;parent<amr.parents;parent++){
    const x=2*(parent%(nx/2)),y=2*(Math.floor(parent/(nx/2))%(ny/2)),z=2*Math.floor(parent/(nx*ny/4))

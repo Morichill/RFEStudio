@@ -94,6 +94,7 @@ export function toggleEffects(){
  $('ls-spatial-params').disabled=$('ls-spatial-params').hidden=!volume||!$('ls-spatial').checked
  const angular=$('ls-angular').checked
  $('ls-angular-params').hidden=$('ls-angular-params').disabled=!angular
+ $('ls-cr-params').hidden=$('ls-cr-params').disabled=!$('ls-cr').checked
  $('ls-strength').disabled=$('ls-strength').closest('label').hidden=angular
  $('ls-axial-note').hidden=angular
  $('ls-bands-panel').hidden=$('ls-bands-panel').disabled=!volume
@@ -169,16 +170,24 @@ export function processingInputs(layers,saved,wavelength,val){
  <label class="ls-effect"><input type="checkbox" id="ls-angular" ${angular?'checked':''}>Локальная сетка AMR, рассеяние и уровни атомов</label>
  <fieldset id="ls-angular-params">
  <div class="ls-params">
- ${val('parents','Ячеек для деления · 0 без AMR',angular?.parents??6,0,1024,1)}
+ ${val('depth','Уровни AMR · 1–3',angular?.depth??1,1,3,1)}
+ ${val('parents','Лимит делений · 0 без AMR',angular?.parents??6,0,1024,1)}
  ${val('threshold','Порог скачка, доля максимума',angular?.threshold??.15,.000001,1)}
  <label>Направлений света<select id="ls-directions"><option>8</option><option ${angular?.directions===24?'selected':''}>24</option></select></label>
  ${val('scatter','Рассеяние газа, м²/кг',angular?.scatter??500,0,1e8)}
+ ${val('phase-g','Средний косинус g · −0,95…0,95',angular?.g??0,-.95,.95)}
  </div>
  <label>Переходы · нижний и верхний уровни в см⁻¹, веса gₗ и gᵤ, A в с⁻¹, заряд 0…3, ширина в нм
  <textarea rows="3" id="ls-transitions" placeholder="Пусто для расчёта без переходов">${esc((angular?.transitions||[]).map(r=>r.join(' ')).join('\n'))}</textarea></label>
  <button id="ls-atom" type="button">Переход Si I · 197,76 нм</button>
  <small>Уровни и A из NIST. Ширина и рассеяние условные. Для каждого заряда укажите переход с уровня 0. До четырёх линий вместе с ручными. Не дублируйте переход в обоих полях. Для первого расчёта попробуйте 5 × 5 × 5 и 8 направлений.</small>
- <small>Деление 1 → 8 заменяет перемещение целых плоскостей. При выборе GPU потоки газа и кинетика идут на GPU, угловой перенос и лазерные лучи в газе на CPU. Лимит 1,2 млн комбинаций ячейки, интервала и направления.</small>
+ <label class="ls-effect"><input type="checkbox" id="ls-cr" ${angular?.upsilon?'checked':''}>Неравновесные уровни · столкновения и распад (CR)</label>
+ <fieldset id="ls-cr-params">
+ <label>Эффективные силы столкновений Υ по порядку переходов
+ <textarea id="ls-upsilon" rows="2" required>${esc((angular?.upsilon||[.05]).join(' '))}</textarea></label>
+ <small>По одному безразмерному числу на переход. 0,05 — демонстрационное значение. Энергия возбуждения берётся у электронов. Без отметки действует распределение Больцмана.</small>
+ </fieldset>
+ <small>При g &gt; 0 преобладает рассеяние вперёд, при g &lt; 0 — назад. Грани соседей согласуются в пределах 2:1. Для двух уровней начните с 12 делений. При выборе GPU угловой перенос, динамика газа и заряды идут на GPU. Уровни и лазерные лучи в газе рассчитываются на CPU. Лимит 1,2 млн комбинаций ячейки, интервала и направления.</small>
  </fieldset>
  <small id="ls-axial-note">Шесть направлений вдоль координатных осей. Меняются размеры ячеек газа, число ячеек сохраняется. До 450 000 пар «ячейка и спектральный интервал».</small>
  </fieldset>
