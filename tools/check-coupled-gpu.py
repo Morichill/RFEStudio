@@ -13,8 +13,8 @@ import processing
 from tests.test_coupled import case
 
 
-def compare(adapter, side, volume=False, spatial=False, angular=False, multilevel=False, stress=False):
-    multilevel = multilevel or stress
+def compare(adapter, side, volume=False, spatial=False, angular=False, multilevel=False, stress=False, photo=False):
+    multilevel = multilevel or stress or photo
     angular = angular or multilevel
     spatial = spatial or angular
     volume = volume or spatial
@@ -24,7 +24,7 @@ def compare(adapter, side, volume=False, spatial=False, angular=False, multileve
         controls.update(depth=3, parents=28, directions=24, g=-.6)
     elif volume:
         import optics
-        name = 'multilevel' if multilevel else 'angular' if angular else 'spatial' if spatial else 'volume'
+        name = 'photo' if photo else 'multilevel' if multilevel else 'angular' if angular else 'spatial' if spatial else 'volume'
         path = Path(__file__).resolve().parents[1]/'media'/f'{name}-inputs.json'
         record = json.loads(path.read_text(encoding='utf8'))
         options = record['options']
@@ -80,6 +80,11 @@ def compare(adapter, side, volume=False, spatial=False, angular=False, multileve
             if (a['spectrum']['angular']['backend'], b['spectrum']['angular']['backend']) != ('OpenCL FP64', 'CPU'):
                 raise AssertionError('Expected the GPU angular solver and CPU reference')
             if multilevel:
+                cr = [p['kinetic']['excitation'] for p in (a, b)]
+                if [v['backend'] for v in cr] != ['OpenCL FP64', 'CPU']:
+                    raise AssertionError('Unexpected CR backend')
+                if photo:
+                    np.testing.assert_allclose(*(v['photons']['history'] for v in cr), rtol=1e-8, atol=1e-12)
                 np.testing.assert_allclose(a['kinetic']['excitation']['history'],
                                            b['kinetic']['excitation']['history'], rtol=1e-8, atol=1e-10)
             np.testing.assert_equal(a['volume']['grid']['amr'], b['volume']['grid']['amr'])
@@ -100,5 +105,8 @@ if __name__ == '__main__':
     parser.add_argument('--angular', action='store_true', help='Octree AMR, scattering and atomic transitions')
     parser.add_argument('--multilevel', action='store_true', help='Nested AMR, anisotropic GPU transfer and CR kinetics')
     parser.add_argument('--stress', action='store_true', help='Three levels, 24 ordinates, g=-0.6 and CR')
+    parser.add_argument('--photo', action='store_true', help='Pumping, photoionization, Stark widths and CR tables')
     args = parser.parse_args()
-    compare(args.adapter, args.side, args.volume, args.spatial, args.angular, args.multilevel, args.stress)
+    if args.photo and args.stress:
+        parser.error('Select --photo or --stress separately')
+    compare(args.adapter, args.side, args.volume, args.spatial, args.angular, args.multilevel, args.stress, args.photo)
