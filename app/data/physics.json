@@ -1,0 +1,1982 @@
+[
+  {
+    "id": "si",
+    "name": "Кремний · монокристалл",
+    "formula": "Si",
+    "kind": "semiconductor",
+    "Tref": 300,
+    "rho": 2329,
+    "eps_r": 11.7,
+    "cp": 700,
+    "kappa": 130,
+    "Eg": 1.12,
+    "mu_n": 0.14,
+    "mu_p": 0.045,
+    "ni": 1e+16,
+    "notes": "Проводимость собственного кремния. Легирование может изменить её на многие порядки. Подвижности служат верхними справочными оценками при слабом поле. Термопроизводные оптических констант зависят от λ и вычисляются при расчёте.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "eps_r",
+          "Tref"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · Si · основные параметры",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/Si/basic.html",
+        "note": "Статическая проницаемость и плотность около 300 К."
+      },
+      {
+        "fields": [
+          "cp",
+          "kappa",
+          "Tm"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · Si · теплофизика",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/Si/thermal.html",
+        "note": "Представительные значения вблизи комнатной температуры. Для разлагающихся при нагреве материалов Tm не задаётся."
+      },
+      {
+        "fields": [
+          "Eg",
+          "ni",
+          "sigma"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · Si · зонная структура",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/Si/bandstr.html",
+        "note": "Собственная концентрация при 300 К. σ для собственного материала получена обращением табличного удельного сопротивления 3.2e+05 Ом·см."
+      },
+      {
+        "fields": [
+          "mu_n",
+          "mu_p"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · Si · электрические свойства",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/Si/electric.html",
+        "note": "При 300 К. См²/(В·с) переведены в м²/(В·с)."
+      },
+      {
+        "fields": [
+          "dn_dT",
+          "dk_dT",
+          "Tmin",
+          "Tmax"
+        ],
+        "title": "D. Franta et al. · Appl. Surf. Sci. 421, 405–419 (2017)",
+        "url": "https://doi.org/10.1016/j.apsusc.2017.02.021",
+        "note": "На длине волны лазера берётся разность значений из двух таблиц RefractiveIndex.INFO (Si/Franta-300K, Si/Franta-350K), делённая на 50 К. Вне их общего спектрального интервала производная неизвестна."
+      }
+    ],
+    "Tm": 1685.15,
+    "intrinsic": true,
+    "sigma": 0.0003125,
+    "thermo_pair": {
+      "cold": "main/Si/Franta-300K",
+      "hot": "main/Si/Franta-350K",
+      "T1": 300,
+      "T2": 350
+    },
+    "Tmin": 300,
+    "Tmax": 350
+  },
+  {
+    "id": "sic-3c",
+    "name": "Карбид кремния · 3C",
+    "formula": "SiC",
+    "kind": "semiconductor",
+    "Tref": 300,
+    "rho": 3210,
+    "eps_r": 9.72,
+    "cp": 690,
+    "kappa": 360,
+    "Eg": 2.36,
+    "mu_n": 0.08,
+    "mu_p": 0.032,
+    "ni": 201608.0,
+    "notes": "Теплоёмкость заимствована у 6H-SiC по рекомендации NSM. Подвижности служат верхними справочными оценками при слабом поле.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "eps_r",
+          "Tref"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · SiC · основные параметры",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/SiC/basic.html",
+        "note": "Статическая проницаемость и плотность около 300 К."
+      },
+      {
+        "fields": [
+          "cp",
+          "kappa"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · SiC · теплофизика",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/SiC/thermal.html",
+        "note": "Представительные значения вблизи комнатной температуры. Для разлагающихся при нагреве материалов Tm не задаётся."
+      },
+      {
+        "fields": [
+          "Eg",
+          "ni"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · SiC · зонная структура",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/SiC/bandstr.html",
+        "note": "Расчёт при 300 К по формуле ni = √(Nc Nv) exp(−Eg / 2kBT). Значения Nc и Nv равны 1.5e+19 и 1.2e+19 см⁻³."
+      },
+      {
+        "fields": [
+          "mu_n",
+          "mu_p"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · SiC · электрические свойства",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/SiC/ebasic.html",
+        "note": "При 300 К. См²/(В·с) переведены в м²/(В·с)."
+      }
+    ],
+    "intrinsic": true
+  },
+  {
+    "id": "sic-4h",
+    "name": "Карбид кремния · 4H",
+    "formula": "SiC",
+    "kind": "semiconductor",
+    "Tref": 300,
+    "rho": 3211,
+    "eps_r": 9.66,
+    "cp": 690,
+    "kappa": 370,
+    "Eg": 3.23,
+    "mu_n": 0.09,
+    "mu_p": 0.012,
+    "ni": 0.0152542,
+    "notes": "Для 4H использованы теплоёмкость и обычная составляющая εᵣ политипа 6H по рекомендации NSM. Подвижности служат верхними справочными оценками при слабом поле.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "eps_r",
+          "Tref"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · SiC · основные параметры",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/SiC/basic.html",
+        "note": "Статическая проницаемость и плотность около 300 К."
+      },
+      {
+        "fields": [
+          "cp",
+          "kappa"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · SiC · теплофизика",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/SiC/thermal.html",
+        "note": "Представительные значения вблизи комнатной температуры. Для разлагающихся при нагреве материалов Tm не задаётся."
+      },
+      {
+        "fields": [
+          "Eg",
+          "ni"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · SiC · зонная структура",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/SiC/bandstr.html",
+        "note": "Расчёт при 300 К по формуле ni = √(Nc Nv) exp(−Eg / 2kBT). Значения Nc и Nv равны 1.7e+19 и 2.5e+19 см⁻³."
+      },
+      {
+        "fields": [
+          "mu_n",
+          "mu_p"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · SiC · электрические свойства",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/SiC/ebasic.html",
+        "note": "При 300 К. См²/(В·с) переведены в м²/(В·с)."
+      },
+      {
+        "fields": [
+          "dn_dT",
+          "lambda_ref_nm"
+        ],
+        "title": "Jpn. J. Appl. Phys. 51, 112101 (2012)",
+        "url": "https://doi.org/10.1143/JJAP.51.112101",
+        "note": "Значение при 450 нм. Зависимость от λ существенно возрастает у края поглощения."
+      }
+    ],
+    "intrinsic": true,
+    "dn_dT": 7.8e-05,
+    "lambda_ref_nm": 450
+  },
+  {
+    "id": "sic-6h",
+    "name": "Карбид кремния · 6H",
+    "formula": "SiC",
+    "kind": "semiconductor",
+    "Tref": 300,
+    "rho": 3210,
+    "eps_r": 9.66,
+    "cp": 690,
+    "kappa": 490,
+    "Eg": 3.0,
+    "mu_n": 0.04,
+    "mu_p": 0.009,
+    "ni": 2.98383,
+    "notes": "Приведена обычная составляющая εᵣ. Вдоль оси c значение другое. Подвижности служат верхними справочными оценками при слабом поле.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "eps_r",
+          "Tref"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · SiC · основные параметры",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/SiC/basic.html",
+        "note": "Статическая проницаемость и плотность около 300 К."
+      },
+      {
+        "fields": [
+          "cp",
+          "kappa"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · SiC · теплофизика",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/SiC/thermal.html",
+        "note": "Представительные значения вблизи комнатной температуры. Для разлагающихся при нагреве материалов Tm не задаётся."
+      },
+      {
+        "fields": [
+          "Eg",
+          "ni"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · SiC · зонная структура",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/SiC/bandstr.html",
+        "note": "Расчёт при 300 К по формуле ni = √(Nc Nv) exp(−Eg / 2kBT). Значения Nc и Nv равны 8.9e+19 и 2.5e+19 см⁻³."
+      },
+      {
+        "fields": [
+          "mu_n",
+          "mu_p"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · SiC · электрические свойства",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/SiC/ebasic.html",
+        "note": "При 300 К. См²/(В·с) переведены в м²/(В·с)."
+      }
+    ],
+    "intrinsic": true
+  },
+  {
+    "id": "gan",
+    "name": "Нитрид галлия · вюрцит",
+    "formula": "GaN",
+    "kind": "semiconductor",
+    "Tref": 300,
+    "rho": 6150,
+    "eps_r": 8.9,
+    "cp": 490,
+    "kappa": 130,
+    "Eg": 3.39,
+    "mu_n": 0.1,
+    "mu_p": 0.02,
+    "ni": 0.000344744,
+    "notes": "Приведена изотропная оценка εᵣ. Проводимость реального GaN зависит от дефектов и примесей. Подвижности служат верхними справочными оценками при слабом поле.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "eps_r",
+          "Tref"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · GaN · основные параметры",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/GaN/basic.html",
+        "note": "Статическая проницаемость и плотность около 300 К."
+      },
+      {
+        "fields": [
+          "cp",
+          "kappa"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · GaN · теплофизика",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/GaN/thermal.html",
+        "note": "Представительные значения вблизи комнатной температуры. Для разлагающихся при нагреве материалов Tm не задаётся."
+      },
+      {
+        "fields": [
+          "Eg",
+          "ni"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · GaN · зонная структура",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/GaN/bandstr.html",
+        "note": "Расчёт при 300 К по формуле ni = √(Nc Nv) exp(−Eg / 2kBT). Значения Nc и Nv равны 2.3e+18 и 4.6e+19 см⁻³."
+      },
+      {
+        "fields": [
+          "mu_n",
+          "mu_p"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · GaN · электрические свойства",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/GaN/ebasic.html",
+        "note": "При 300 К. См²/(В·с) переведены в м²/(В·с)."
+      },
+      {
+        "fields": [
+          "dn_dT",
+          "lambda_ref_nm"
+        ],
+        "title": "Jpn. J. Appl. Phys. 51, 112101 (2012)",
+        "url": "https://doi.org/10.1143/JJAP.51.112101",
+        "note": "Значение при 450 нм. Зависимость от λ существенно возрастает у края поглощения."
+      }
+    ],
+    "intrinsic": true,
+    "dn_dT": 0.00016,
+    "lambda_ref_nm": 450
+  },
+  {
+    "id": "aln",
+    "name": "Нитрид алюминия · вюрцит",
+    "formula": "AlN",
+    "kind": "semiconductor",
+    "Tref": 300,
+    "rho": 3255,
+    "eps_r": 9.14,
+    "cp": 600,
+    "kappa": 285,
+    "Eg": 6.026,
+    "mu_n": 0.03,
+    "mu_p": 0.0014,
+    "ni": 1.33082e-25,
+    "notes": "Ряд значений подвижности носителей в NSM имеет расчётное происхождение. Подвижности служат верхними справочными оценками при слабом поле.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "eps_r",
+          "Tref"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · AlN · основные параметры",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/AlN/basic.html",
+        "note": "Статическая проницаемость и плотность около 300 К."
+      },
+      {
+        "fields": [
+          "cp",
+          "kappa"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · AlN · теплофизика",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/AlN/thermal.html",
+        "note": "Представительные значения вблизи комнатной температуры. Для разлагающихся при нагреве материалов Tm не задаётся."
+      },
+      {
+        "fields": [
+          "Eg",
+          "ni"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · AlN · зонная структура",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/AlN/bandstr.html",
+        "note": "Расчёт при 300 К по формуле ni = √(Nc Nv) exp(−Eg / 2kBT). Значения Nc и Nv равны 6.3e+18 и 4.8e+20 см⁻³."
+      },
+      {
+        "fields": [
+          "mu_n",
+          "mu_p"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · AlN · электрические свойства",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/AlN/ebasic.html",
+        "note": "При 300 К. См²/(В·с) переведены в м²/(В·с)."
+      },
+      {
+        "fields": [
+          "dn_dT",
+          "lambda_ref_nm"
+        ],
+        "title": "Jpn. J. Appl. Phys. 51, 112101 (2012)",
+        "url": "https://doi.org/10.1143/JJAP.51.112101",
+        "note": "Значение при 450 нм. Зависимость от λ существенно возрастает у края поглощения."
+      }
+    ],
+    "intrinsic": true,
+    "dn_dT": 3.6e-05,
+    "lambda_ref_nm": 450
+  },
+  {
+    "id": "gaas",
+    "name": "Арсенид галлия",
+    "formula": "GaAs",
+    "kind": "semiconductor",
+    "Tref": 300,
+    "rho": 5320,
+    "eps_r": 12.9,
+    "cp": 330,
+    "kappa": 55,
+    "Eg": 1.424,
+    "mu_n": 0.85,
+    "mu_p": 0.04,
+    "ni": 2100000000000.0,
+    "notes": "Табличные параметры объёмного полупроводника. Подвижности служат верхними справочными оценками при слабом поле. Термопроизводные оптических констант зависят от λ и вычисляются при расчёте.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "eps_r",
+          "Tref"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · GaAs · основные параметры",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/GaAs/basic.html",
+        "note": "Статическая проницаемость и плотность около 300 К."
+      },
+      {
+        "fields": [
+          "cp",
+          "kappa",
+          "Tm"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · GaAs · теплофизика",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/GaAs/thermal.html",
+        "note": "Представительные значения вблизи комнатной температуры. Для разлагающихся при нагреве материалов Tm не задаётся."
+      },
+      {
+        "fields": [
+          "Eg",
+          "ni",
+          "sigma"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · GaAs · зонная структура",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/GaAs/bandstr.html",
+        "note": "Собственная концентрация при 300 К. σ для собственного материала получена обращением табличного удельного сопротивления 3.3e+08 Ом·см."
+      },
+      {
+        "fields": [
+          "mu_n",
+          "mu_p"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · GaAs · электрические свойства",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/GaAs/electric.html",
+        "note": "При 300 К. См²/(В·с) переведены в м²/(В·с)."
+      },
+      {
+        "fields": [
+          "dn_dT",
+          "dk_dT",
+          "Tmin",
+          "Tmax"
+        ],
+        "title": "D. Franta et al. · J. Appl. Phys. 139, 175704 (2026)",
+        "url": "https://doi.org/10.1063/5.0314388",
+        "note": "На длине волны лазера берётся разность значений из двух таблиц RefractiveIndex.INFO (GaAs/Franta-300K, GaAs/Franta-370K), делённая на 70 К. Вне их общего спектрального интервала производная неизвестна."
+      }
+    ],
+    "Tm": 1513.15,
+    "intrinsic": true,
+    "sigma": 3.030303e-07,
+    "thermo_pair": {
+      "cold": "main/GaAs/Franta-300K",
+      "hot": "main/GaAs/Franta-370K",
+      "T1": 300,
+      "T2": 370
+    },
+    "Tmin": 300,
+    "Tmax": 370
+  },
+  {
+    "id": "ge",
+    "name": "Германий",
+    "formula": "Ge",
+    "kind": "semiconductor",
+    "Tref": 300,
+    "rho": 5323.4,
+    "eps_r": 16.2,
+    "cp": 310,
+    "kappa": 58,
+    "Eg": 0.661,
+    "mu_n": 0.39,
+    "mu_p": 0.19,
+    "ni": 2e+19,
+    "notes": "Табличные параметры объёмного полупроводника. Подвижности служат верхними справочными оценками при слабом поле. Термопроизводные оптических констант зависят от λ и вычисляются при расчёте.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "eps_r",
+          "Tref"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · Ge · основные параметры",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/Ge/basic.html",
+        "note": "Статическая проницаемость и плотность около 300 К."
+      },
+      {
+        "fields": [
+          "cp",
+          "kappa",
+          "Tm"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · Ge · теплофизика",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/Ge/thermal.html",
+        "note": "Представительные значения вблизи комнатной температуры. Для разлагающихся при нагреве материалов Tm не задаётся."
+      },
+      {
+        "fields": [
+          "Eg",
+          "ni",
+          "sigma"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · Ge · зонная структура",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/Ge/bandstr.html",
+        "note": "Собственная концентрация при 300 К. σ для собственного материала получена обращением табличного удельного сопротивления 46 Ом·см."
+      },
+      {
+        "fields": [
+          "mu_n",
+          "mu_p"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · Ge · электрические свойства",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/Ge/electric.html",
+        "note": "При 300 К. См²/(В·с) переведены в м²/(В·с)."
+      },
+      {
+        "fields": [
+          "dn_dT",
+          "Tmin",
+          "Tmax"
+        ],
+        "title": "H. H. Li · J. Phys. Chem. Ref. Data 9, 561–658 (1980)",
+        "url": "https://doi.org/10.1063/1.555624",
+        "note": "На длине волны лазера берётся разность значений из двух таблиц RefractiveIndex.INFO (Ge/Li-293K, Ge/Li-350K), делённая на 57 К. Вне их общего спектрального интервала производная неизвестна."
+      }
+    ],
+    "Tm": 1210.15,
+    "intrinsic": true,
+    "sigma": 2.173913,
+    "thermo_pair": {
+      "cold": "main/Ge/Li-293K",
+      "hot": "main/Ge/Li-350K",
+      "T1": 293,
+      "T2": 350
+    },
+    "Tmin": 293,
+    "Tmax": 350
+  },
+  {
+    "id": "inp",
+    "name": "Фосфид индия",
+    "formula": "InP",
+    "kind": "semiconductor",
+    "Tref": 300,
+    "rho": 4810,
+    "eps_r": 12.5,
+    "cp": 310,
+    "kappa": 68,
+    "Eg": 1.344,
+    "mu_n": 0.54,
+    "mu_p": 0.02,
+    "ni": 13000000000000.0,
+    "notes": "Табличные параметры объёмного полупроводника. Подвижности служат верхними справочными оценками при слабом поле.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "eps_r",
+          "Tref"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · InP · основные параметры",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/InP/basic.html",
+        "note": "Статическая проницаемость и плотность около 300 К."
+      },
+      {
+        "fields": [
+          "cp",
+          "kappa",
+          "Tm"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · InP · теплофизика",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/InP/thermal.html",
+        "note": "Представительные значения вблизи комнатной температуры. Для разлагающихся при нагреве материалов Tm не задаётся."
+      },
+      {
+        "fields": [
+          "Eg",
+          "ni",
+          "sigma"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · InP · зонная структура",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/InP/bandstr.html",
+        "note": "Собственная концентрация при 300 К. σ для собственного материала получена обращением табличного удельного сопротивления 8.6e+07 Ом·см."
+      },
+      {
+        "fields": [
+          "mu_n",
+          "mu_p"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · InP · электрические свойства",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/InP/electric.html",
+        "note": "При 300 К. См²/(В·с) переведены в м²/(В·с)."
+      }
+    ],
+    "Tm": 1333.15,
+    "intrinsic": true,
+    "sigma": 1.162791e-06
+  },
+  {
+    "id": "inas",
+    "name": "Арсенид индия",
+    "formula": "InAs",
+    "kind": "semiconductor",
+    "Tref": 300,
+    "rho": 5680,
+    "eps_r": 15.15,
+    "cp": 250,
+    "kappa": 27,
+    "Eg": 0.354,
+    "mu_n": 4.0,
+    "mu_p": 0.05,
+    "ni": 1e+21,
+    "notes": "Табличные параметры объёмного полупроводника. Подвижности служат верхними справочными оценками при слабом поле.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "eps_r",
+          "Tref"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · InAs · основные параметры",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/InAs/basic.html",
+        "note": "Статическая проницаемость и плотность около 300 К."
+      },
+      {
+        "fields": [
+          "cp",
+          "kappa",
+          "Tm"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · InAs · теплофизика",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/InAs/thermal.html",
+        "note": "Представительные значения вблизи комнатной температуры. Для разлагающихся при нагреве материалов Tm не задаётся."
+      },
+      {
+        "fields": [
+          "Eg",
+          "ni",
+          "sigma"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · InAs · зонная структура",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/InAs/bandstr.html",
+        "note": "Собственная концентрация при 300 К. σ для собственного материала получена обращением табличного удельного сопротивления 0.16 Ом·см."
+      },
+      {
+        "fields": [
+          "mu_n",
+          "mu_p"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · InAs · электрические свойства",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/InAs/electric.html",
+        "note": "При 300 К. См²/(В·с) переведены в м²/(В·с)."
+      }
+    ],
+    "Tm": 1215.15,
+    "intrinsic": true,
+    "sigma": 625.0
+  },
+  {
+    "id": "gap",
+    "name": "Фосфид галлия",
+    "formula": "GaP",
+    "kind": "semiconductor",
+    "Tref": 300,
+    "rho": 4140,
+    "eps_r": 11.1,
+    "cp": 430,
+    "kappa": 110,
+    "Eg": 2.26,
+    "mu_n": 0.025,
+    "mu_p": 0.015,
+    "ni": 2000000.0,
+    "notes": "Табличные параметры объёмного полупроводника. Подвижности служат верхними справочными оценками при слабом поле.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "eps_r",
+          "Tref"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · GaP · основные параметры",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/GaP/basic.html",
+        "note": "Статическая проницаемость и плотность около 300 К."
+      },
+      {
+        "fields": [
+          "cp",
+          "kappa",
+          "Tm"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · GaP · теплофизика",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/GaP/thermal.html",
+        "note": "Представительные значения вблизи комнатной температуры. Для разлагающихся при нагреве материалов Tm не задаётся."
+      },
+      {
+        "fields": [
+          "Eg",
+          "ni"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · GaP · зонная структура",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/GaP/bandstr.html",
+        "note": "Собственная концентрация при 300 К."
+      },
+      {
+        "fields": [
+          "mu_n",
+          "mu_p"
+        ],
+        "title": "ФТИ им. А. Ф. Иоффе · NSM · GaP · электрические свойства",
+        "url": "https://www.ioffe.ru/SVA/NSM/Semicond/GaP/electric.html",
+        "note": "При 300 К. См²/(В·с) переведены в м²/(В·с)."
+      }
+    ],
+    "Tm": 1730.15,
+    "intrinsic": true
+  },
+  {
+    "id": "al",
+    "name": "Алюминий",
+    "formula": "Al",
+    "kind": "metal",
+    "Tref": 293.15,
+    "rho": 2700,
+    "cp": 897,
+    "kappa": 237,
+    "Tm": 933.47,
+    "sigma": 37700000.0,
+    "alphaR": 0.00429,
+    "notes": "Объёмный металл. В тонких слоях сопротивление и теплопроводность меняются с размером зерна и толщиной. Линейный ТКС применим в малой окрестности комнатной температуры.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "cp",
+          "kappa",
+          "Tm"
+        ],
+        "title": "eFunda · Al · теплофизические свойства",
+        "url": "https://www.efunda.com/Materials/elements/element_info.cfm?Element_ID=Al",
+        "note": "Твёрдая фаза. Плотность и теплоёмкость около 298 К, теплопроводность около 300 К."
+      },
+      {
+        "fields": [
+          "sigma",
+          "alphaR",
+          "Tref"
+        ],
+        "title": "HyperPhysics · Georgia State University",
+        "url": "https://hyperphysics.phy-astr.gsu.edu/hbase/Tables/rstiv.html",
+        "note": "Справочные значения при 20 °C. Локальный коэффициент удельного сопротивления."
+      }
+    ]
+  },
+  {
+    "id": "cu",
+    "name": "Медь · отожжённая",
+    "formula": "Cu",
+    "kind": "metal",
+    "Tref": 293.15,
+    "rho": 8960,
+    "cp": 385,
+    "kappa": 401,
+    "Tm": 1357.77,
+    "sigma": 58100000.0,
+    "alphaR": 0.00393,
+    "notes": "Объёмный металл. В тонких слоях сопротивление и теплопроводность меняются с размером зерна и толщиной. Линейный ТКС применим в малой окрестности комнатной температуры.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "cp",
+          "kappa",
+          "Tm"
+        ],
+        "title": "eFunda · Cu · теплофизические свойства",
+        "url": "https://www.efunda.com/Materials/elements/element_info.cfm?Element_ID=Cu",
+        "note": "Твёрдая фаза. Плотность и теплоёмкость около 298 К, теплопроводность около 300 К."
+      },
+      {
+        "fields": [
+          "sigma",
+          "alphaR",
+          "Tref"
+        ],
+        "title": "HyperPhysics · Georgia State University",
+        "url": "https://hyperphysics.phy-astr.gsu.edu/hbase/Tables/rstiv.html",
+        "note": "Справочные значения при 20 °C. Локальный коэффициент удельного сопротивления."
+      }
+    ]
+  },
+  {
+    "id": "au",
+    "name": "Золото",
+    "formula": "Au",
+    "kind": "metal",
+    "Tref": 293.15,
+    "rho": 19300,
+    "cp": 129,
+    "kappa": 317,
+    "Tm": 1337.33,
+    "sigma": 41100000.0,
+    "alphaR": 0.0034,
+    "notes": "Объёмный металл. В тонких слоях сопротивление и теплопроводность меняются с размером зерна и толщиной. Линейный ТКС применим в малой окрестности комнатной температуры. Термопроизводные оптических констант зависят от λ и вычисляются при расчёте.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "cp",
+          "kappa",
+          "Tm"
+        ],
+        "title": "eFunda · Au · теплофизические свойства",
+        "url": "https://www.efunda.com/Materials/elements/element_info.cfm?Element_ID=Au",
+        "note": "Твёрдая фаза. Плотность и теплоёмкость около 298 К, теплопроводность около 300 К."
+      },
+      {
+        "fields": [
+          "sigma",
+          "alphaR",
+          "Tref"
+        ],
+        "title": "Electronics Reference · Electrical resistivity and conductivity",
+        "url": "https://electronicsreference.com/references/electrical-resistivity-and-conductivity/",
+        "note": "Справочные значения при 20 °C. Локальный коэффициент удельного сопротивления."
+      },
+      {
+        "fields": [
+          "dn_dT",
+          "dk_dT",
+          "Tmin",
+          "Tmax"
+        ],
+        "title": "M. Magnozzi et al. · Nanoscale 11, 1140–1146 (2019)",
+        "url": "https://doi.org/10.1039/C8NR09038F",
+        "note": "На длине волны лазера берётся разность значений из двух таблиц RefractiveIndex.INFO (Au/Magnozzi-25C, Au/Magnozzi-225C), делённая на 200 К. Вне их общего спектрального интервала производная неизвестна."
+      }
+    ],
+    "thermo_pair": {
+      "cold": "main/Au/Magnozzi-25C",
+      "hot": "main/Au/Magnozzi-225C",
+      "T1": 298.15,
+      "T2": 498.15
+    },
+    "Tmin": 298.15,
+    "Tmax": 498.15
+  },
+  {
+    "id": "ag",
+    "name": "Серебро",
+    "formula": "Ag",
+    "kind": "metal",
+    "Tref": 293.15,
+    "rho": 10500,
+    "cp": 235,
+    "kappa": 429,
+    "Tm": 1234.93,
+    "sigma": 62900000.0,
+    "alphaR": 0.0038,
+    "notes": "Объёмный металл. В тонких слоях сопротивление и теплопроводность меняются с размером зерна и толщиной. Линейный ТКС применим в малой окрестности комнатной температуры. Термопроизводные оптических констант зависят от λ и вычисляются при расчёте.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "cp",
+          "kappa",
+          "Tm"
+        ],
+        "title": "eFunda · Ag · теплофизические свойства",
+        "url": "https://www.efunda.com/Materials/elements/element_info.cfm?Element_ID=Ag",
+        "note": "Твёрдая фаза. Плотность и теплоёмкость около 298 К, теплопроводность около 300 К."
+      },
+      {
+        "fields": [
+          "sigma",
+          "alphaR",
+          "Tref"
+        ],
+        "title": "HyperPhysics · Georgia State University",
+        "url": "https://hyperphysics.phy-astr.gsu.edu/hbase/Tables/rstiv.html",
+        "note": "Справочные значения при 20 °C. Локальный коэффициент удельного сопротивления."
+      },
+      {
+        "fields": [
+          "dn_dT",
+          "dk_dT",
+          "Tmin",
+          "Tmax"
+        ],
+        "title": "M. Ferrera et al. · Phys. Rev. Mater. 3, 105201 (2019)",
+        "url": "https://doi.org/10.1103/PhysRevMaterials.3.105201",
+        "note": "На длине волны лазера берётся разность значений из двух таблиц RefractiveIndex.INFO (Ag/Ferrera-298K, Ag/Ferrera-404K), делённая на 106 К. Вне их общего спектрального интервала производная неизвестна."
+      }
+    ],
+    "thermo_pair": {
+      "cold": "main/Ag/Ferrera-298K",
+      "hot": "main/Ag/Ferrera-404K",
+      "T1": 298,
+      "T2": 404
+    },
+    "Tmin": 298,
+    "Tmax": 404
+  },
+  {
+    "id": "ni",
+    "name": "Никель",
+    "formula": "Ni",
+    "kind": "metal",
+    "Tref": 293.15,
+    "rho": 8900,
+    "cp": 444,
+    "kappa": 90.7,
+    "Tm": 1728.15,
+    "sigma": 14300000.0,
+    "alphaR": 0.006,
+    "notes": "Объёмный металл. В тонких слоях сопротивление и теплопроводность меняются с размером зерна и толщиной. Линейный ТКС применим в малой окрестности комнатной температуры.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "cp",
+          "kappa",
+          "Tm"
+        ],
+        "title": "eFunda · Ni · теплофизические свойства",
+        "url": "https://www.efunda.com/Materials/elements/element_info.cfm?Element_ID=Ni",
+        "note": "Твёрдая фаза. Плотность и теплоёмкость около 298 К, теплопроводность около 300 К."
+      },
+      {
+        "fields": [
+          "sigma",
+          "alphaR",
+          "Tref"
+        ],
+        "title": "Electronics Reference · Electrical resistivity and conductivity",
+        "url": "https://electronicsreference.com/references/electrical-resistivity-and-conductivity/",
+        "note": "Справочные значения при 20 °C. Локальный коэффициент удельного сопротивления."
+      }
+    ]
+  },
+  {
+    "id": "ti",
+    "name": "Титан",
+    "formula": "Ti",
+    "kind": "metal",
+    "Tref": 293.15,
+    "rho": 4510,
+    "cp": 523,
+    "kappa": 21.9,
+    "Tm": 1941.15,
+    "sigma": 2380000.0,
+    "alphaR": 0.0038,
+    "notes": "Объёмный металл. В тонких слоях сопротивление и теплопроводность меняются с размером зерна и толщиной. Линейный ТКС применим в малой окрестности комнатной температуры.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "cp",
+          "kappa",
+          "Tm"
+        ],
+        "title": "eFunda · Ti · теплофизические свойства",
+        "url": "https://www.efunda.com/Materials/elements/element_info.cfm?Element_ID=Ti",
+        "note": "Твёрдая фаза. Плотность и теплоёмкость около 298 К, теплопроводность около 300 К."
+      },
+      {
+        "fields": [
+          "sigma",
+          "alphaR",
+          "Tref"
+        ],
+        "title": "Electronics Reference · Electrical resistivity and conductivity",
+        "url": "https://electronicsreference.com/references/electrical-resistivity-and-conductivity/",
+        "note": "Справочные значения при 20 °C. Локальный коэффициент удельного сопротивления."
+      }
+    ]
+  },
+  {
+    "id": "w",
+    "name": "Вольфрам",
+    "formula": "W",
+    "kind": "metal",
+    "Tref": 293.15,
+    "rho": 19300,
+    "cp": 132,
+    "kappa": 174,
+    "Tm": 3695.15,
+    "sigma": 17900000.0,
+    "alphaR": 0.0045,
+    "notes": "Объёмный металл. В тонких слоях сопротивление и теплопроводность меняются с размером зерна и толщиной. Линейный ТКС применим в малой окрестности комнатной температуры.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "cp",
+          "kappa",
+          "Tm"
+        ],
+        "title": "eFunda · W · теплофизические свойства",
+        "url": "https://www.efunda.com/Materials/elements/element_info.cfm?Element_ID=W",
+        "note": "Твёрдая фаза. Плотность и теплоёмкость около 298 К, теплопроводность около 300 К."
+      },
+      {
+        "fields": [
+          "sigma",
+          "alphaR",
+          "Tref"
+        ],
+        "title": "HyperPhysics · Georgia State University",
+        "url": "https://hyperphysics.phy-astr.gsu.edu/hbase/Tables/rstiv.html",
+        "note": "Справочные значения при 20 °C. Локальный коэффициент удельного сопротивления."
+      }
+    ]
+  },
+  {
+    "id": "pt",
+    "name": "Платина",
+    "formula": "Pt",
+    "kind": "metal",
+    "Tref": 293.15,
+    "rho": 21500,
+    "cp": 133,
+    "kappa": 71.6,
+    "Tm": 2041.55,
+    "sigma": 9430000.0,
+    "alphaR": 0.003927,
+    "notes": "Объёмный металл. В тонких слоях сопротивление и теплопроводность меняются с размером зерна и толщиной. Линейный ТКС применим в малой окрестности комнатной температуры.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "cp",
+          "kappa",
+          "Tm"
+        ],
+        "title": "eFunda · Pt · теплофизические свойства",
+        "url": "https://www.efunda.com/Materials/elements/element_info.cfm?Element_ID=Pt",
+        "note": "Твёрдая фаза. Плотность и теплоёмкость около 298 К, теплопроводность около 300 К."
+      },
+      {
+        "fields": [
+          "sigma",
+          "alphaR",
+          "Tref"
+        ],
+        "title": "HyperPhysics · Georgia State University",
+        "url": "https://hyperphysics.phy-astr.gsu.edu/hbase/Tables/rstiv.html",
+        "note": "Справочные значения при 20 °C. Локальный коэффициент удельного сопротивления."
+      }
+    ]
+  },
+  {
+    "id": "fe",
+    "name": "Железо",
+    "formula": "Fe",
+    "kind": "metal",
+    "Tref": 293.15,
+    "rho": 7870,
+    "cp": 449,
+    "kappa": 80.2,
+    "Tm": 1811.15,
+    "sigma": 10300000.0,
+    "alphaR": 0.00651,
+    "notes": "Объёмный металл. В тонких слоях сопротивление и теплопроводность меняются с размером зерна и толщиной. Линейный ТКС применим в малой окрестности комнатной температуры.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "cp",
+          "kappa",
+          "Tm"
+        ],
+        "title": "eFunda · Fe · теплофизические свойства",
+        "url": "https://www.efunda.com/Materials/elements/element_info.cfm?Element_ID=Fe",
+        "note": "Твёрдая фаза. Плотность и теплоёмкость около 298 К, теплопроводность около 300 К."
+      },
+      {
+        "fields": [
+          "sigma",
+          "alphaR",
+          "Tref"
+        ],
+        "title": "HyperPhysics · Georgia State University",
+        "url": "https://hyperphysics.phy-astr.gsu.edu/hbase/Tables/rstiv.html",
+        "note": "Справочные значения при 20 °C. Локальный коэффициент удельного сопротивления."
+      }
+    ]
+  },
+  {
+    "id": "zn",
+    "name": "Цинк",
+    "formula": "Zn",
+    "kind": "metal",
+    "Tref": 293.15,
+    "rho": 7140,
+    "cp": 388,
+    "kappa": 116,
+    "Tm": 692.68,
+    "sigma": 16900000.0,
+    "alphaR": 0.0037,
+    "notes": "Объёмный металл. В тонких слоях сопротивление и теплопроводность меняются с размером зерна и толщиной. Линейный ТКС применим в малой окрестности комнатной температуры.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "cp",
+          "kappa",
+          "Tm"
+        ],
+        "title": "eFunda · Zn · теплофизические свойства",
+        "url": "https://www.efunda.com/Materials/elements/element_info.cfm?Element_ID=Zn",
+        "note": "Твёрдая фаза. Плотность и теплоёмкость около 298 К, теплопроводность около 300 К."
+      },
+      {
+        "fields": [
+          "sigma",
+          "alphaR",
+          "Tref"
+        ],
+        "title": "Electronics Reference · Electrical resistivity and conductivity",
+        "url": "https://electronicsreference.com/references/electrical-resistivity-and-conductivity/",
+        "note": "Справочные значения при 20 °C. Локальный коэффициент удельного сопротивления."
+      }
+    ]
+  },
+  {
+    "id": "sn",
+    "name": "Олово",
+    "formula": "Sn",
+    "kind": "metal",
+    "Tref": 293.15,
+    "rho": 7260,
+    "cp": 228,
+    "kappa": 66.6,
+    "Tm": 505.08,
+    "sigma": 9170000.0,
+    "alphaR": 0.0045,
+    "notes": "Объёмный металл. В тонких слоях сопротивление и теплопроводность меняются с размером зерна и толщиной. Линейный ТКС применим в малой окрестности комнатной температуры.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "cp",
+          "kappa",
+          "Tm"
+        ],
+        "title": "eFunda · Sn · теплофизические свойства",
+        "url": "https://www.efunda.com/Materials/elements/element_info.cfm?Element_ID=Sn",
+        "note": "Твёрдая фаза. Плотность и теплоёмкость около 298 К, теплопроводность около 300 К."
+      },
+      {
+        "fields": [
+          "sigma",
+          "alphaR",
+          "Tref"
+        ],
+        "title": "Electronics Reference · Electrical resistivity and conductivity",
+        "url": "https://electronicsreference.com/references/electrical-resistivity-and-conductivity/",
+        "note": "Справочные значения при 20 °C. Локальный коэффициент удельного сопротивления."
+      }
+    ]
+  },
+  {
+    "id": "sio2",
+    "name": "Плавленый кварц · HPFS 7980",
+    "formula": "SiO2",
+    "kind": "dielectric",
+    "Tref": 293.15,
+    "rho": 2200,
+    "cp": 770,
+    "kappa": 1.38,
+    "dn_dT": 1e-05,
+    "lambda_ref_nm": 632.99,
+    "eps_r": 3.79,
+    "sigma": 1.33333e-18,
+    "notes": "Оптическое стекло высокой чистоты. Для термического оксида на Si характеристики могут отличаться.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "cp",
+          "kappa",
+          "dn_dT",
+          "lambda_ref_nm",
+          "Tref"
+        ],
+        "title": "Corning · HPFS 7980, табл. на с. 3–4",
+        "url": "https://www.corning.com/media/worldwide/csm/documents/HPFS_Product_Brochure_All_Grades_2025_11.pdf",
+        "note": "Около комнатной температуры. Термопроизводная при 632,99 нм."
+      },
+      {
+        "fields": [
+          "eps_r"
+        ],
+        "title": "Corning · HPFS Fused Silica Wafer",
+        "url": "https://www.corning.com/media/worldwide/csm/documents/CorningHPFSFusedSilicaWafer_PI.pdf",
+        "note": "Низкочастотный ориентир для пластин HPFS."
+      },
+      {
+        "fields": [
+          "sigma"
+        ],
+        "title": "HyperPhysics · Georgia State University",
+        "url": "https://hyperphysics.phy-astr.gsu.edu/hbase/Tables/rstiv.html",
+        "note": "Оценка для плавленого кварца из 7,5·10¹⁷ Ом·м при 20 °C. Марка не указана."
+      }
+    ]
+  },
+  {
+    "id": "ito",
+    "name": "ITO · плёнка при 25 °C",
+    "formula": "In2O3:Sn",
+    "kind": "other",
+    "Tref": 298.15,
+    "rho": 7140,
+    "cp": 361.345,
+    "kappa": 5,
+    "sigma": 165180.05,
+    "mu_n": 0.002716,
+    "notes": "Составная оценка для прозрачного электрода. Изготовление при 25 °C. Электрофизика и теплофизика из разных серий. Материал вырожденный. Модель собственного полупроводника неприменима.",
+    "sources": [
+      {
+        "fields": [
+          "rho"
+        ],
+        "title": "Umicore · ITO for evaporation",
+        "url": "https://mds.umicore.com/storage/mds/indium-tin-oxide-ito-for-evaporation-07.24.pdf",
+        "note": "Теоретическая плотность смеси 90/10 массовых процентов."
+      },
+      {
+        "fields": [
+          "cp",
+          "kappa"
+        ],
+        "title": "N. Oka et al. · J. Mater. Res. (2014)",
+        "url": "https://doi.org/10.1557/jmr.2014.191",
+        "note": "Таблица сравнения TCO. Для ITO принято среднее диапазона 4–6 Вт/(м·К). Теплоёмкость получена делением 2,58 МДж/(м³·К) для In₂O₃ на принятую плотность ITO."
+      },
+      {
+        "fields": [
+          "sigma",
+          "mu_n",
+          "Tref"
+        ],
+        "title": "Fabrication and characterization of indium tin oxide films · табл. III",
+        "url": "https://doi.org/10.5301/jabfm.5000345",
+        "note": "Эффект Холла при комнатной температуре. Для плёнки, осаждённой при 25 °C, ρэл = 6,054·10⁻⁴ Ом·см и μ = 27,16 см²/(В·с)."
+      }
+    ]
+  },
+  {
+    "id": "wo3",
+    "name": "Триоксид вольфрама · плёнка",
+    "formula": "WO3",
+    "kind": "other",
+    "Tref": 298.15,
+    "rho": 7160,
+    "cp": 318.436,
+    "kappa": 1.63,
+    "notes": "Составной набор для прозрачного оксида. Удельное сопротивление взято для плёнки, полученной при Γ = 0,029. Температурная зависимость электропроводности измерена при 303–503 К. Значение Eg оптическое. Для интеркалированных плёнок нужны собственные данные.",
+    "sources": [
+      {
+        "fields": [
+          "rho"
+        ],
+        "title": "DGUV GESTIS · CAS 1314-35-8",
+        "url": "https://gestis.dguv.de/data?lang=en&name=005920",
+        "note": "Справочная плотность плотного WO₃ при комнатной температуре."
+      },
+      {
+        "fields": [
+          "cp",
+          "kappa"
+        ],
+        "title": "Thermal conductivity measurement of tungsten oxide nanoscale thin films · Mater. Trans. 47 (2006)",
+        "url": "https://doi.org/10.2320/matertrans.47.1894",
+        "note": "Теплопроводность образца WO₃ без фазы WO₂. Объёмная теплоёмкость 2,28 МДж/(м³·К) переведена в массовую с использованием справочной плотности."
+      },
+      {
+        "fields": [
+          "Eg",
+          "sigma",
+          "Ea",
+          "Tmin",
+          "Tmax",
+          "Tref"
+        ],
+        "title": "S. H. Mohamed, A. Anders · LBNL-59900, рис. 4–8",
+        "url": "https://eta-publications.lbl.gov/sites/default/files/lbnl-59900.pdf",
+        "note": "Граничные параметры исходной плёнки WO₃. При комнатной температуре удельное сопротивление 1,65·10⁸ Ом·см. Энергия активации проводимости 0,97 эВ, оптический край по Тауцу 3,19 эВ."
+      }
+    ],
+    "Eg": 3.19,
+    "sigma": 6.060606e-07,
+    "Ea": 0.97,
+    "Tmin": 303,
+    "Tmax": 503
+  },
+  {
+    "id": "pedot-pss",
+    "name": "PEDOT:PSS · свободная плёнка A",
+    "formula": "PEDOT:PSS",
+    "kind": "polymer",
+    "Tref": 298.15,
+    "rho": 1370,
+    "cp": 1170,
+    "kappa": 0.27,
+    "sigma": 250000,
+    "notes": "Упорядоченная плёнка после кислотной обработки. Теплопроводность указана поперёк плёнки, электропроводность в плоскости. Не переносите σ на поперечный ток и другие рецептуры без проверки.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "cp",
+          "kappa",
+          "sigma",
+          "Tref"
+        ],
+        "title": "Z. Li et al. · Adv. Electron. Mater. 4, 1700496 (2018)",
+        "url": "https://doi.org/10.1002/aelm.201700496",
+        "note": "Образец A при комнатной температуре. В статье приняты 1,37 г/см³ и 1,17 Дж/(г·К). κ поперёк плёнки 0,27 ± 0,06, в плоскости 0,64 ± 0,13 Вт/(м·К). σ в плоскости 2500 См/см."
+      }
+    ]
+  },
+  {
+    "id": "glass",
+    "name": "Оконное флоат-стекло · Pilkington",
+    "formula": "Soda-lime",
+    "kind": "dielectric",
+    "Tref": 297.04,
+    "rho": 2500,
+    "cp": 880,
+    "kappa": 0.937,
+    "notes": "Обычное натрий-кальций-силикатное листовое стекло без покрытия.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "cp",
+          "kappa",
+          "Tref"
+        ],
+        "title": "Pilkington · ATS-129",
+        "url": "https://www.pilkington.com/-/media/pilkingtonredesign/downloads/usa/architectural/technical-bulletins/ats-129---properties-of-soda-lime-silica-float-glass.pdf",
+        "note": "Теплофизические свойства при 75 °F."
+      }
+    ]
+  },
+  {
+    "id": "tio2",
+    "name": "Диоксид титана · рутил",
+    "formula": "TiO2",
+    "kind": "other",
+    "Tref": 300,
+    "rho": 4252,
+    "kappa": 8.7,
+    "cp": 711,
+    "eps_r": 160,
+    "notes": "Теплопроводность поперёк оптической оси. Значение εᵣ при 1 МГц. Для плёнок анатаза или аморфной фазы подберите другой набор.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "kappa",
+          "cp",
+          "Tref",
+          "eps_r"
+        ],
+        "title": "Crystran · Диоксид титана · рутил",
+        "url": "https://www.crystran.com/optical-materials/rutile-tio2/",
+        "note": "Таблица параметров оптического материала. Без учёта влияния покрытий."
+      }
+    ]
+  },
+  {
+    "id": "al2o3",
+    "name": "Сапфир",
+    "formula": "Al2O3",
+    "kind": "dielectric",
+    "Tref": 300,
+    "rho": 3970,
+    "kappa": 27.21,
+    "cp": 763,
+    "eps_r": 9.4,
+    "Tm": 2313.15,
+    "dn_dT": 1.31e-05,
+    "lambda_ref_nm": 546,
+    "notes": "κ при 300 К, теплоёмкость при 293 К. εᵣ поперёк оси при 1 МГц.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "kappa",
+          "cp",
+          "Tref",
+          "eps_r",
+          "Tm",
+          "dn_dT",
+          "lambda_ref_nm"
+        ],
+        "title": "Crystran · Сапфир",
+        "url": "https://www.crystran.com/optical-materials/sapphire-al2o3/",
+        "note": "Таблица параметров оптического материала. Без учёта влияния покрытий."
+      }
+    ]
+  },
+  {
+    "id": "caf2",
+    "name": "Фторид кальция",
+    "formula": "CaF2",
+    "kind": "dielectric",
+    "Tref": 300,
+    "rho": 3180,
+    "kappa": 9.71,
+    "cp": 854,
+    "eps_r": 6.76,
+    "Tm": 1633.15,
+    "dn_dT": -1.06e-05,
+    "notes": "Справочные данные для оптического кристалла. εᵣ при 1 МГц. Для dn/dT длина волны в сводке не указана.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "kappa",
+          "cp",
+          "Tref",
+          "eps_r",
+          "Tm",
+          "dn_dT"
+        ],
+        "title": "Crystran · Фторид кальция",
+        "url": "https://www.crystran.co.uk/optical-materials/calcium-fluoride-caf2/",
+        "note": "Таблица параметров оптического материала. Без учёта влияния покрытий."
+      }
+    ]
+  },
+  {
+    "id": "baf2",
+    "name": "Фторид бария",
+    "formula": "BaF2",
+    "kind": "dielectric",
+    "Tref": 286,
+    "rho": 4890,
+    "kappa": 11.72,
+    "cp": 410,
+    "eps_r": 7.33,
+    "Tm": 1659.15,
+    "dn_dT": -1.52e-05,
+    "notes": "κ при 286 К, εᵣ при 1 МГц. Для dn/dT длина волны в сводке не указана.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "kappa",
+          "cp",
+          "Tref",
+          "eps_r",
+          "Tm",
+          "dn_dT"
+        ],
+        "title": "Crystran · Фторид бария",
+        "url": "https://www.crystran.com/media/wysiwyg/Materials/barium-fluoride-baf2-data-sheet.pdf",
+        "note": "Таблица параметров оптического материала. Без учёта влияния покрытий."
+      }
+    ]
+  },
+  {
+    "id": "mgf2",
+    "name": "Фторид магния",
+    "formula": "MgF2",
+    "kind": "dielectric",
+    "Tref": 300,
+    "rho": 3180,
+    "kappa": 33.6,
+    "cp": 1003,
+    "eps_r": 5.45,
+    "Tm": 1528.15,
+    "notes": "Теплопроводность и εᵣ поперёк оси, εᵣ при 1 МГц.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "kappa",
+          "cp",
+          "Tref",
+          "eps_r",
+          "Tm"
+        ],
+        "title": "Crystran · Фторид магния",
+        "url": "https://www.crystran.co.uk/optical-materials/magnesium-fluoride-mgf2/",
+        "note": "Таблица параметров оптического материала. Без учёта влияния покрытий."
+      }
+    ]
+  },
+  {
+    "id": "znse",
+    "name": "Селенид цинка · ИК-оптика",
+    "formula": "ZnSe",
+    "kind": "other",
+    "Tref": 298,
+    "rho": 5270,
+    "kappa": 18,
+    "cp": 339,
+    "dn_dT": 6.1e-05,
+    "lambda_ref_nm": 10600,
+    "notes": "Объёмный материал. Значение dn/dT при 10,6 мкм. Нагрев ограничен окислением и разложением.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "kappa",
+          "cp",
+          "Tref",
+          "dn_dT",
+          "lambda_ref_nm"
+        ],
+        "title": "Crystran · Селенид цинка · ИК-оптика",
+        "url": "https://www.crystran.com/media/wysiwyg/Datasheets/zinc-selenide-znse-data-sheet.pdf",
+        "note": "Таблица параметров оптического материала. Без учёта влияния покрытий."
+      }
+    ]
+  },
+  {
+    "id": "bk7",
+    "name": "Оптическое стекло · SCHOTT N-BK7",
+    "formula": "N-BK7",
+    "kind": "dielectric",
+    "Tref": 293.15,
+    "rho": 2510,
+    "cp": 858,
+    "kappa": 1.114,
+    "dn_dT": 1.1e-06,
+    "lambda_ref_nm": 1060,
+    "Tmin": 293.15,
+    "Tmax": 313.15,
+    "notes": "Средний температурный коэффициент абсолютного показателя преломления в интервале 20–40 °C при 1060 нм.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "cp",
+          "kappa",
+          "dn_dT",
+          "lambda_ref_nm",
+          "Tref",
+          "Tmin",
+          "Tmax"
+        ],
+        "title": "SCHOTT · N-BK7 · Datenblatt, с. 13",
+        "url": "https://media.schott.com/api/public/content/9a17a153adb1464591ca4c1fc7dae8a6?v=cf6b93db#page=13",
+        "note": "Табличные плотность, средняя теплоёмкость и теплопроводность. Коэффициент Δn(abs)/ΔT выделен отдельно от относительного к воздуху."
+      }
+    ]
+  },
+  {
+    "id": "schott-n-fk5",
+    "name": "Оптическое стекло · SCHOTT N-FK5",
+    "formula": "N-FK5",
+    "kind": "dielectric",
+    "Tref": 293.15,
+    "rho": 2450,
+    "cp": 808,
+    "kappa": 0.925,
+    "dn_dT": -2.6e-06,
+    "lambda_ref_nm": 1060,
+    "Tmin": 293.15,
+    "Tmax": 313.15,
+    "notes": "Средний температурный коэффициент абсолютного показателя преломления в интервале 20–40 °C при 1060 нм.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "cp",
+          "kappa",
+          "dn_dT",
+          "lambda_ref_nm",
+          "Tref",
+          "Tmin",
+          "Tmax"
+        ],
+        "title": "SCHOTT · N-FK5 · Datenblatt, с. 6",
+        "url": "https://media.schott.com/api/public/content/9a17a153adb1464591ca4c1fc7dae8a6?v=cf6b93db#page=6",
+        "note": "Табличные плотность, средняя теплоёмкость и теплопроводность. Коэффициент Δn(abs)/ΔT выделен отдельно от относительного к воздуху."
+      }
+    ]
+  },
+  {
+    "id": "schott-n-fk51a",
+    "name": "Оптическое стекло · SCHOTT N-FK51A",
+    "formula": "N-FK51A",
+    "kind": "dielectric",
+    "Tref": 293.15,
+    "rho": 3680,
+    "cp": 690,
+    "kappa": 0.76,
+    "dn_dT": -7.3e-06,
+    "lambda_ref_nm": 1060,
+    "Tmin": 293.15,
+    "Tmax": 313.15,
+    "notes": "Средний температурный коэффициент абсолютного показателя преломления в интервале 20–40 °C при 1060 нм.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "cp",
+          "kappa",
+          "dn_dT",
+          "lambda_ref_nm",
+          "Tref",
+          "Tmin",
+          "Tmax"
+        ],
+        "title": "SCHOTT · N-FK51A · Datenblatt, с. 7",
+        "url": "https://media.schott.com/api/public/content/9a17a153adb1464591ca4c1fc7dae8a6?v=cf6b93db#page=7",
+        "note": "Табличные плотность, средняя теплоёмкость и теплопроводность. Коэффициент Δn(abs)/ΔT выделен отдельно от относительного к воздуху."
+      }
+    ]
+  },
+  {
+    "id": "schott-n-bk7ht",
+    "name": "Оптическое стекло · SCHOTT N-BK7HT",
+    "formula": "N-BK7HT",
+    "kind": "dielectric",
+    "Tref": 293.15,
+    "rho": 2510,
+    "cp": 858,
+    "kappa": 1.114,
+    "dn_dT": 1.1e-06,
+    "lambda_ref_nm": 1060,
+    "Tmin": 293.15,
+    "Tmax": 313.15,
+    "notes": "Средний температурный коэффициент абсолютного показателя преломления в интервале 20–40 °C при 1060 нм.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "cp",
+          "kappa",
+          "dn_dT",
+          "lambda_ref_nm",
+          "Tref",
+          "Tmin",
+          "Tmax"
+        ],
+        "title": "SCHOTT · N-BK7HT · Datenblatt, с. 14",
+        "url": "https://media.schott.com/api/public/content/9a17a153adb1464591ca4c1fc7dae8a6?v=cf6b93db#page=14",
+        "note": "Табличные плотность, средняя теплоёмкость и теплопроводность. Коэффициент Δn(abs)/ΔT выделен отдельно от относительного к воздуху."
+      }
+    ]
+  },
+  {
+    "id": "schott-n-bk10",
+    "name": "Оптическое стекло · SCHOTT N-BK10",
+    "formula": "N-BK10",
+    "kind": "dielectric",
+    "Tref": 293.15,
+    "rho": 2390,
+    "cp": 810,
+    "kappa": 1.32,
+    "dn_dT": 1.6e-06,
+    "lambda_ref_nm": 1060,
+    "Tmin": 293.15,
+    "Tmax": 313.15,
+    "notes": "Средний температурный коэффициент абсолютного показателя преломления в интервале 20–40 °C при 1060 нм.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "cp",
+          "kappa",
+          "dn_dT",
+          "lambda_ref_nm",
+          "Tref",
+          "Tmin",
+          "Tmax"
+        ],
+        "title": "SCHOTT · N-BK10 · Datenblatt, с. 17",
+        "url": "https://media.schott.com/api/public/content/9a17a153adb1464591ca4c1fc7dae8a6?v=cf6b93db#page=17",
+        "note": "Табличные плотность, средняя теплоёмкость и теплопроводность. Коэффициент Δn(abs)/ΔT выделен отдельно от относительного к воздуху."
+      }
+    ]
+  },
+  {
+    "id": "schott-n-bak4",
+    "name": "Оптическое стекло · SCHOTT N-BAK4",
+    "formula": "N-BAK4",
+    "kind": "dielectric",
+    "Tref": 293.15,
+    "rho": 3050,
+    "cp": 680,
+    "kappa": 0.88,
+    "dn_dT": 1.8e-06,
+    "lambda_ref_nm": 1060,
+    "Tmin": 293.15,
+    "Tmax": 313.15,
+    "notes": "Средний температурный коэффициент абсолютного показателя преломления в интервале 20–40 °C при 1060 нм.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "cp",
+          "kappa",
+          "dn_dT",
+          "lambda_ref_nm",
+          "Tref",
+          "Tmin",
+          "Tmax"
+        ],
+        "title": "SCHOTT · N-BAK4 · Datenblatt, с. 26",
+        "url": "https://media.schott.com/api/public/content/9a17a153adb1464591ca4c1fc7dae8a6?v=cf6b93db#page=26",
+        "note": "Табличные плотность, средняя теплоёмкость и теплопроводность. Коэффициент Δn(abs)/ΔT выделен отдельно от относительного к воздуху."
+      }
+    ]
+  },
+  {
+    "id": "schott-n-sk16",
+    "name": "Оптическое стекло · SCHOTT N-SK16",
+    "formula": "N-SK16",
+    "kind": "dielectric",
+    "Tref": 293.15,
+    "rho": 3580,
+    "cp": 578,
+    "kappa": 0.818,
+    "dn_dT": 3e-07,
+    "lambda_ref_nm": 1060,
+    "Tmin": 293.15,
+    "Tmax": 313.15,
+    "notes": "Средний температурный коэффициент абсолютного показателя преломления в интервале 20–40 °C при 1060 нм.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "cp",
+          "kappa",
+          "dn_dT",
+          "lambda_ref_nm",
+          "Tref",
+          "Tmin",
+          "Tmax"
+        ],
+        "title": "SCHOTT · N-SK16 · Datenblatt, с. 41",
+        "url": "https://media.schott.com/api/public/content/9a17a153adb1464591ca4c1fc7dae8a6?v=cf6b93db#page=41",
+        "note": "Табличные плотность, средняя теплоёмкость и теплопроводность. Коэффициент Δn(abs)/ΔT выделен отдельно от относительного к воздуху."
+      }
+    ]
+  },
+  {
+    "id": "schott-n-lak22",
+    "name": "Оптическое стекло · SCHOTT N-LAK22",
+    "formula": "N-LAK22",
+    "kind": "dielectric",
+    "Tref": 293.15,
+    "rho": 3770,
+    "cp": 540,
+    "kappa": 0.75,
+    "dn_dT": 1e-06,
+    "lambda_ref_nm": 1060,
+    "Tmin": 293.15,
+    "Tmax": 313.15,
+    "notes": "Средний температурный коэффициент абсолютного показателя преломления в интервале 20–40 °C при 1060 нм.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "cp",
+          "kappa",
+          "dn_dT",
+          "lambda_ref_nm",
+          "Tref",
+          "Tmin",
+          "Tmax"
+        ],
+        "title": "SCHOTT · N-LAK22 · Datenblatt, с. 58",
+        "url": "https://media.schott.com/api/public/content/9a17a153adb1464591ca4c1fc7dae8a6?v=cf6b93db#page=58",
+        "note": "Табличные плотность, средняя теплоёмкость и теплопроводность. Коэффициент Δn(abs)/ΔT выделен отдельно от относительного к воздуху."
+      }
+    ]
+  },
+  {
+    "id": "schott-f2",
+    "name": "Оптическое стекло · SCHOTT F2",
+    "formula": "F2",
+    "kind": "dielectric",
+    "Tref": 293.15,
+    "rho": 3600,
+    "cp": 557,
+    "kappa": 0.78,
+    "dn_dT": 1.3e-06,
+    "lambda_ref_nm": 1060,
+    "Tmin": 293.15,
+    "Tmax": 313.15,
+    "notes": "Средний температурный коэффициент абсолютного показателя преломления в интервале 20–40 °C при 1060 нм.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "cp",
+          "kappa",
+          "dn_dT",
+          "lambda_ref_nm",
+          "Tref",
+          "Tmin",
+          "Tmax"
+        ],
+        "title": "SCHOTT · F2 · Datenblatt, с. 67",
+        "url": "https://media.schott.com/api/public/content/9a17a153adb1464591ca4c1fc7dae8a6?v=cf6b93db#page=67",
+        "note": "Табличные плотность, средняя теплоёмкость и теплопроводность. Коэффициент Δn(abs)/ΔT выделен отдельно от относительного к воздуху."
+      }
+    ]
+  },
+  {
+    "id": "schott-n-lasf9",
+    "name": "Оптическое стекло · SCHOTT N-LASF9",
+    "formula": "N-LASF9",
+    "kind": "dielectric",
+    "Tref": 293.15,
+    "rho": 4410,
+    "cp": 530,
+    "kappa": 0.79,
+    "dn_dT": 1.4e-06,
+    "lambda_ref_nm": 1060,
+    "Tmin": 293.15,
+    "Tmax": 313.15,
+    "notes": "Средний температурный коэффициент абсолютного показателя преломления в интервале 20–40 °C при 1060 нм.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "cp",
+          "kappa",
+          "dn_dT",
+          "lambda_ref_nm",
+          "Tref",
+          "Tmin",
+          "Tmax"
+        ],
+        "title": "SCHOTT · N-LASF9 · Datenblatt, с. 81",
+        "url": "https://media.schott.com/api/public/content/9a17a153adb1464591ca4c1fc7dae8a6?v=cf6b93db#page=81",
+        "note": "Табличные плотность, средняя теплоёмкость и теплопроводность. Коэффициент Δn(abs)/ΔT выделен отдельно от относительного к воздуху."
+      }
+    ]
+  },
+  {
+    "id": "schott-n-sf2",
+    "name": "Оптическое стекло · SCHOTT N-SF2",
+    "formula": "N-SF2",
+    "kind": "dielectric",
+    "Tref": 293.15,
+    "rho": 2720,
+    "cp": 790,
+    "kappa": 1.14,
+    "dn_dT": 2.1e-06,
+    "lambda_ref_nm": 1060,
+    "Tmin": 293.15,
+    "Tmax": 313.15,
+    "notes": "Средний температурный коэффициент абсолютного показателя преломления в интервале 20–40 °C при 1060 нм.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "cp",
+          "kappa",
+          "dn_dT",
+          "lambda_ref_nm",
+          "Tref",
+          "Tmin",
+          "Tmax"
+        ],
+        "title": "SCHOTT · N-SF2 · Datenblatt, с. 97",
+        "url": "https://media.schott.com/api/public/content/9a17a153adb1464591ca4c1fc7dae8a6?v=cf6b93db#page=97",
+        "note": "Табличные плотность, средняя теплоёмкость и теплопроводность. Коэффициент Δn(abs)/ΔT выделен отдельно от относительного к воздуху."
+      }
+    ]
+  },
+  {
+    "id": "schott-n-sf6",
+    "name": "Оптическое стекло · SCHOTT N-SF6",
+    "formula": "N-SF6",
+    "kind": "dielectric",
+    "Tref": 293.15,
+    "rho": 3370,
+    "cp": 690,
+    "kappa": 0.96,
+    "dn_dT": -2.3e-06,
+    "lambda_ref_nm": 1060,
+    "Tmin": 293.15,
+    "Tmax": 313.15,
+    "notes": "Средний температурный коэффициент абсолютного показателя преломления в интервале 20–40 °C при 1060 нм.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "cp",
+          "kappa",
+          "dn_dT",
+          "lambda_ref_nm",
+          "Tref",
+          "Tmin",
+          "Tmax"
+        ],
+        "title": "SCHOTT · N-SF6 · Datenblatt, с. 100",
+        "url": "https://media.schott.com/api/public/content/9a17a153adb1464591ca4c1fc7dae8a6?v=cf6b93db#page=100",
+        "note": "Табличные плотность, средняя теплоёмкость и теплопроводность. Коэффициент Δn(abs)/ΔT выделен отдельно от относительного к воздуху."
+      }
+    ]
+  },
+  {
+    "id": "schott-n-sf10",
+    "name": "Оптическое стекло · SCHOTT N-SF10",
+    "formula": "N-SF10",
+    "kind": "dielectric",
+    "Tref": 293.15,
+    "rho": 3050,
+    "cp": 740,
+    "kappa": 0.96,
+    "dn_dT": -2e-06,
+    "lambda_ref_nm": 1060,
+    "Tmin": 293.15,
+    "Tmax": 313.15,
+    "notes": "Средний температурный коэффициент абсолютного показателя преломления в интервале 20–40 °C при 1060 нм.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "cp",
+          "kappa",
+          "dn_dT",
+          "lambda_ref_nm",
+          "Tref",
+          "Tmin",
+          "Tmax"
+        ],
+        "title": "SCHOTT · N-SF10 · Datenblatt, с. 104",
+        "url": "https://media.schott.com/api/public/content/9a17a153adb1464591ca4c1fc7dae8a6?v=cf6b93db#page=104",
+        "note": "Табличные плотность, средняя теплоёмкость и теплопроводность. Коэффициент Δn(abs)/ΔT выделен отдельно от относительного к воздуху."
+      }
+    ]
+  },
+  {
+    "id": "schott-n-sf11",
+    "name": "Оптическое стекло · SCHOTT N-SF11",
+    "formula": "N-SF11",
+    "kind": "dielectric",
+    "Tref": 293.15,
+    "rho": 3220,
+    "cp": 710,
+    "kappa": 0.95,
+    "dn_dT": -1.4e-06,
+    "lambda_ref_nm": 1060,
+    "Tmin": 293.15,
+    "Tmax": 313.15,
+    "notes": "Средний температурный коэффициент абсолютного показателя преломления в интервале 20–40 °C при 1060 нм.",
+    "sources": [
+      {
+        "fields": [
+          "rho",
+          "cp",
+          "kappa",
+          "dn_dT",
+          "lambda_ref_nm",
+          "Tref",
+          "Tmin",
+          "Tmax"
+        ],
+        "title": "SCHOTT · N-SF11 · Datenblatt, с. 105",
+        "url": "https://media.schott.com/api/public/content/9a17a153adb1464591ca4c1fc7dae8a6?v=cf6b93db#page=105",
+        "note": "Табличные плотность, средняя теплоёмкость и теплопроводность. Коэффициент Δn(abs)/ΔT выделен отдельно от относительного к воздуху."
+      }
+    ]
+  }
+]
