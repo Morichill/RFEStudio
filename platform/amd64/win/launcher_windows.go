@@ -154,12 +154,24 @@ func launch() error {
 		return fmt.Errorf("Порт %s уже занят. Закройте предыдущий экземпляр RFE Studio.", port)
 	}
 	ln.Close()
-	d, e := setup()
-	if e != nil || d == "" {
-		return e
+	var d string
+	if os.Getenv("OPTICS_DISTRO") != "" || os.Getenv("OPTICS_RUNTIME") == "wsl" {
+		wsl, e = systemWSL()
+		if e != nil {
+			return e
+		}
+		d, e = setup()
+		if e != nil || d == "" {
+			return e
+		}
+		fmt.Fprintln(log, "WSL:", d)
+	} else {
+		if !exists(filepath.Join(folder, "runtime", "python.exe")) || !exists(filepath.Join(folder, "runtime", "meep", "_meep.pyd")) {
+			return fmt.Errorf("Не найдена среда PyMeep для Windows. Повторите установку RFE Studio.")
+		}
+		fmt.Fprintln(log, "Native PyMeep:", runtime.GOARCH)
 	}
-	fmt.Fprintln(log, "WSL:", d, "Project:", folder)
-	stage("Запуск WSL 2", "Подключаем среду расчётов и проверяем ресурсы компьютера.")
+	stage("Запуск Meep", "Проверяем ресурсы компьютера.")
 	snapshot, stopMonitor := monitor(d)
 	defer stopMonitor()
 	c := serverCommand(d, snapshot)
@@ -175,10 +187,10 @@ func launch() error {
 	for {
 		select {
 		case <-done:
-			return fmt.Errorf("Сервер остановлен при запуске. Проверьте дистрибутив %s, путь к программе и наличие PyMeep.", d)
+			return fmt.Errorf("Сервер остановлен при запуске. Проверьте путь к программе и наличие PyMeep.")
 		case <-timeout:
 			c.Process.Kill()
-			return fmt.Errorf("Сервер %s не ответил за 90 с. Проверьте перенаправление localhost из WSL 2.", base)
+			return fmt.Errorf("Сервер %s не ответил за 90 с. Проверьте журнал запуска.", base)
 		case <-time.After(250 * time.Millisecond):
 		}
 		r, e := client.Get(base + "/")
@@ -227,10 +239,6 @@ func start() error {
 	}
 	if !exists(filepath.Join(folder, "app", "server.py")) {
 		return fmt.Errorf("Не найден app/server.py. Запустите установщик для восстановления программы или распакуйте весь архив заново.")
-	}
-	wsl, e = systemWSL()
-	if e != nil {
-		return e
 	}
 	home = filepath.Join(os.Getenv("LOCALAPPDATA"), "OpticsStudio")
 	if e = os.MkdirAll(home, 0700); e != nil {
@@ -453,7 +461,10 @@ func watchGPU(ctx context.Context, samples chan<- gpuCounters) {
 func monitor(distro string) (string, func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	path := filepath.Join(home, "host-metrics.json")
-	dir, warning := vhdDir(distro)
+	dir, warning := home, ""
+	if distro != "" {
+		dir, warning = vhdDir(distro)
+	}
 	samples := make(chan gpuCounters, 1)
 	go watchGPU(ctx, samples)
 	gpu := unknownGPU()
@@ -512,6 +523,13 @@ func wslEnv(value string) string {
 }
 
 func serverCommand(distro, path string) *exec.Cmd {
+	if distro == "" {
+		c := run(filepath.Join(folder, "runtime", "python.exe"), "-X", "utf8", "-B", "-u", filepath.Join(folder, "app", "server.py"), "--port", port)
+		c.Dir = folder
+		c.Env = append(os.Environ(), "OPTICS_HOST_REQUIRED=1", "OPTICS_HOST_METRICS="+path,
+			"OPTICS_HOME="+filepath.Join(home, "state"))
+		return c
+	}
 	args := []string{"-d", distro, "--cd", folder, "--exec", "/usr/bin/env", "LC_ALL=C.UTF-8", "PYTHONDONTWRITEBYTECODE=1", "MPLBACKEND=Agg", "OPTICS_HOST_REQUIRED=1"}
 	// Prefer the actual automount root for the selected distro. Some minimal
 	// WSL images omit /usr/bin/wslpath, so also supply WSLENV with path conversion.
@@ -649,7 +667,7 @@ func queryGPU(dxgi, core *comObject) gpuCounters {
 	if r.Available == nil {
 		r.Warnings = append(r.Warnings, "Нет данных о бюджете дискретной видеопамяти. Общая память GPU не прибавляется к RAM.")
 	} else {
-		r.Warnings = append(r.Warnings, "DXGI сообщает бюджет процесса Windows. Свободная VRAM всей системы и лимит WSL могут отличаться.")
+		r.Warnings = append(r.Warnings, "DXGI сообщает бюджет процесса Windows. Свободная VRAM всей системы может отличаться.")
 	}
 	return r
 }
