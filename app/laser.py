@@ -274,10 +274,13 @@ def _diffuse(z_width, capacity, conductivity, abs_cells, times,
         raise ArithmeticError('Слишком велик контраст радиальных масштабов. Укоротите расчёт охлаждения.')
     basis = vec/np.sqrt(area[:,None])
     if cell_energy is None:
-        cell_energy = (area*fluence)[:,None]*abs_cells[None,:]
-    # Energy per finite volume in joules. A scattering source need not
-    # separate into a radial beam and a depth-only absorption profile.
-    projected = basis.T @ cell_energy
+        projected = (basis.T @ (area*fluence))[:,None]*abs_cells[None,:]
+        pulse_energy = (area @ fluence)*abs_cells.sum()
+    else:
+        # Keep both transforms in the same explicit summation order. The
+        # bundled ARM BLAS matrix product failed energy closure under QEMU.
+        projected = np.einsum('rk,rz->kz', basis, cell_energy, optimize=False)
+        pulse_energy = cell_energy.sum()
     conductance = 2/(z_width[1:]/conductivity[1:]+z_width[:-1]/conductivity[:-1])
     g_back = 2*conductivity[-1]/z_width[-1] if rear == 'fixed' else 0
     axial = np.r_[0.,conductance] + np.r_[conductance,g_back]
@@ -318,7 +321,7 @@ def _diffuse(z_width, capacity, conductivity, abs_cells, times,
         if g_back:
             removed += float(area @ temperatures[:,-1])*g_back*dt
     stored = float((area @ temperatures) @ mass)
-    deposited = float(cell_energy.sum()*np.sum(fractions))
+    deposited = float(pulse_energy*np.sum(fractions))
     rel_error = abs(stored+removed-deposited)/deposited if deposited else 0.
     if not math.isfinite(rel_error) or rel_error>.03 or not np.isfinite(peak_slice).all():
         raise ArithmeticError('Не сошёлся тепловой баланс. Уменьшите контраст масштабов по глубине и времени.')
