@@ -13,7 +13,8 @@ import processing
 from tests.test_coupled import case
 
 
-def compare(adapter, side, volume=False, spatial=False, angular=False, multilevel=False, stress=False, photo=False):
+def compare(adapter, side, volume=False, spatial=False, angular=False, multilevel=False, stress=False, photo=False, atomic=False):
+    photo = photo or atomic
     multilevel = multilevel or stress or photo
     angular = angular or multilevel
     spatial = spatial or angular
@@ -24,7 +25,7 @@ def compare(adapter, side, volume=False, spatial=False, angular=False, multileve
         controls.update(depth=3, parents=28, directions=24, g=-.6)
     elif volume:
         import optics
-        name = 'photo' if photo else 'multilevel' if multilevel else 'angular' if angular else 'spatial' if spatial else 'volume'
+        name = 'atomic' if atomic else 'photo' if photo else 'multilevel' if multilevel else 'angular' if angular else 'spatial' if spatial else 'volume'
         path = Path(__file__).resolve().parents[1]/'media'/f'{name}-inputs.json'
         record = json.loads(path.read_text(encoding='utf8'))
         options = record['options']
@@ -83,6 +84,8 @@ def compare(adapter, side, volume=False, spatial=False, angular=False, multileve
                 cr = [p['kinetic']['excitation'] for p in (a, b)]
                 if [v['backend'] for v in cr] != ['OpenCL FP64', 'CPU']:
                     raise AssertionError('Unexpected CR backend')
+                if atomic:
+                    np.testing.assert_allclose(*(v['continuum']['history'] for v in cr), rtol=1e-8, atol=1e-12)
                 if photo:
                     np.testing.assert_allclose(*(v['photons']['history'] for v in cr), rtol=1e-8, atol=1e-12)
                 np.testing.assert_allclose(a['kinetic']['excitation']['history'],
@@ -106,7 +109,8 @@ if __name__ == '__main__':
     parser.add_argument('--multilevel', action='store_true', help='Nested AMR, anisotropic GPU transfer and CR kinetics')
     parser.add_argument('--stress', action='store_true', help='Three levels, 24 ordinates, g=-0.6 and CR')
     parser.add_argument('--photo', action='store_true', help='Pumping, photoionization, Stark widths and CR tables')
+    parser.add_argument('--atomic', action='store_true', help='Excited states, RR, DR, IPD and Voigt on GPU')
     args = parser.parse_args()
-    if args.photo and args.stress:
-        parser.error('Select --photo or --stress separately')
-    compare(args.adapter, args.side, args.volume, args.spatial, args.angular, args.multilevel, args.stress, args.photo)
+    if sum((args.photo, args.stress, args.atomic)) > 1:
+        parser.error('Select --photo, --atomic or --stress separately')
+    compare(args.adapter, args.side, args.volume, args.spatial, args.angular, args.multilevel, args.stress, args.photo, args.atomic)

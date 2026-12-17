@@ -23,30 +23,34 @@ def reproduce(name, key):
         next(data)
         reference = np.array(list(data), dtype=float)
     values = result[key]
-    if name in ('coupled', 'volume', 'spatial', 'angular', 'multilevel', 'photo'):
+    if name in ('coupled', 'volume', 'spatial', 'angular', 'multilevel', 'photo', 'atomic'):
         gas = result['plasma']
         values = np.column_stack((values, np.array(gas['history'])[:, 2:],
                                   np.array(gas['kinetic']['history'])[:, 2:]))
-        if name in ('volume', 'spatial', 'angular', 'multilevel', 'photo'):
+        if name in ('volume', 'spatial', 'angular', 'multilevel', 'photo', 'atomic'):
             with (base/f'{name}-spectrum.csv').open(encoding='utf-8-sig', newline='') as handle:
                 spectrum = np.loadtxt(handle, delimiter=';', skiprows=1)
             np.testing.assert_allclose(gas['spectrum']['bands'], spectrum, rtol=1e-7, atol=1e-15)
             assert gas['volume']['mass_error'] < 1e-9 and gas['energy_error'] < 1e-9
-        if name in ('spatial', 'angular', 'multilevel', 'photo'):
+        if name in ('spatial', 'angular', 'multilevel', 'photo', 'atomic'):
             lines = [[l['center_nm'], l['charge'], *row] for l in gas['spectrum']['lines'] for row in l['samples']]
             for key, data in [('lines', lines), ('grid', gas['volume']['grid']['history'])]:
                 sample = np.loadtxt(base/f'{name}-{key}.csv', delimiter=';', skiprows=1)
                 np.testing.assert_allclose(data, sample, rtol=1e-7, atol=1e-14)
             assert gas['spectrum']['error'] < 1e-9
-            if name == 'photo':
-                events = np.loadtxt(base/'photo-events.csv', delimiter=';', skiprows=1)
+            if name == 'atomic':
+                continuum = np.loadtxt(base/'atomic-continuum.csv', delimiter=';', skiprows=1)
+                np.testing.assert_allclose(gas['kinetic']['excitation']['continuum']['history'], continuum,
+                                           rtol=1e-7, atol=1e-12)
+            if name in ('photo', 'atomic'):
+                events = np.loadtxt(base/f'{name}-events.csv', delimiter=';', skiprows=1)
                 np.testing.assert_allclose(gas['kinetic']['excitation']['photons']['history'], events,
                                            rtol=1e-7, atol=1e-12)
-            if name in ('multilevel', 'photo'):
+            if name in ('multilevel', 'photo', 'atomic'):
                 history = np.loadtxt(base/f'{name}-history.csv', delimiter=';', skiprows=1)
                 np.testing.assert_allclose(gas['kinetic']['excitation']['history'], history,
                                            rtol=1e-7, atol=1e-12)
-            if name in ('angular', 'multilevel', 'photo'):
+            if name in ('angular', 'multilevel', 'photo', 'atomic'):
                 line = gas['spectrum']['lines'][0]
                 ref = np.loadtxt(base/f'{name}-levels.csv', delimiter=';', skiprows=1)
                 np.testing.assert_allclose([line['center_nm'], *line['transition'], line['lower_count'],
@@ -198,7 +202,36 @@ def photo_study():
         assert (ph['stark_nm'][0] > 0) == (key != 'no_stark')
 
 
+def atomic_study():
+    """Vary capture channels while keeping thresholds, sources and spectral bins fixed."""
+    from copy import deepcopy
+    record = json.loads((ROOT/'media/atomic-inputs.json').read_text(encoding='utf-8'))
+    spec, _ = optics.spec(dict(record['project'], wavelengths=[record['options']['laser']['wavelength']]), {})
+    print('case;line_pJ;RR_pJ;DR_pJ;photo_excited;IPD0_eV;escape_pJ;bins;balance')
+    for rr, dr in [(True, True), (True, False), (False, True), (False, False)]:
+        options = deepcopy(record['options'])
+        cfg = options['coupled']['volume']['spatial']['angular']
+        for row in cfg['capture']:
+            if not rr:
+                row[1:4] = [0.]*3
+            if not dr:
+                row[4:] = [0.]*3
+        result = studies.run(record['kind'], spec, options, lambda *_: None)
+        gas = result['plasma']
+        spectrum = gas['spectrum']
+        line = spectrum['lines'][0]
+        last = gas['kinetic']['excitation']['continuum']['history'][-1]
+        balance = max(result['energy_error'], gas['energy_error'], spectrum['error'])
+        label = ('RR' if rr else '')+('DR' if dr else '')
+        print(label or 'none', line['spontaneous_pJ'], last[7], last[8], last[12], last[9],
+              sum(spectrum['leakage_uJ'])*1e6, spectrum['bins'], balance, sep=';', flush=True)
+        assert balance < 1e-9 and (last[7] > 0) == rr and (last[8] > 0) == dr
+
+
 if __name__ == '__main__':
+    if sys.argv[1:] == ['--atomic-study']:
+        atomic_study()
+        sys.exit(0)
     if sys.argv[1:] == ['--photo-study']:
         photo_study()
         sys.exit(0)
@@ -220,3 +253,4 @@ if __name__ == '__main__':
     reproduce('angular', 'history')
     reproduce('multilevel', 'history')
     reproduce('photo', 'history')
+    reproduce('atomic', 'history')
