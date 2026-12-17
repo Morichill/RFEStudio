@@ -49,10 +49,17 @@ def estimate(kind,d,nbytes=0):
             if options.get('effects'):
                 from surface import parameters
                 modes = parameters(options, layers)
-                if modes.get('flow', {}).get('model') == 'ns':
+                if modes.get('flow', {}).get('model') in ('ns', 'sph'):
                     # Sparse axisymmetric pressure projection, face graph and maps.
                     ram += 128*MiB + cells*12288
                     disk += 8*MiB + cells*192
+                if modes.get('flow', {}).get('model') == 'sph':
+                    from spray import MAX_PARTICLES, MAX_PAIRS
+                    ram += MAX_PAIRS*1024 + MAX_PARTICLES*16384
+                    disk += 32*MiB + MAX_PARTICLES*4096
+                if modes.get('plasma', {}).get('model') == 'kinetic' or 'repeat' in modes.get('spall', {}):
+                    ram += 24*MiB
+                    disk += 8*MiB
                 ram += 16*MiB + cells*512
                 disk += 4*MiB + cells*64
         elif kind in ('photons', 'ttm', 'convergence'):

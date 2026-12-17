@@ -180,7 +180,7 @@ def solve(spec, options, report):
     kmax = np.maximum(props['ks'], props['kl'])
     alpha_max = float(np.max(kmax/(rho*cp)))
     cfg_effects = surface.parameters(options, len(layers))
-    hydro = cfg_effects.get('flow', {}).get('model') == 'ns'
+    hydro = cfg_effects.get('flow', {}).get('model') in ('ns', 'sph')
     if hydro:
         from melt import radial_heat
     if not hydro and math.sqrt(alpha_max*times[-1]) > .2*radius:
@@ -219,7 +219,7 @@ def solve(spec, options, report):
     for j, fraction in enumerate(weights):
         start, end = times[j:j+2]
         if j % 5 == 0:
-            report(100*j/len(weights), 'Поглощение, фазовые переходы и унос массы')
+            report((90 if effects and effects.spray else 100)*j/len(weights), 'Поглощение, фазовые переходы и унос массы')
         duration = end-start
         acoustic = wave is not None and start < release_end
         rate = max(inverse_dt, wave.frequency) if acoustic else inverse_dt
@@ -349,6 +349,8 @@ def solve(spec, options, report):
     volume = integral(depth)*1e18
     if effects:
         summary, columns = effects.summary(grid, depth, fluence, mass0, mass, warnings)
+        if effects.spray:
+            summary['spray'] = effects.spray.run(warnings, report)
         extra['effects'] = summary
         profile_rows = np.column_stack((profile_rows, columns))
         mass_pg = summary['vapor_pg']+summary['spall_pg']

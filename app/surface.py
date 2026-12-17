@@ -20,6 +20,14 @@ def parameters(options, layers):
                            ('collision_Hz', 1e6, 1e18), ('length_nm', .1, 1e7),
                            ('heat_fraction', 0, 1)])}
 
+    modes = {
+        'sph': ('flow', [('spacing_nm', 1e-2, 1e6), ('sph_sound', 10, 1e5),
+                         ('span_ns', 1e-6, 1e6), ('cs', 0, .4), ('lift', 0, 1e4),
+                         ('spot_um', 1e-5, 1e5), ('offset_um', -1e5, 1e5)]),
+        'kinetic': ('plasma', [('second_eV', .1, 1e3), ('third_eV', .1, 1e3),
+                               ('impact', 0, 1e-10), ('recombine', 0, 1e-10),
+                               ('exchange_ps', 1e-4, 1e9), ('seed_pct', 0, 100)])}
+
     def checked(fields, schema):
         return {name: _num(fields.get(name), name, lo, hi) for name, lo, hi in schema}
 
@@ -27,21 +35,33 @@ def parameters(options, layers):
     for key, fields in cfg.items():
         if not isinstance(fields, dict):
             raise ValueError('Заполните коэффициенты абляции.')
-        if key == 'spall' and 'layers' in fields:
-            rows = fields['layers']
+        if key == 'spall' and ('layers' in fields or 'repeat' in fields):
+            rows = fields.get('layers', [fields])
             if not isinstance(rows, list) or len(rows) != layers or not all(isinstance(r, dict) for r in rows):
                 raise ValueError('Нужны акустические параметры каждого слоя.')
             bond = [('bond_MPa', 1e-6, 1e6)]
             result[key] = dict(layers=[checked(row, limits[key]+(bond if i else []))
                                        for i, row in enumerate(rows)])
+            if 'repeat' in fields:
+                repeat = fields['repeat']
+                if not isinstance(repeat, dict) or type(repeat.get('limit')) is not int:
+                    raise ValueError('Задайте целый предел числа отколов.')
+                result[key]['repeat'] = checked(repeat, [('limit', 2, 32), ('delay_ps', 0, 1e9)])
             continue
         if key == 'spall' and layers != 1:
             raise ValueError('Укажите параметры откола по слоям и прочность каждой границы.')
         result[key] = checked(fields, limits[key])
         if 'model' in fields:
-            if key not in extended or fields['model'] != extended[key][0]:
+            model = fields['model']
+            if not isinstance(model, str) or key not in extended:
                 raise ValueError('Неизвестная модель поверхности.')
-            result[key].update(checked(fields, extended[key][1]), model=fields['model'])
+            if model in modes and modes[model][0] == key:
+                result[key].update(checked(fields, modes[model][1]))
+            elif model != extended[key][0]:
+                raise ValueError('Неизвестная модель поверхности.')
+            result[key].update(checked(fields, extended[key][1]), model=model)
+            if model == 'kinetic' and not fields['ion_eV'] < fields['second_eV'] < fields['third_eV']:
+                raise ValueError('Энергии ионизации должны возрастать от первой к третьей.')
     return result
 
 
@@ -150,16 +170,22 @@ class Surface:
     def __init__(self, cfg, mass, rho, dz, nz, radii, area, wavelength=532.):
         self.cfg, self.rho, self.nz = cfg, rho, nz
         self.radii, self.area = radii, area
-        self.wave = self.stack = self.melt = self.plume = None
+        self.wave = self.stack = self.melt = self.plume = self.spray = None
         if 'layers' in cfg.get('spall', {}):
             from stackwave import StackRelease
-            self.wave = self.stack = StackRelease(cfg['spall']['layers'], mass.shape, dz, rho, nz)
+            self.wave = self.stack = StackRelease(cfg['spall']['layers'], mass.shape, dz, rho, nz, cfg['spall'].get('repeat'))
         elif 'spall' in cfg:
             self.wave = Release(cfg['spall'], mass.shape, dz[0])
-        if cfg.get('flow', {}).get('model') == 'ns':
+        if cfg.get('flow', {}).get('model') in ('ns', 'sph'):
             from melt import Melt
             self.melt = Melt(cfg['flow'], mass.shape, rho, dz, nz, radii, area)
-        if cfg.get('plasma', {}).get('model') == 'lte':
+            if cfg['flow']['model'] == 'sph':
+                from spray import Spray
+                self.spray = Spray(cfg['flow'], rho, dz, nz, radii, area)
+        if cfg.get('plasma', {}).get('model') == 'kinetic':
+            from kinetics import KineticPlume
+            self.plume = KineticPlume(cfg['plasma'], len(mass), wavelength, area)
+        elif cfg.get('plasma', {}).get('model') == 'lte':
             from plume import Plume
             self.plume = Plume(cfg['plasma'], len(mass), wavelength)
         self.plasma = cfg.get('plasma')
@@ -207,6 +233,8 @@ class Surface:
                 load += self.plume.pressure
             self.melt.advance(fields, liquid, temp, load, dt)
             self.flow_steps = self.melt.steps
+            if self.spray:
+                self.spray.observe(dt, mass, liquid, self.melt.velocity)
         elif 'flow' in self.cfg and liquid.any():
             steps, steep = advect(self.cfg['flow'], fields, self.rho, self.nz, temp, liquid,
                                   self.radii, self.area, dt, 48000-self.flow_steps)
@@ -235,13 +263,22 @@ class Surface:
         details = {}
         if self.stack:
             details['stack'] = self.stack.results(self.area)
+            if self.stack.repeat and self.stack.cut.any():
+                warnings.append('Достигнут предел повторных отколов. Сравните с увеличенным пределом.')
         if self.melt:
             details['melt'] = self.melt.results(grid, warnings)
         if self.plume:
             details['plume'] = self.plume.results(self.area)
             if self.plume.underresolved:
                 warnings.append('Факел расширяется более чем на 25 % за шаг. Проверьте результат на мелкой сетке.')
-            if self.plume.peaks[2].max() > 90:
+            if 'kinetic' in details['plume']:
+                if self.plume.limited:
+                    warnings.append('Запас электронной энергии ограничил скорость ионизации. Проверьте шаг.')
+                if self.plume.stiff:
+                    warnings.append('Время реакции короче шага. Сравните зарядовые состояния на мелкой сетке.')
+                if self.plume.max_z.max() > 2.7:
+                    warnings.append('Средний заряд близок к верхней границе +3.')
+            elif self.plume.peaks[2].max() > 90:
                 warnings.append('Ионизация выше 90 %. Проверьте вклад многократной ионизации.')
         return dict(enabled=list(self.cfg), **details, mass_error=float(error),
                     vapor_pg=float(self.area@self.vapor*1e15),
