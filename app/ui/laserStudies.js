@@ -1,16 +1,27 @@
+import {fieldSummary,renderFields} from './deposition.js'
 import {$,esc,num,dialog,download,table,chart} from './common.js'
 
 export function laserReferences(){
  dialog('Библиотека моделей · лазерное воздействие',`
   <article class="ls-doc">
+   <h3>Карта энергии и нагрев</h3>
+   <p>Пакеты стартуют по выбранному профилю пятна и движутся в трёх измерениях. Карта усредняет по азимуту. Ячейка с N поглощениями получает N·E/N₀ джоулей при N₀ траекториях. Для плотности энергии делим на объём кольца π(r₂²−r₁²)Δz. Белые линии отмечают границы слоёв.</p>
+   <p>В нагрев одного импульса передаётся только энергия внутри карты. Профиль по времени берётся из «Лазера». Сравните несколько выборок, удвойте радиус и проверьте сходимость пиков. Интервалы Уилсона для суммарных долей не описывают шум отдельных ячеек. Изолированная или фиксированная тыльная сторона задаётся в параметрах лазера.</p>
+   <a target="_blank" rel="noopener" href="https://pubmed.ncbi.nlm.nih.gov/9421660/">Wang, Jacques, Zheng · CONV, 1997 · конечный диаметр пучка</a>
+   <h3>Электроны и решётка</h3>
+   <p>Для проводников при локальном равновесии внутри каждой подсистемы. Электроны получают энергию от TMM или карты Монте-Карло. Мощность обмена G(Te−Tl) в Вт/м³ переходит к решётке при Te &gt; Tl. Каждая подсистема проводит тепло по радиусу и глубине. Контакт одноимённых подсистем идеальный, на фиксированной тыльной границе обе имеют начальную температуру.</p>
+   <p>Ce и Cl — раздельные объёмные теплоёмкости, Дж/(м³·К). κe и κl в Вт/(м·К), G в Вт/(м³·К). Таблица Ce(Te) заменяет постоянное Ce. Между узлами применяется линейная интерполяция, за пределами — крайнее значение с предупреждением. Пример чисел служит тестом алгоритма и не описывает конкретный материал.</p>
+   <p>Для тонких металлических плёнок используйте TMM. Модель не учитывает баллистический перенос, нетермализованные носители, изменение оптики, плавление и абляцию. Пики Te и Tl могут приходиться на разные ячейки. Проверьте сетку и длительность охлаждения.</p>
+   <a target="_blank" rel="noopener" href="https://doi.org/10.1103/PhysRevB.77.075133">Lin, Zhigilei, Celli · Теплоёмкость электронов и электрон-фононная связь, 2008</a>
+   <a target="_blank" rel="noopener" href="https://doi.org/10.1103/PhysRevB.102.155127">Двухтемпературная модель и эксперименты на тонких плёнках золота, 2020</a>
    <h3>Тепло от серии импульсов</h3>
-   <p>Оптика плоских слоёв рассчитывается методом матриц переноса. Тепло распространяется по радиусу и глубине между импульсами. На границах слоёв принят идеальный контакт. Плотность, теплоёмкость, теплопроводность и спектр постоянны. Оплавление, абляция и релаксация электронов не моделируются.</p>
+   <p>Оптика плоских слоёв рассчитывается методом матриц переноса. Тепло распространяется по радиусу и глубине между импульсами. На границах слоёв принят идеальный контакт. Плотность, теплоёмкость, теплопроводность и спектр постоянны. Для электронной релаксации используйте отдельный режим двух температур. Фазовые переходы не моделируются.</p>
    <p>Используйте 2–32 одинаковых импульса. Период должен вмещать всю огибающую (6 длительностей по полувысоте для гауссовой). Сравните пиковую температуру на двух сетках и проверьте баланс энергии.</p>
    <a target="_blank" rel="noopener" href="https://pubmed.ncbi.nlm.nih.gov/24921828/">Weber и др. · Heat accumulation during pulsed laser materials processing</a>
    <a target="_blank" rel="noopener" href="https://obnb.uk/p12604558-conduction-of-heat-in-solids">Carslaw и Jaeger · Conduction of Heat in Solids, 1959</a>
    <h3>Монте-Карло · перенос фотонов</h3>
    <p>В плоских слоях длина пробега экспоненциальна. Поглощение μa = 4πk/λ, рассеяние описывает функция Хеньи — Гринстейна. μs в мм⁻¹ задаётся без множителя (1 − g). Положительный g означает преимущественно прямое рассеяние. Значения μs и g вводит исследователь для выбранной длины волны.</p>
-   <p>С обеих сторон воздух. Падающий свет направлен по нормали. Используются некогерентные коэффициенты Френеля для вещественного n, без памяти поляризации. Для интерференционных плёнок применяйте TMM. Нагрев из траекторий не вычисляется. U — доля историй, не завершившихся за 512 событий.</p>
+   <p>С обеих сторон воздух. Падающий свет направлен по нормали. Используются некогерентные коэффициенты Френеля для вещественного n, без памяти поляризации. Для интерференционных плёнок применяйте TMM. Для нагрева выберите одну температуру или две подсистемы. U — доля историй, не завершившихся за 512 событий.</p>
    <a target="_blank" rel="noopener" href="https://doi.org/10.1016/0169-2607(95)01640-F">Wang, Jacques, Zheng · MCML, 1995</a>
    <a target="_blank" rel="noopener" href="https://doi.org/10.1086/144246">Henyey и Greenstein · Diffuse radiation in the Galaxy, 1941</a>
    <a target="_blank" rel="noopener" href="https://doi.org/10.1007/978-1-4757-4145-2">Robert и Casella · Monte Carlo Statistical Methods, 2004</a>
@@ -28,9 +39,9 @@ const ci=([a,b])=>pct(a)+' – '+pct(b)
 
 function resultView(data,isMC){
  const warnings=data.warnings.map(w=>'<p class="warning">'+esc(w)+'</p>').join('')
- if(isMC)return `<h3>Исходы · ${num(data.histories)} фотонов · ${num(data.energy_uJ,6)} мкДж</h3>
+ if(data.map&&!isMC)return `${warnings}${fieldSummary(data)}<p>TMM · R ${pct(data.R)} · T ${pct(data.T)} · A ${pct(data.A)}</p>`
+ if(isMC)return `${warnings}${fieldSummary(data)}<h3>Исходы · ${num(data.histories)} фотонов · ${num(data.energy_uJ,6)} мкДж</h3>
   ${table(['Исход','Траектории','Доля','95 % · Уилсон'],Object.entries({R:'Отражение',T:'Пропускание',A:'Поглощение',U:'Без исхода'}).map(([k,name])=>[name,data.hits[k],pct(data[k]),ci(data.ci95[k])]))}
-  ${warnings}
   <h3>Энергия по слоям</h3>${table(['Слой','μa, мм⁻¹','A','95 % · Уилсон','мкДж'],data.layers.map(l=>[l.name,num(l.mua_mm,5),pct(l.A),ci(l.ci95),num(l.absorbed_uJ,8)]))}
   ${data.seed?'<label>Начальное значение для повтора<input readonly value="'+esc(data.seed)+'"></label>':''}`
  return `<div class="ls-stats"><strong>${num(data.peak_K,3)} К</strong> при ${num(data.time_ns,3)} нс · поглощено ${num(data.absorbed_uJ,6)} из ${num(data.incident_uJ,6)} мкДж</div>
@@ -46,7 +57,11 @@ export function experiment(env,cfg,physics){
  <div class="ls-doc">
  <p>${esc(project.name)} · ${esc(cfg.wavelength)} нм · ${esc(cfg.duration)} нс · CPU</p>
  <form id="ls-form"><fieldset id="ls-options">
- <label>Метод<select id="ls-kind"><option value="photons">Монте-Карло · перенос фотонов</option><option value="pulse_train">Нагрев серией импульсов</option></select></label>
+ <label>Метод<select id="ls-kind"><option value="photons">Монте-Карло · перенос фотонов</option><option value="pulse_train">Нагрев серией импульсов</option><option value="ttm">Две температуры · оптика TMM</option></select></label>
+ <fieldset id="ls-map-settings"><div class="pair">
+ ${val('radius','Радиус карты, доли радиуса пучка',saved.mapRadius??3,.25,20)}
+ <label id="ls-heat-label">Нагрев по карте<select id="ls-heat"><option value="none">Только карта</option><option value="single">Одна температура</option><option value="two">Электроны и решётка</option></select></label>
+ </div><small>Одна экспозиция. Сетка и остывание задаются во вкладке «Лазер». Для одной температуры назначьте теплофизику слоёв.</small></fieldset>
  <fieldset id="ls-mc">
  <div class="pair">${val('n','Число траекторий',saved.histories??20000,100,500000,1)}
  <label>Генератор<select id="ls-rng"><option value="system">Системный CSPRNG</option><option value="sha256">HMAC_DRBG · SHA-256</option><option value="sha512">HMAC_DRBG · SHA-512</option></select></label></div>
@@ -55,6 +70,22 @@ export function experiment(env,cfg,physics){
  ${layers.map((l,i)=>{
   const old=saved.medium?.[i], same=old?.name===l.name&&saved.wavelength===cfg.wavelength
   return `<div class="ls-layer"><b>${i+1}. ${esc(l.name)}</b>${val('s'+i,'μs, мм⁻¹',same?old.mus:0,0,1e7)}${val('g'+i,'Анизотропия g',same?old.g:0,-.999,.999)}</div>`
+ }).join('')}
+ </fieldset>
+ <fieldset id="ls-ttm">
+ <h3>Две температуры</h3>
+ <p>Задайте раздельные параметры подсистем. Кнопка подставляет условные числа только в пустые поля. Для физического прогноза нужны данные вашего образца.</p>
+ <button type="button" id="ls-demo">Заполнить тестовыми числами</button>
+ ${layers.map((l,i)=>{
+  const v=saved.ttm?.[i]?.name===l.name&&saved.ttm[i].material===JSON.stringify(l.mat)?saved.ttm[i]:{}
+  return `<h3>${i+1}. ${esc(l.name)}</h3><div class="pair">
+  ${val('ce'+i,'Ce, Дж/(м³·К)',v.ce??'',.001,1e12)}
+  ${val('cl'+i,'Cl, Дж/(м³·К)',v.cl??'',.001,1e12)}
+  ${val('ke'+i,'κe, Вт/(м·К)',v.ke??'',0,1e7)}
+  ${val('kl'+i,'κl, Вт/(м·К)',v.kl??'',0,1e7)}
+  ${val('exchange'+i,'G, Вт/(м³·К)',v.g??'',0,1e23)}
+  <label>Таблица вместо Ce · T (К) и Ce через пробел<textarea rows="2" id="ls-table${i}" placeholder="Необязательно, одна пара в строке">${esc(v.table)}</textarea></label>
+  </div>`
  }).join('')}
  </fieldset>
  <fieldset id="ls-train"><div class="pair">${val('count','Импульсы',saved.pulses??3,2,32,1)}${val('rate','Частота, Гц',avg?cfg.rate:saved.rate??cfg.rate,1e-9,1e15)}</div>
@@ -67,12 +98,25 @@ export function experiment(env,cfg,physics){
  let busy=false
  $('ls-rate').readOnly=avg
  if(saved.generator)rng.value=saved.generator
- if(saved.kind==='pulse_train')select.value=saved.kind
+ if(['pulse_train','ttm'].includes(saved.kind))select.value=saved.kind
+ if(saved.thermal)$('ls-heat').value=saved.thermal
+ $('ls-demo').onclick=()=>{
+  layers.forEach((l,i)=>Object.entries({ce:30000,cl:2000000,ke:30,kl:2,exchange:3e16}).forEach(([k,v])=>{
+   const el=$('ls-'+k+i)
+   if(!el.value)el.value=v
+  }))
+  reset()
+ }
  function reset(){
   if(busy)return
   const mc=select.value==='photons'
   $('ls-mc').hidden=$('ls-mc').disabled=!mc
-  $('ls-train').hidden=$('ls-train').disabled=mc
+  const train=select.value==='pulse_train', two=select.value==='ttm'||(mc&&$('ls-heat').value==='two')
+  $('ls-train').hidden=$('ls-train').disabled=!train
+  $('ls-map-settings').hidden=$('ls-map-settings').disabled=train
+  $('ls-heat-label').hidden=$('ls-heat').disabled=!mc
+  $('ls-ttm').hidden=$('ls-ttm').disabled=!two
+  if(two)layers.forEach((_,i)=>{$('ls-ce'+i).required=!$('ls-table'+i).value.trim()})
   $('ls-replay').hidden=$('ls-seed').disabled=rng.value==='system'
   $('ls-history')?._observer?.disconnect()
   box.replaceChildren();status.textContent='';$('ls-save').disabled=true
@@ -87,17 +131,24 @@ export function experiment(env,cfg,physics){
   const kind=select.value, mc=kind==='photons', laser={...cfg}
   const medium=layers.map((l,i)=>({name:l.name,mus:read('s'+i),g:read('g'+i)}))
   const histories=read('n'),pulses=read('count'),rate=read('rate'),generator=rng.value
-  if(!mc)laser.rate=rate
-  const options=mc?{laser,medium:medium.map(({mus,g})=>({mus,g})),histories,generator,seed:generator==='system'?'':$('ls-seed').value}:{laser,physics,pulses}
-  env.saveSettings({...cfg,experiment:{kind,generator,medium,histories,pulses,rate,wavelength:cfg.wavelength}})
+  const thermal=kind==='ttm'?'two':$('ls-heat').value, mapRadius=read('radius')
+  const ttm=layers.map((l,i)=>({name:l.name,material:JSON.stringify(l.mat),ce:read('ce'+i),cl:read('cl'+i),ke:read('ke'+i),
+   kl:read('kl'+i),g:read('exchange'+i),table:$('ls-table'+i).value.trim()}))
+  if(kind==='pulse_train')laser.rate=rate
+  const options=mc?{laser,medium:medium.map(({mus,g})=>({mus,g})),histories,generator,seed:generator==='system'?'':$('ls-seed').value}:kind==='ttm'?{laser}:{laser,physics,pulses}
+  if(kind!=='pulse_train')Object.assign(options,{thermal,mapRadius,...(thermal==='two'?{ttm}:thermal==='single'?{physics}:{})})
+  env.saveSettings({...cfg,experiment:{kind,thermal:$('ls-heat').value,ttm,mapRadius,generator,medium,histories,pulses,rate,wavelength:cfg.wavelength}})
   busy=true;$('ls-options').disabled=$('ls-go').disabled=true;$('ls-stop').disabled=false
   const update=(p,label)=>status.textContent=label+' · '+Math.round(p)+' %'
   try{
    const data=await env.study(kind,{...project,lo:cfg.wavelength,hi:cfg.wavelength,count:1},options,update)
    if(!form.isConnected||!$('dialog').open)return
    box.innerHTML=resultView(data,mc)
-   if(!mc)chart($('ls-history'),data.history,['Поверхность','Максимум'],false,null,'нс')
+   if(data.map)renderFields(data)
+   else if(!mc)chart($('ls-history'),data.history,['Поверхность','Максимум'],false,null,'нс')
    $('ls-save').disabled=false
+   status.textContent='Готово'
+   status.scrollIntoView({block:'start'})
    $('ls-save').onclick=()=>download(kind+'.json',JSON.stringify({version:'0.1',kind,project,materials:Object.fromEntries(layers.filter(l=>typeof l.mat==='string'&&env.getCustom()[l.mat]).map(l=>[l.mat,env.getCustom()[l.mat]])),options:mc?{...options,seed:data.seed||''}:options,result:data},null,2))
   }catch(err){status.textContent=err.message}
   finally{

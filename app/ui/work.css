@@ -96,3 +96,8 @@ body>header .brand:after{display:block}
 .ls-stats strong{color:#065ba3;font-size:18px}
 #ls-history{height:220px;position:relative}
 #ls-status{color:var(--blue)}
+
+.ls-doc [hidden]{display:none!important}
+.ls-doc textarea{width:100%;resize:vertical;min-height:48px;font:inherit}
+#ls-map{width:100%;height:auto;display:block;cursor:crosshair}
+#ls-point,#ls-probe{font-variant-numeric:tabular-nums}

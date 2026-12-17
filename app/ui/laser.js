@@ -203,7 +203,7 @@ function frameHTML(project,l){
      <div class="lz-beamdata" id="lz-beamdata">Расчёт профиля…</div>
     </div>
     <div id="lz-pwarn" class="lz-errors"></div>
-    <div class="lz-card row"><b>Расчёты на CPU</b><span class="push"></span><button id="lz-studies">Монте-Карло и серия импульсов</button></div>
+    <div class="lz-card row"><b>Расчёты на CPU</b><span class="push"></span><button id="lz-studies">Карта, две температуры и серия</button></div>
     <div id="lz-stackcard" class="lz-card"></div>
     <div id="lz-out" class="lz-out"></div>
     <div class="lz-tail">Расчёт плоской структуры по оптическим константам при начальной температуре. Теплопроводность рассчитывается по радиусу и глубине. Изменения свойств зависят от применимости данных слоёв.</div>
