@@ -170,12 +170,32 @@ def available_linux():
             except (OSError,ValueError):pass
     return free,total
 
+def available_windows():
+    """Usable bytes (physical and commit limits) and physical total."""
+    import ctypes
+    from ctypes import wintypes
+
+    class MemoryStatus(ctypes.Structure):
+        _fields_ = [('length', wintypes.DWORD), ('load', wintypes.DWORD)] + [
+            (field, ctypes.c_uint64) for field in (
+                'total', 'available', 'total_commit', 'available_commit',
+                'total_virtual', 'available_virtual', 'extended_virtual')]
+
+    status = MemoryStatus()
+    status.length = ctypes.sizeof(status)
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    if not kernel.GlobalMemoryStatusEx(ctypes.byref(status)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return min(status.available, status.available_commit), status.total
+
+
 def metrics(state):
     errors=[];notes=[];sources=[]
     osmem=total=hostmem=hostdisk=commit=0
     h=None;vol=[]
-    try:osmem,total=available_linux()
-    except Exception:errors.append('Не удалось прочитать объём ОЗУ Linux.')
+    native = os.name == 'nt'
+    try:osmem,total=available_windows() if native else available_linux()
+    except Exception:errors.append('Не удалось прочитать объём ОЗУ системы.')
     sources.append(osmem)
     for label,path in [('Временные файлы',tempfile.gettempdir()),('Проекты',str(state))]:
         try:
@@ -195,14 +215,14 @@ def metrics(state):
             sources.append(hostmem)
             if h.get('commit_available') is not None:
                 commit=_count(h['commit_available'],0,2**63);sources.append(commit)
-            vol.append(dict(name='Windows · диск среды',path=str(h.get('disk_path','')),free=hostdisk))
+            vol.append(dict(name='Windows · профиль' if native else 'Windows · диск среды',path=str(h.get('disk_path','')),free=hostdisk))
             notes+=list(h.get('warnings') or [])[:5]
         except (OSError,KeyError,ValueError,TypeError):
             h=None
-            errors.append('Нет свежих данных Windows об ОЗУ или диске. Откройте программу через RFEStudio.exe и проверьте часы WSL.')
-    elif 'WSL_DISTRO_NAME' in os.environ or 'microsoft' in os.uname().release.lower():
+            errors.append('Нет свежих данных Windows об ОЗУ или диске. Откройте программу через RFEStudio.exe и проверьте системные часы.')
+    elif not native and ('WSL_DISTRO_NAME' in os.environ or 'microsoft' in os.uname().release.lower()):
         errors.append('Для проверки свободного места на диске Windows запустите программу через RFEStudio.exe.')
-    return dict(ram=min(sources),linux=osmem,total=total,host=h,disks=vol,disk=min((a['free'] for a in vol),default=0),
+    return dict(ram=min(sources),native=native,linux=None if native else osmem,total=total,host=h,disks=vol,disk=min((a['free'] for a in vol),default=0),
                 notes=notes,errors=errors,ts=time.time())
 
 def pretty(b):

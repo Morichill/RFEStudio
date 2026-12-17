@@ -92,7 +92,7 @@ function draw(r){
  <p class="hint">¹ После вычета запаса по 256 МиБ на ОЗУ и диск, а также заявок запущенных расчётов. Проверка обязательна при каждом запуске. Числа являются оценкой пикового использования.</p>
  ${n.vram?'<p class="hint">² DXGI показывает бюджет процесса мониторинга. Доступность памяти браузера дополнительно проверяется при выделении буферов WebGPU.</p>':''}
  <div class="hw-info">
- <div>Свободная ОЗУ Linux / WSL<b>${fmt(s.linux)}</b></div>
+ <div>${s.native?'Доступно с учётом лимита Windows':'Свободная ОЗУ Linux / WSL'}<b>${fmt(s.native?s.ram:s.linux)}</b></div>
  ${s.host?'<div>Свободная ОЗУ Windows<b>'+fmt(s.host.ram_available)+'</b></div>':''}
  ${s.disks.map(a=>`<div title="${esc(a.path)}">${esc(a.name)}<b>${fmt(a.free)}</b></div>`).join('')}
  ${(s.host?.gpus||[]).map(g=>`<div title="${esc(g.name)}">${esc(g.name)} · бюджет DXGI<b>${fmt(g.available_bytes)}</b></div>`).join('')}

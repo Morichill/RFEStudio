@@ -14,6 +14,12 @@ def physics():
     return json.loads(file.read_text('utf8')) if file.exists() else []
 
 
+# Embedded CPython ignores PYTHON* variables. Pass UTF-8 explicitly.
+def worker_args(*args):
+    return [sys.executable, '-X', 'utf8', '-B', *args]
+
+
+worker_flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
 MIN_TESTS=170
 state=Path(os.environ.get('OPTICS_HOME',str(Path.home()/'.optics-studio')))
 state.mkdir(parents=True,exist_ok=True)
@@ -96,7 +102,7 @@ def launch_study(kind,data):
         try:
             atomic(path/'input.json',dict(kind=kind,spec=s,options=data.get('options',{})))
             with open(path/'log','wb') as log:
-                process=subprocess.Popen([sys.executable,'-u',str(BASE/'studies.py')],
+                process=subprocess.Popen(worker_args('-u',str(BASE/'studies.py')), creationflags=worker_flags,
                     cwd=path,stdout=log,stderr=subprocess.STDOUT,
                     env={**os.environ,'OMP_NUM_THREADS':'1','OPENBLAS_NUM_THREADS':'1'})
         except Exception:
@@ -130,7 +136,7 @@ def run(data):
         path=Path(tmp.name)
         atomic(path/'input.json',s)
         with open(path/'log','wb') as log:
-            process=subprocess.Popen([sys.executable,'-u',str(BASE/'solver.py'),'input.json','output.json'],
+            process=subprocess.Popen(worker_args('-u',str(BASE/'solver.py'),'input.json','output.json'), creationflags=worker_flags,
                 cwd=path,stdout=log,stderr=subprocess.STDOUT,env={**os.environ,'OMP_NUM_THREADS':'1','OPENBLAS_NUM_THREADS':'1'})
         job.update(tmp=tmp,process=process,file=path/'output.json',log=path/'log',notes=notes)
         return poll()
@@ -142,7 +148,7 @@ def selftest():
         import re
         with tempfile.TemporaryDirectory(prefix='optics-check-') as tmp:
             result = subprocess.run(
-                [sys.executable,'-m','unittest','discover','-s',str(BASE/'tests'),'-v'],
+                worker_args('-m','unittest','discover','-s',str(BASE/'tests'),'-v'), creationflags=worker_flags,
                 cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 timeout=1200, encoding='utf8', errors='replace',
                 env={**os.environ,'MPLBACKEND':'Agg','OPTICS_HOME':tmp,'PYTHONDONTWRITEBYTECODE':'1'})

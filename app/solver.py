@@ -374,7 +374,7 @@ def run(input_path, output_path):
             if not hasattr(mp,"Simulation"):
                 raise ImportError("meep.Simulation")
         except (ImportError,AttributeError,OSError) as exc:
-            raise RuntimeError(f"Нужен PyMeep с зависимостями в среде Linux. Ошибка загрузки: {exc}") from exc
+            raise RuntimeError(f"Нужен PyMeep с зависимостями. Ошибка загрузки: {exc}") from exc
         state["meep"] = getattr(mp,"__version__","unknown")
         for i, w in enumerate(spec["wavelengths"]):
             print(f"[{i+1}/{len(spec['wavelengths'])}] {w:g} nm",flush=True)

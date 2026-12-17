@@ -149,7 +149,7 @@ def solve(spec, options, report):
         if not hasattr(mp, "Simulation"):
             raise ImportError("meep.Simulation")
     except (ImportError, OSError) as exc:
-        raise RuntimeError(f"Карта поля требует PyMeep в Linux. {exc}") from exc
+        raise RuntimeError(f"Карта поля требует PyMeep. {exc}") from exc
     mp.verbosity(0)
     periodic = plane != "Z"
     pol = spec.get("pol", "Ex")

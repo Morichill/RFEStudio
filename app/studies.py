@@ -48,7 +48,15 @@ def write(target, data):
     tmp = target.with_suffix('.tmp')
     with tmp.open('w', encoding='utf8') as stream:
         json.dump(data, stream, ensure_ascii=False, allow_nan=False, default=lambda v:v.tolist())
-    os.replace(tmp, target)
+    # A concurrent Windows poll may still hold the previous result open.
+    for attempt in range(10):
+        try:
+            os.replace(tmp, target)
+            return
+        except PermissionError:
+            if attempt == 9:
+                raise
+            time.sleep(.04)
 
 
 def worker():
