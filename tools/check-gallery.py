@@ -23,10 +23,15 @@ def reproduce(name, key):
         next(data)
         reference = np.array(list(data), dtype=float)
     values = result[key]
-    if name == 'coupled':
+    if name in ('coupled','volume'):
         gas = result['plasma']
         values = np.column_stack((values, np.array(gas['history'])[:, 2:],
                                   np.array(gas['kinetic']['history'])[:, 2:]))
+        if name == 'volume':
+            with (base/'volume-spectrum.csv').open(encoding='utf-8-sig', newline='') as handle:
+                spectrum = np.loadtxt(handle, delimiter=';', skiprows=1)
+            np.testing.assert_allclose(gas['spectrum']['bands'], spectrum, rtol=1e-7, atol=1e-15)
+            assert gas['volume']['mass_error'] < 1e-9 and gas['energy_error'] < 1e-9
         assert result['energy_error'] < 1e-9 and result['mass_error'] < 1e-9
     if name == 'dynamic':
         effects = result['effects']
@@ -104,3 +109,4 @@ if __name__ == '__main__':
     reproduce('dynamic', 'profile')
     spray_demo()
     reproduce('coupled', 'history')
+    reproduce('volume', 'history')

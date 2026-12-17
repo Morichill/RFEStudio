@@ -1,5 +1,6 @@
 """Explicit hardware comparison. Run with the RFE Python and an OpenCL GPU."""
 import argparse
+import json
 import sys
 import time
 from pathlib import Path
@@ -12,12 +13,21 @@ import processing
 from tests.test_coupled import case
 
 
-def compare(adapter, side):
-    spec, options = case(side)
-    options['laser']['cool'] = 10.
+def compare(adapter, side, volume=False):
+    if volume:
+        import optics
+        path = Path(__file__).resolve().parents[1]/'media'/'volume-inputs.json'
+        record = json.loads(path.read_text(encoding='utf8'))
+        options = record['options']
+        spec, _ = optics.spec(dict(record['project'], wavelengths=[options['laser']['wavelength']]), {})
+        if side is not None:
+            options['coupled']['side'] = side
+    else:
+        spec, options = case(25 if side is None else side)
+        options['laser']['cool'] = 10.
     options['coupled']['adapter'] = adapter
     flow = options['effects']['flow']
-    # Compare all seven fields away from a symmetric lattice. Include
+    # Compare all twelve fields away from a symmetric lattice. Include
     # pinned solids, mixed conductivities and partially liquid particles.
     rng = np.random.default_rng(231)
     p = rng.uniform(.1, 1., size=(256, 16))
@@ -43,12 +53,20 @@ def compare(adapter, side):
                 lambda r: r['spray']['velocity_m_s'], lambda r: r['spray']['frames'][-1]['xyz_um'],
                 lambda r: list(r['budget_uJ'].values())):
         np.testing.assert_allclose(*map(get, runs), rtol=1e-8, atol=1e-8, equal_nan=False)
+    if volume:
+        for get in (lambda r: r['plasma']['volume']['fields'], lambda r: r['plasma']['spectrum']['bands'],
+                    lambda r: r['plasma']['kinetic']['history']):
+            np.testing.assert_allclose(*map(get, runs), rtol=1e-8, atol=1e-10, equal_nan=False)
+        for r in runs:
+            if not (r['plasma']['absorbed_uJ'] > 0 and r['history'][-1][-1] > 0):
+                raise AssertionError('Expected both plasma absorption and viscous heat')
     print('CPU/OpenCL comparison passed')
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--adapter', type=int, required=True)
-    parser.add_argument('--side', type=int, default=25)
+    parser.add_argument('--side', type=int)
+    parser.add_argument('--volume', action='store_true', help='3D plume and spectral radiation example')
     args = parser.parse_args()
-    compare(args.adapter, args.side)
+    compare(args.adapter, args.side, args.volume)
