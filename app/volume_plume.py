@@ -68,6 +68,7 @@ class VolumePlume(KineticPlume):
         self.gpu = gpu
         self.grid = None
         self.local = False
+        self.cr = None
         n = self.nr*nz
         super().__init__(cfg, n, wavelength, np.full(n, d*d))
         self.momentum = np.zeros((n, 3))
@@ -111,7 +112,18 @@ class VolumePlume(KineticPlume):
             out = original*self.grid.surface(ratio(out, incident), reverse=True)
         return out, None
 
+    def state(self):
+        super().state()
+        if self.cr is not None:
+            self.u += self.cr.stored()
+
     def react(self, dt):
+        self.charge_step(dt)
+        if self.cr is not None:
+            self.eh += self.cr.reconcile(self.pop)
+            self.state()
+
+    def charge_step(self, dt):
         if not self.gpu:
             return super().react(dt)
         cfg = self.cfg
@@ -128,6 +140,8 @@ class VolumePlume(KineticPlume):
     def transport(self, dt):
         u = np.column_stack((self.pop*self.atom, self.momentum,
                             self.ee+self.eh+.5*self.mass*self.speed**2, self.ee, self.eh))
+        if self.cr is not None:
+            u = np.column_stack((u, self.cr.values))
         widths = self.grid.width if self.grid else [np.full(n, dx) for n, dx in zip(self.shape[::-1], self.spacing)]
         smallest = np.array([w.min() for w in widths])
         left = dt
@@ -155,6 +169,8 @@ class VolumePlume(KineticPlume):
                                  self.grid)
                 u = u.reshape(-1, 10)
                 escaped_energy = lost[7]
+            if self.cr is not None:
+                escaped_energy += np.sum(lost[10:]*self.cr.energy)
             self.lost += lost[:4].sum()
             weight = self.grid.weight[0] if self.grid else 1.
             self.escaped[0] += (escaped_energy+lost[:4]@self.potential/self.atom)/weight
@@ -163,6 +179,8 @@ class VolumePlume(KineticPlume):
                 break
         else:
             raise ValueError('Превышен предел 64 подшагов факела. Увеличьте высоту ячейки или уменьшите шаг времени.')
+        if self.cr is not None:
+            self.cr.values = np.maximum(0., u[:, 10:])
         self.pop = u[:, :4]/self.atom
         self.mass = u[:, :4].sum(axis=1)
         self.momentum = u[:, 4:7].copy()
@@ -202,12 +220,16 @@ class VolumePlume(KineticPlume):
         self.eh += self.pending-self.light_e
         self.light_e.fill(0.)
         self.pending.fill(0.)
+        if self.cr is not None:
+            self.eh += self.cr.reconcile(self.pop)
         self.react(.5*dt)
         self.transport(dt)
         self.react(.5*dt)
         keep = np.exp(-dt/(self.cfg['lifetime_ns']*1e-9))
         self.lost += (self.grid.weight@self.mass if self.grid else self.mass.sum())*(1-keep)
         self.escaped += (self.u+.5*self.mass*self.speed**2)*(1-keep)
+        if self.cr is not None:
+            self.cr.values *= keep
         for field in (self.pop, self.momentum, self.mass, self.ee, self.eh):
             field *= keep
         self.state()
@@ -218,6 +240,8 @@ class VolumePlume(KineticPlume):
 
     def sample(self, time):
         super().sample(time)
+        if self.cr is not None:
+            self.cr.sample(time, self.area)
         profile = self.mass*self.area
         if self.local:
             profile = np.bincount(self.grid.parent, weights=profile, minlength=self.grid.parents)
@@ -240,4 +264,8 @@ class VolumePlume(KineticPlume):
                            escaped_pg=float(self.lost*area[0]*1e15))
         if self.grid:
             r['volume']['grid'] = self.grid.result()
+        if self.cr is not None:
+            r['kinetic']['excitation'] = dict(remaining_pJ=float(self.cr.stored()@self.area*1e12),
+                                               limited=self.cr.limited, inverted=self.cr.inverted,
+                                               levels=list(self.cr.index), history=self.cr.history)
         return r

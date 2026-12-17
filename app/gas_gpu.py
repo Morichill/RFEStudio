@@ -51,21 +51,22 @@ __kernel void euler(__global const double *src, __global double *dest,
 
 // One outward Rusanov flux per shared AMR subface. The host applies
 // opposite signs and the SAME physical area to both adjacent leaves.
-__kernel void subfaces(__global const double *src, __global double *out, double cells){
+__kernel void subfaces(__global const double *src, __global double *out, double cells, double columns){
+    int stride=(int)columns;
     int i=get_global_id(0);
-    __global const double *f=src+10*(int)cells+4*i;
+    __global const double *f=src+stride*(int)cells+4*i;
     int a=(int)f[0], b=(int)f[1], axis=(int)f[2];
     double pa, pb=0., s=f[3];
-    __global const double *u=src+10*a;
-    __global const double *v=b<0?u:src+10*b;
+    __global const double *u=src+stride*a;
+    __global const double *v=b<0?u:src+stride*b;
     double2 va=primitive(u,axis,&pa);
     double2 vb=b<0?(double2)(0.):primitive(v,axis,&pb);
-    for(int j=0;j<10;j++){
+    for(int j=0;j<stride;j++){
         double left=physical(u,j,axis,va.x,pa);
         double right=b<0?0.:physical(v,j,axis,vb.x,pb);
         double flux=.5*(s*(left+right)-max(va.y,vb.y)*((b<0?0.:v[j])-u[j]));
         if(axis==2 && s<0.)flux=j==6?va.y*u[j]-left:0.;
-        out[10*i+j]=flux;
+        out[stride*i+j]=flux;
     }
 }
 

@@ -72,7 +72,9 @@ def estimate(kind,d,nbytes=0):
                             leaves = angular_limit(spatial, voxels)
                             angles = spatial['angular']['directions']
                             ram += 32*MiB + leaves*(8192+angles*(512+bands*96)+bands*224)
-                            disk += 8*MiB + leaves*2048
+                            fine = voxels*8**spatial['angular'].get('depth', 1)
+                            ram += fine*192 + leaves*4096
+                            disk += 8*MiB + leaves*2304
                     disk += 8*MiB + voxels*512
                 disk += 48*MiB
             elif options.get('effects'):

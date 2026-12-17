@@ -1,0 +1,103 @@
+"""Time-dependent bound levels per ion. Stored columns in m^-2, energies in J."""
+import numpy as np
+from scipy.constants import h, c, k
+
+
+def advance(columns, edges, dt):
+    """Backward Euler for a conservative transition generator with frozen rates."""
+    matrix = np.broadcast_to(np.eye(columns.shape[1]), (*columns.shape, columns.shape[1])).copy()
+    for source, target, rate in edges:
+        matrix[:, source, source] += dt*rate
+        matrix[:, target, source] -= dt*rate
+    result = np.linalg.solve(matrix, columns[..., None])[..., 0]
+    if not np.isfinite(result).all() or np.any(result < -1e-10*columns.sum(axis=1, keepdims=True)):
+        raise ArithmeticError('Неустойчивый шаг кинетики уровней. Уменьшите шаг времени или проверьте силы столкновений.')
+    result = np.maximum(result, 0.)
+    result *= (columns.sum(axis=1)/np.maximum(result.sum(axis=1), 1e-300))[:, None]
+    return result
+
+
+class Excitation:
+    def __init__(self, cfg, cells):
+        self.rows = cfg['transitions']
+        self.index = {}
+        self.edges = []
+        for row, upsilon in zip(self.rows, cfg['upsilon']):
+            low, high, gl, gu, rate, z, _ = row
+            i = self.index.setdefault((int(z), low), len(self.index))
+            j = self.index.setdefault((int(z), high), len(self.index))
+            self.edges.append((i, j, gl, gu, rate, upsilon))
+        self.groups = {z: [i for (q, _), i in self.index.items() if q == z] for z, _ in self.index}
+        self.energy = np.array([w*100*h*c for _, w in self.index])
+        self.values = np.zeros((cells, len(self.index)))
+        self.history = []
+        self.limited = 0
+        self.inverted = 0
+
+    def sample(self, time, area):
+        # End-of-step populations include transport, escape and charge exchange.
+        counts = np.sum(area[:, None]*self.values, axis=0)
+        energy = float(np.sum(counts*self.energy)*1e12)
+        self.history.append([time*1e9, energy, *counts.tolist()])
+
+    def stored(self):
+        return np.sum(self.values*self.energy, axis=1)
+
+    def reconcile(self, ions):
+        # Charge-state losses remove a representative sample. Newly formed
+        # ions enter their ground state. Return released excitation in J/m².
+        before = self.stored()
+        for z, ids in self.groups.items():
+            total = self.values[:, ids].sum(axis=1)
+            self.values[:, ids] *= np.divide(ions[:, z], total, out=np.ones_like(total), where=total > ions[:, z])[:, None]
+            self.values[:, self.index[z, 0]] += np.maximum(ions[:, z]-total, 0.)
+        return before-self.stored()
+
+    def solve(self, temperature, ne, dt):
+        # Freeze the rates at the trial end-of-step electron temperature.
+        t = np.maximum(temperature, 1.)
+        common = 8.629e-12*ne/np.sqrt(t)
+        edges = []
+        for i, j, gl, gu, rate, upsilon in self.edges:
+            jump = self.energy[j]-self.energy[i]
+            edges.extend(((i, j, common*upsilon/gl*np.exp(-jump/(k*t))),
+                          (j, i, common*upsilon/gu+rate)))
+        if len(self.edges) == 1:
+            total = self.values.sum(axis=1)
+            up, down = dt*edges[0][2], dt*edges[1][2]
+            upper = (self.values[:, 1]+total*up)/(1.+up+down)
+            values = np.column_stack((total-upper, upper))
+        else:
+            values = advance(self.values, edges, dt)
+            for ids in self.groups.values():
+                values[:, ids] *= (self.values[:, ids].sum(axis=1)/
+                                    np.maximum(values[:, ids].sum(axis=1), 1e-300))[:, None]
+        # Debit excitation and escaped bound-bound photons only once.
+        cost = np.sum((values-self.values)*self.energy, axis=1)
+        for i, j, _, _, rate, _ in self.edges:
+            cost += dt*rate*values[:, j]*(self.energy[j]-self.energy[i])
+        return values, cost
+
+    def step(self, plume, dt):
+        if self.values.any():
+            # At frozen electron density, solve Ee' + delta Eexc + Ephot = Ee.
+            # This avoids overexciting a cool electron bath at stiff rates.
+            capacity = 1.5*k*plume.ne*plume.length
+            active = capacity > 0.
+            low = np.zeros_like(capacity)
+            high = plume.ee+self.stored()
+            for _ in range(44 if active.any() else 1):
+                trial = .5*(low+high)
+                t = np.divide(trial, capacity, out=np.zeros_like(trial), where=active)
+                values, cost = self.solve(t, plume.ne, dt)
+                above = trial+cost > plume.ee
+                high = np.where(above, trial, high)
+                low = np.where(above, low, trial)
+            if np.any(active & (abs(trial+cost-plume.ee) > 1e-8*(plume.ee+self.stored())+1e-30)):
+                raise ArithmeticError('Не сошёлся баланс электронов и уровней. Проверьте скорости переходов и шаг.')
+            self.limited += int(np.count_nonzero(active & (cost > .95*plume.ee)))
+            plume.ee[active] = np.maximum(0., plume.ee[active]-cost[active])
+            self.values = values
+            for i, j, gl, gu, _, _ in self.edges:
+                self.inverted += int(np.count_nonzero(self.values[:, j] > self.values[:, i]*gu/gl))
+        return {key: self.values[:, i]/plume.length for key, i in self.index.items()}

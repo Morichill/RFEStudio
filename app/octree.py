@@ -1,4 +1,4 @@
-"""One local 2:1 octree level, shared subfaces and conservative gas inventories."""
+"""Face-balanced multilevel octrees, shared subfaces and conservative gas inventories."""
 import numpy as np
 from scipy.sparse import csr_matrix
 
@@ -17,24 +17,42 @@ class Octree:
         self.parents = int(np.prod(shape))
         self.limit, self.threshold = cfg['parents'], cfg['threshold']
         self.interval, self.attempts = interval, 0
+        self.depth = cfg.get('depth', 1)
+        self.factor = 2**self.depth
         self.history = []
         self.build(np.zeros(self.parents, bool))
 
     def build(self, split):
-        self.split = split
-        counts = np.where(split, 8, 1)
-        self.parent = np.repeat(np.arange(self.parents), counts)
-        self.n = len(self.parent)
-        self.scale = np.where(split[self.parent], .5, 1.)
+        f = self.factor
+        if isinstance(split, set):
+            self.marks = split
+        else:
+            self.marks = {(f, *(int(x)*f for x in np.unravel_index(i, self.shape)))
+                          for i in np.flatnonzero(split)}
+        self.ids = np.empty(tuple(f*s for s in self.shape), dtype=np.int32)
+        leaves = []
+        roots = []
+        def visit(step, z, y, x):
+            if (step, z, y, x) in self.marks:
+                half = step//2
+                for dz in (0, half):
+                    for dy in (0, half):
+                        for dx in (0, half):
+                            visit(half, z+dz, y+dy, x+dx)
+            else:
+                self.ids[z:z+step, y:y+step, x:x+step] = len(leaves)
+                leaves.append((x, y, z, step))
+                roots.append(parent)
+        for parent, (z, y, x) in enumerate(np.ndindex(self.shape)):
+            visit(f, f*z, f*y, f*x)
+        self.cells = np.array(leaves)
+        self.parent = np.array(roots)
+        self.split = np.bincount(self.parent) > 1
+        self.n = len(leaves)
+        self.scale = self.cells[:, 3]/f
         self.weight = self.scale**2
         self.length = self.spacing[2]*self.scale
         self.volume = self.area*self.weight*self.length
-        first = counts.cumsum()-counts
-        # Only connectivity uses half-step voxels. Fields live on leaves.
-        offsets = np.arange(8).reshape(2, 2, 2)
-        ids = (first[:, None, None, None]+split[:, None, None, None]*offsets)
-        self.ids = ids.reshape(*self.shape, 2, 2, 2).transpose(0, 3, 1, 4, 2, 5).reshape(
-            tuple(2*s for s in self.shape))
         self.bottom = np.unique(self.ids[0])
         self.ray = self.parent[self.bottom]
         self.nr = self.shape[1]*self.shape[2]
@@ -49,7 +67,7 @@ class Octree:
             a, b = s[:-1].ravel(), s[1:].ravel()
             mask = a != b
             key, copies = np.unique(a[mask]*self.n+b[mask], return_counts=True)
-            area = copies*self.area*self.spacing[2]/(4*d)
+            area = copies*self.area*self.spacing[2]/(self.factor**2*d)
             blocks.append(np.column_stack((key//self.n, key%self.n, np.full_like(key, axis),
                                            np.ones_like(key), area)))
             for sign, layer in ((-1, s[0]), (1, s[-1])):
@@ -72,11 +90,65 @@ class Octree:
             return values[self.ray]
         return reduce_cells(values*self.weight[self.bottom], self.ray, self.nr)
 
+    def refinement(self, gas):
+        # Mark both sides of each jump at finest-lattice resolution. A requested
+        # split requires its ancestors and at least the parent scale across faces.
+        size = self.ids.shape
+        scores = np.zeros(size)
+        for field in (gas.mass/self.length, gas.pressure):
+            fine = field[self.ids]/max(field.max(), 1e-99)
+            for axis in range(3):
+                view = np.moveaxis(scores, axis, 0)
+                jump = abs(np.diff(np.moveaxis(fine, axis, 0), axis=0))
+                np.maximum(view[:-1], jump, out=view[:-1])
+                np.maximum(view[1:], jump, out=view[1:])
+        marks = set()
+        def require(step, point, trial):
+            if step > self.factor:
+                return
+            start = tuple(int(x)//step*step for x in point)
+            node = (step, *start)
+            if node in trial or node in marks:
+                return
+            trial.add(node)
+            if step == self.factor:
+                return
+            require(2*step, start, trial)
+            for axis in range(3):
+                for shift in (-1, step):
+                    neighbour = list(start)
+                    neighbour[axis] += shift
+                    if 0 <= neighbour[axis] < size[axis]:
+                        require(2*step, neighbour, trial)
+        # One representative per finest splittable block. Quantize only the
+        # ordering of ties so roundoff does not choose different CPU/GPU trees.
+        blocks = scores.reshape(size[0]//2, 2, size[1]//2, 2, size[2]//2, 2).max(axis=(1, 3, 5))
+        candidates = np.flatnonzero(blocks.ravel() >= self.threshold)
+        order = np.argsort(-np.round(blocks.ravel()[candidates], 12), kind='stable')
+        for flat in candidates[order]:
+            point = tuple(2*x for x in np.unravel_index(flat, blocks.shape))
+            for level in range(1, self.depth+1):
+                trial = set()
+                require(2**level, point, trial)
+                if len(marks)+len(trial) <= self.limit:
+                    marks.update(trial)
+                    break
+            if len(marks) == self.limit:
+                break
+        return marks
+
     def adapt(self, gas):
         if not self.limit or not gas.mass.any():
             return
         self.attempts += 1
         if (self.attempts-1) % self.interval:
+            return
+        if self.depth > 1:
+            marks = self.refinement(gas)
+            if marks != self.marks:
+                self.remap(gas, marks)
+                self.history.append([self.attempts, *[float(w.min()*1e6) for w in self.width],
+                                     len(marks), self.n])
             return
         score = np.zeros(self.parents)
         connected = ~self.open
@@ -103,6 +175,8 @@ class Octree:
         weights = self.length[new]/np.bincount(new)[new]
         remap = csr_matrix((weights, (new, old)), shape=(self.n, len(state)))
         u = remap @ state
+        if gas.cr is not None:
+            gas.cr.values = remap @ (gas.cr.values/gas.length[:, None])
         gas.length, gas.area = self.length, self.weight*self.area
         gas.pop, gas.momentum = u[:, :4].copy(), u[:, 4:7].copy()
         gas.mass = gas.pop.sum(axis=1)*gas.atom
@@ -118,31 +192,31 @@ class Octree:
         gas.state()
 
     def optics(self, gas, incident, dt):
-        # Four pencil beams per base ray. Coarse cells span two half-depths.
+        f = self.factor
         collision = gas.cfg['collision_Hz']
         r, alpha = drude(gas.ne, gas.omega, collision)
         tau = alpha*gas.length+gas.mass*(1-gas.x)*gas.cfg['opacity']
         ids = self.ids[::-1]
-        light = incident.reshape(self.shape[1:]).repeat(2, 0).repeat(2, 1)
+        light = incident.reshape(self.shape[1:]).repeat(f, 0).repeat(f, 1)
         reflected = light*r[ids].max(axis=0)
         light -= reflected
-        gas.reflected += dt*reduce_cells(reflected.ravel(), ids[0].ravel(), self.n)/4/self.weight
+        gas.reflected += dt*reduce_cells(reflected.ravel(), ids[0].ravel(), self.n)/f**2/self.weight
         absorbed = np.zeros(self.n)
-        loss = -np.expm1(-tau/(2*self.scale))
+        loss = -np.expm1(-tau/(f*self.scale))
         for layer in ids:
             q = light*loss[layer]
             absorbed += reduce_cells(q.ravel(), layer.ravel(), self.n)
             light -= q
-        gas.pending = dt*absorbed/4/self.weight
+        gas.pending = dt*absorbed/f**2/self.weight
         gas.light_e = gas.pending*ratio(alpha*gas.length, tau)
         gas.absorbed += gas.pending
-        return light.reshape(self.shape[1], 2, self.shape[2], 2).mean(axis=(1, 3)).ravel(), None
+        return light.reshape(self.shape[1], f, self.shape[2], f).mean(axis=(1, 3)).ravel(), None
 
     def transport(self, u, v, pressure, sound, dt, gpu):
         density = u/self.length[:, None]
         if gpu:
-            flux = gpu.run('subfaces', len(self.a), [self.n], [density, self.links[:, :4]],
-                           10*len(self.a)).reshape(-1, 10)
+            flux = gpu.run('subfaces', len(self.a), [self.n, u.shape[1]], [density, self.links[:, :4]],
+                           u.shape[1]*len(self.a)).reshape(-1, u.shape[1])
         else:
             p = pressure/self.length
             def physical(index):
@@ -166,8 +240,9 @@ class Octree:
         return u+delta*(dt/self.area/self.weight[:, None]), escaped
 
     def result(self):
-        edges = [(np.arange(n+1)-(n/2 if j < 2 else 0))*self.spacing[j]*5e5
+        edges = [(np.arange(n+1)-(n/2 if j < 2 else 0))*self.spacing[j]*1e6/self.factor
                  for j, n in enumerate(self.ids.shape[::-1])]
         return dict(edges_um=[x.tolist() for x in edges], history=self.history, interval=self.interval,
                     amr=dict(split=np.flatnonzero(self.split).tolist(), leaves=self.n,
-                             parents=self.parents, threshold=self.threshold, limit=self.limit))
+                             parents=self.parents, threshold=self.threshold, limit=self.limit,
+                             depth=self.depth, divisions=len(self.marks), cells=self.cells.tolist()))

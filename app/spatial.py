@@ -43,7 +43,25 @@ def angular_limit(cfg, cells):
                 raise ValueError('Вес одного уровня должен быть одинаковым целым числом от 1 до 1000.')
     if any((z, 0.) not in weights for z, _ in weights):
         raise ValueError('Для каждого заряда включите переход с основного уровня 0 см⁻¹.')
-    return cells+7*min(opt['parents'], cells)
+    depth = opt.get('depth', 1)
+    g = opt.get('g', 0.)
+    if type(depth) is not int or not 1 <= depth <= 3 or cells*8**depth > 1048576:
+        raise ValueError('AMR допускает 1–3 уровня и до 1 048 576 элементов карты связности. Уменьшите глубину или базовую сетку.')
+    if type(g) not in (int, float) or not -.95 <= g <= .95:
+        raise ValueError('Средний косинус рассеяния g от −0,95 до 0,95.')
+    if 'upsilon' in opt:
+        connected = {(z, 0.) for z, _ in weights}
+        for _ in transitions:
+            for z, lo, hi in pairs:
+                if (z, lo) in connected:
+                    connected.add((z, hi))
+        if set(weights) != connected:
+            raise ValueError('Для каждого возбуждённого уровня нужна цепочка переходов к основному уровню.')
+        values = opt['upsilon']
+        if (not transitions or not isinstance(values, list) or len(values) != len(transitions)
+                or any(type(x) not in (int, float) or not 0 <= x <= 1e4 for x in values)):
+            raise ValueError('Для каждого перехода укажите одну эффективную силу столкновений от 0 до 10 000.')
+    return cells+7*min(opt['parents'], cells*((8**depth-1)//7))
 
 
 def bins(config, nr):

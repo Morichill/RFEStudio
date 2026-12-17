@@ -1,4 +1,4 @@
-"""Finite-volume ordinates with coherent isotropic scattering on AMR leaves."""
+"""Finite-volume ordinates with coherent anisotropic scattering on AMR leaves."""
 import itertools
 
 import numpy as np
@@ -7,6 +7,8 @@ from scipy.sparse import csr_matrix
 
 from spatial import SpatialSpectrum, line_profile
 
+FAILURE = 'Рассеяние не сошлось за 256 проходов. Проверьте оптическую толщину и разрешение.'
+
 
 def directions(count):
     # Equal weights within an octahedrally symmetric rule.
@@ -14,6 +16,41 @@ def directions(count):
     if count == 8:
         return signs/np.sqrt(3.)
     return np.vstack([signs*(1+axis) for axis in np.eye(3)])/np.sqrt(6.)
+
+
+def phase_matrix(mu, g):
+    """Discrete Henyey-Greenstein phase function with matched first moment."""
+    cosine = np.clip(np.einsum('ij,kj->ik', mu, mu), -1., 1.)
+    if not g:
+        return np.full_like(cosine, 1./len(mu))
+    low, high = -.999, .999
+    for _ in range(52):
+        a = .5*(low+high)
+        weights = (1+a*a-2*a*cosine)**-1.5
+        weights /= weights.sum(axis=0)
+        if np.sum(weights[:, 0]*cosine[:, 0]) < g:
+            low = a
+        else:
+            high = a
+    if len(mu) == 24:
+        # Matching only <cos> leaves a transverse drift on the (2,1,1)
+        # orbit. Correct it while retaining positivity and reciprocity.
+        from scipy.optimize import root
+        major = np.where(abs(mu) > .7, np.sign(mu), 0.)
+        bias = np.einsum('ij,kj->ik', major, mu)
+        bias = bias+bias.T
+        def adjusted(x):
+            exponent = x[0]*cosine+x[1]*bias
+            p = weights*np.exp(exponent-exponent.max(axis=0))
+            return p/p.sum(axis=0)
+        def residual(x):
+            moment = np.sum(adjusted(x)[:, :1]*mu, axis=0)
+            return (moment-g*mu[0])[:2]
+        fit = root(residual, [0., 0.], tol=1e-11)
+        if not np.all(abs(fit.fun) < 1e-12):
+            raise ArithmeticError('Не удалось нормировать индикатрису рассеяния.')
+        weights = adjusted(fit.x)
+    return weights
 
 
 def populations(rows, numbers, temperature):
@@ -41,9 +78,11 @@ def einstein(row, states):
 
 
 class Ordinates:
-    def __init__(self, grid, count):
+    def __init__(self, grid, count, g=0., gpu=None):
         self.count = count
         self.mu = directions(count)
+        self.g, self.gpu = g, gpu
+        self.phase = phase_matrix(self.mu, g)
         self.up = np.maximum(0., self.mu[:, 2])
         self.up /= self.up.sum()
         self.version = grid.ids
@@ -55,12 +94,21 @@ class Ordinates:
         # Pack all directions into one block-diagonal transport matrix.
         internal = ~grid.open
         a, b, axis, area = (x[internal] for x in (grid.a, grid.b, grid.axis, grid.face_area))
-        mu = self.mu[:, axis]
-        src, dst = np.where(mu > 0, a, b), np.where(mu > 0, b, a)
-        offset = np.arange(count)[:, None]*grid.n
-        rate = abs(mu)*area/grid.volume[src]
-        self.stream = csr_matrix((rate.ravel(), ((dst+offset).ravel(), (src+offset).ravel())),
-                                 shape=(count*grid.n, count*grid.n))
+        if gpu:
+            # Per target cell: upstream neighbour, signed axis, area / source volume.
+            src = np.r_[a, b]
+            dst = np.r_[b, a]
+            order = np.argsort(dst, kind='stable')
+            self.ptr = np.r_[0, np.bincount(dst, minlength=grid.n).cumsum()]
+            self.links = np.column_stack((src, np.r_[axis+1, -1-axis],
+                                          np.tile(area, 2)/grid.volume[src]))[order]
+        else:
+            mu = self.mu[:, axis]
+            src, dst = np.where(mu > 0, a, b), np.where(mu > 0, b, a)
+            offset = np.arange(count)[:, None]*grid.n
+            rate = abs(mu)*area/grid.volume[src]
+            self.stream = csr_matrix((rate.ravel(), ((dst+offset).ravel(), (src+offset).ravel())),
+                                     shape=(count*grid.n, count*grid.n))
         self.down = np.maximum(0., -self.mu[:, 2, None])/grid.length[self.bottom]
         self.exits = []
         for axis in range(3):
@@ -71,40 +119,53 @@ class Ordinates:
 
     def solve(self, alpha, scatter, emitted, surface, eps, cover, progress=None):
         """Band-integrated joules. March positive packets one face per iteration."""
-        n, bands = emitted.shape
         bottom = self.bottom
-        power = np.broadcast_to(emitted/self.count, (self.count, n, bands)).copy()
-        power[:, bottom] += self.up[:, None, None]*surface
-        total = power.sum(axis=(0, 1))
-        sigma = scatter[:, None]
-        # Sum all repeat scatterings within the cell analytically.
-        free = self.rate[:, :, None]+alpha
-        inv = 1/(free+sigma)
-        escape = (free*inv).mean(axis=0)
-        path = np.zeros_like(power)
-        reflect = (1-eps)*cover[:, None]
-        for step in range(256):
-            if step % 8 == 0:
-                if progress and step:
-                    progress()
-                if np.all(power.sum(axis=(0, 1)) <= 1e-11*total):
-                    break
-            power *= inv
-            if scatter.any():
-                isotropic = power.mean(axis=0)*sigma/escape
-                power += inv*isotropic
-            path += power
-            down = np.einsum('ij,ijk->jk', self.down, power[:, bottom])
-            power = (self.stream @ power.reshape(-1, bands)).reshape(path.shape)
-            power[:, bottom] += self.up[:, None, None]*(down*reflect)
+        if self.gpu:
+            from angular_gpu import march
+            path, step = march(self, alpha, scatter, emitted, surface, eps, cover, progress)
         else:
-            raise ArithmeticError('Рассеяние не сошлось за 256 проходов. Проверьте оптическую толщину и разрешение.')
+            path, step = self.cpu_path(alpha, scatter, emitted, surface, eps, cover, progress)
         down = np.einsum('ij,ijk->jk', self.down, path[:, bottom])
         leaks = np.array([np.einsum('ij,ijk->k', rate, path[:, cells])
                           for cells, rate in self.exits])
         leaks[2] += (down*(1-cover[:, None])).sum(axis=0)
         heat = alpha*path.sum(axis=0)-emitted
         return heat, down*eps*cover[:, None], leaks, step
+
+    def cpu_path(self, alpha, scatter, emitted, surface, eps, cover, progress):
+        n, bands = emitted.shape
+        bottom = self.bottom
+        power = np.broadcast_to(emitted/self.count, (self.count, n, bands)).copy()
+        power[:, bottom] += self.up[:, None, None]*surface
+        total = power.sum(axis=(0, 1))
+        sigma = scatter[:, None]
+        # In the isotropic limit sum repeat scatterings in a cell analytically.
+        free = self.rate[:, :, None]+alpha
+        inv = 1/(free+sigma)
+        escape = (free*inv).mean(axis=0)
+        path = np.zeros_like(power)
+        reflect = (1-eps)*cover[:, None]
+        scattering = scatter.any()
+        for step in range(257):
+            if step % 8 == 0:
+                if progress and step:
+                    progress()
+                if np.all(power.sum(axis=(0, 1)) <= 1e-11*total):
+                    break
+            if step == 256:
+                raise ArithmeticError(FAILURE)
+            power *= inv
+            if scattering and not self.g:
+                isotropic = power.mean(axis=0)*sigma/escape
+                power += inv*isotropic
+            path += power
+            down = np.einsum('ij,ijk->jk', self.down, power[:, bottom])
+            local = power
+            power = (self.stream @ local.reshape(-1, bands)).reshape(path.shape)
+            if self.g and scattering:
+                power += sigma*np.einsum('ij,jkb->ikb', self.phase, local)
+            power[:, bottom] += self.up[:, None, None]*(down*reflect)
+        return path, step
 
 
 class AngularSpectrum(SpatialSpectrum):
@@ -121,7 +182,7 @@ class AngularSpectrum(SpatialSpectrum):
     def exchange(self, plume, t, available, dt, present):
         grid = self.grid
         if self.operator is None or self.operator.version is not grid.ids:
-            self.operator = Ordinates(grid, self.settings['directions'])
+            self.operator = Ordinates(grid, self.settings['directions'], self.settings.get('g', 0.), self.gpu)
         op = self.operator
         actual = self.source(t, dt)*self.eps[:, None]*present
         required = actual.sum(axis=0)
@@ -133,7 +194,10 @@ class AngularSpectrum(SpatialSpectrum):
         thermal = self.source(plume.heavy, dt)
         # Isotropic source 4*pi*B, where source() already includes pi*dt.
         emitted = 4*thermal*alpha
-        states = populations(self.rows, plume.pop/grid.length[:, None], plume.heavy)
+        cr = plume.cr
+        states = (cr.step(plume, dt) if cr is not None else
+                  populations(self.rows, plume.pop/grid.length[:, None], plume.heavy))
+        spontaneous = np.zeros_like(emitted) if cr is not None else emitted
         powers = []
         for i, (ids, lam, width, strength, charge, offsets, widths) in enumerate(self.lines):
             phi = line_profile(offsets, widths, lam, width, plume.atom, plume.heavy)
@@ -146,7 +210,7 @@ class AngularSpectrum(SpatialSpectrum):
                 row = self.rows[j]
                 power, extinction = einstein(row, states)
                 alpha[ids] += phi*extinction
-                emitted[ids] += phi*widths[:, None]*(power*dt)
+                spontaneous[ids] += phi*widths[:, None]*(power*dt)
                 powers.append(power)
                 self.stats[j, :2] = [np.sum(states[charge, level]*grid.volume) for level in row[:2]]
                 self.stats[j, 2] = max(self.stats[j, 2], np.sum(power*grid.volume))
@@ -154,8 +218,11 @@ class AngularSpectrum(SpatialSpectrum):
         self.limited += int(np.count_nonzero(required > .25*plume.eh))
         scale = np.minimum(1., .25*plume.eh/np.maximum(required, 1e-300))
         for j, power in enumerate(powers):
-            self.stats[j, 3] += np.sum(power*scale*grid.volume)*dt
+            self.stats[j, 3] += np.sum(power*(1. if cr is not None else scale)*grid.volume)*dt
         emitted *= scale*grid.volume
+        if cr is not None:
+            self.decay = spontaneous.sum(axis=0)*grid.length
+            emitted += spontaneous*grid.volume
         heat, down, leaks, hops = op.solve(alpha.T, self.settings['scatter']*density, emitted.T,
                                            surface, self.eps, present[op.ray], self.progress)
         self.max_hops = max(self.max_hops, hops)
@@ -171,9 +238,13 @@ class AngularSpectrum(SpatialSpectrum):
     def result(self):
         result = super().result()
         result['angular'] = dict(directions=self.settings['directions'], scatter=self.settings['scatter'],
-                                 max_hops=self.max_hops)
+                                 max_hops=self.max_hops, g=self.settings.get('g', 0.),
+                                 backend='OpenCL FP64' if self.gpu else 'CPU',
+                                 populations='CR' if 'upsilon' in self.settings else 'Boltzmann')
         for line, row, stats in zip(result['lines'][self.fixed:], self.rows, self.stats):
             line.pop('strength')
+            if 'upsilon' in self.settings:
+                line['upsilon'] = self.settings['upsilon'][self.rows.index(row)]
             line.update(transition=row, lower_count=float(stats[0]), upper_count=float(stats[1]),
                         peak_W=float(stats[2]), spontaneous_pJ=float(stats[3]*1e12))
         return result

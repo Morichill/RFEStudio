@@ -143,7 +143,7 @@ def devices(cl):
 
 
 class GPU:
-    def __init__(self, index, maximum, extended=False, spatial=False):
+    def __init__(self, index, maximum, extended=False, spatial=False, angular=False):
         try:
             self.cl = library()
         except OSError as exc:
@@ -160,6 +160,8 @@ class GPU:
         extra = (4*2**20, 2*2**20) if extended else ()
         if spatial:
             extra = (10*2**20, 20*2**20)
+        if angular:
+            extra += (12*2**20,)
         self.bytes = sum(sizes+extra)
         if max(sizes+extra) > largest or self.bytes > RESERVE or RESERVE > total:
             raise ValueError('Недостаточно памяти выбранного GPU.')
@@ -178,6 +180,9 @@ class GPU:
                 from optical_gpu import KERNELS
                 from gas_gpu import KERNELS as GAS
                 code += KERNELS+GAS
+                if angular:
+                    from angular_gpu import KERNELS as ANGULAR
+                    code += ANGULAR
             source = ct.c_char_p(code.encode())
             prog = new('Program', self.context, 1, ct.byref(source), None, method='ProgramWithSource')
             if cl.clBuildProgram(prog, 0, None, None, None, None):
@@ -189,6 +194,9 @@ class GPU:
             if extended:
                 self.kernels = {name: new('Kernel', prog, name.encode())
                                 for name in ('laser', 'shield', 'react', 'spectrum', 'euler', 'rays3', 'subfaces')}
+                if angular:
+                    for name in ('collide', 'gather_faces'):
+                        self.kernels[name] = new('Kernel', prog, name.encode())
                 self.scratch = [new('MemObject', self.context, 1, size, None, method='Buffer') for size in extra]
                 self.sizes = extra
         except Exception:
@@ -208,7 +216,7 @@ class GPU:
         cl, kernel = self.cl, self.kernels[name]
         check(cl.clEnqueueWriteBuffer(self.queue, self.scratch[0], 1, 0, src.nbytes, src.ctypes.data,
                                       0, None, None), name)
-        args = [P(x) for x in self.scratch]+[ct.c_double(x) for x in params]
+        args = [P(x) for x in self.scratch[:2]]+[ct.c_double(x) for x in params]
         for i, arg in enumerate(args):
             check(cl.clSetKernelArg(kernel, i, ct.sizeof(arg), ct.byref(arg)), name)
         check(cl.clEnqueueNDRangeKernel(self.queue, kernel, 1, None, ct.byref(S(count)),

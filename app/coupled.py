@@ -29,6 +29,14 @@ def settings(options, layers):
     if (set(effects) != {'flow', 'plasma'} or effects['flow'].get('model') != 'sph'
             or effects['plasma'].get('model') != 'kinetic'):
         raise ValueError('Для связанного 3D выберите SPH и неравновесную плазму без акустического откола.')
+    angular = c.get('volume', {}).get('spatial', {}).get('angular', {})
+    if 'upsilon' in angular:
+        from scipy.constants import h, e, c as light
+        plasma = effects['plasma']
+        for row in angular['transitions']:
+            charge = int(row[5])
+            if charge < 3 and row[1]*100*h*light/e >= plasma[('ion_eV', 'second_eV', 'third_eV')[charge]]:
+                raise ValueError('Энергия связанного уровня должна быть ниже порога ионизации этого заряда.')
     return c, effects['flow'], effects['plasma']
 
 
@@ -191,7 +199,8 @@ def solve(spec, options, report):
         if c['device'] == 'GPU':
             from particle_gpu import GPU
             report(0, 'Подготовка OpenCL FP64')
-            gpu = GPU(c['adapter'], len(geometry[1]), 'volume' in c, 'spatial' in c.get('volume', {}))
+            gpu = GPU(c['adapter'], len(geometry[1]), 'volume' in c, 'spatial' in c.get('volume', {}),
+                      'angular' in c.get('volume', {}).get('spatial', {}))
         return evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report)
     finally:
         if gpu is not None:
@@ -269,6 +278,9 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
                 from angular import AngularSpectrum
                 gas.local = True
                 gas.grid = Octree(gas.shape, gas.spacing, opts['angular'], opts['interval'])
+                if 'upsilon' in opts['angular']:
+                    from excitation import Excitation
+                    gas.cr = Excitation(opts['angular'], gas.grid.n)
                 spectrum = AngularSpectrum(config, gas.grid, ambient, gpu)
             else:
                 gas.grid = Grid(gas.shape, gas.spacing, opts['strength'], opts['interval'])
@@ -281,7 +293,8 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
     evaluate = gpu.evaluate if gpu else particle_cpu.evaluate
     device = gpu.name if gpu else 'CPU · NumPy'
     if extended and gas.local:
-        device += ' · угловой перенос и лучи AMR на CPU'
+        if gpu:
+            device += ' · угловой перенос на GPU, лазер в газе на CPU'
     reflected = transmitted = absorbed = removed = surplus = sink = 0.
     returned = emitted = escaped = vaporized = compression = eddy = speed = 0.
     max_temp = ambient
@@ -364,7 +377,10 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
                     c['grey']*gas.mass, surface_t, gas.heavy, ambient, c['epsilon'], dt,
                     available, .25*gas.eh, sizes > 0)
             energy[top] += qs[rays]*area
+            # CR photons have already been debited from stored excitation.
             gas.eh += qg
+            if extended and gas.cr is not None:
+                gas.eh += spectrum.decay
             gas.radiation += qg
             escaped += out.sum()*area
             returned += down.sum()*area
@@ -433,6 +449,11 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
     plume['net_radiation_uJ'] = float(gas.area@gas.radiation*1e6)
     if extended:
         plume['spectrum'] = spectrum.result()
+        if gas.cr is not None:
+            if gas.cr.limited:
+                warnings.append('На возбуждение ушло более 95 % местной энергии электронов за шаг. Проверьте разрешение по времени.')
+            if gas.cr.inverted:
+                warnings.append('Есть инверсия населённостей. Усиление света не моделируется, отрицательное поглощение обнулено.')
         if spectrum.limited:
             warnings.append('Излучение ограничено доступной тепловой энергией. Проверьте временное разрешение.')
     if buried:
