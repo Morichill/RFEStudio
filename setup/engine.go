@@ -15,7 +15,7 @@ import (
 	"strings"
 )
 
-const displayVersion = "3.5.0"
+const displayVersion = "0.1.0"
 const productID = "OpticsStudio.Desktop.129"
 const markerName = "installed.json"
 const appName = "RFE Studio"

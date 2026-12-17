@@ -1,4 +1,4 @@
-"""Stage the installed layout from the recovered 3.5 tree. Python >= 3.11."""
+"""Stage the installed layout for RFE Studio 0.1. Python >= 3.11."""
 from pathlib import Path
 import argparse, hashlib, os, shutil, struct, subprocess, sys, tempfile, zipfile
 
@@ -95,7 +95,7 @@ def main():
             base=Path(tmp)/"files"
             work=Path(tmp)/"work"
             stage(base,arch,args.rebuild_launcher)
-            exe=Path(tmp)/("RFEStudio_3.5_Native_Setup_"+("x64" if arch=="amd64" else "ARM64")+".exe")
+            exe=Path(tmp)/("RFEStudio_0.1_Setup_"+("x64" if arch=="amd64" else "ARM64")+".exe")
             build(base,arch,exe,work)
             check(exe,base,work,arch)
             staged=out/(exe.name+".part")

@@ -43,7 +43,7 @@ func TestUpgradeFrom31(t *testing.T) {
 			}
 			saved, err := installApp(sample(t, "3.2"), dir, old.Desktop, s.wiring(), passProgress)
 			mustOK(t, err)
-			if saved != "" || s.current.version != "3.5.0" || s.adds != 2 || s.removes != 0 {
+			if saved != "" || s.current.version != "0.1.0" || s.adds != 2 || s.removes != 0 {
 				t.Fatalf("unexpected upgrade: %q %+v", saved, s)
 			}
 			checkInstalled(t, dir, "3.2", desktop, s)
@@ -82,6 +82,7 @@ func TestUpgradeWSLToNative(t *testing.T) {
 	mustOK(t, os.Remove(filepath.Join(dir, "runtime")))
 	archive := "OpticsRuntime.tar.gz"
 	body := []byte("legacy image")
+	m.Version = "3.5.0"
 	m.Files[archive] = hashBytes(body)
 	mustOK(t, os.WriteFile(filepath.Join(dir, archive), body, 0600))
 	raw, err := json.Marshal(m)

@@ -13,7 +13,7 @@ if not ICON.is_file():
 # (COFF Machine, architecture-specific ADDR32NB relocation)
 TARGETS = {'amd64': (0x8664, 3), 'arm64': (0xaa64, 2)}
 ROLES = {'setup': 'Установка', 'uninstall': 'Удаление'}
-PRODUCT = 'RFE Studio 3.5'
+PRODUCT = 'RFE Studio 0.1'
 RUSSIAN = 0x0419
 UTF16 = 1200
 
@@ -38,16 +38,16 @@ def block(key, value=b'', text=True, children=()):
 def version(role, description):
     # Signature, layout version, file/product numbers, mask/flags,
     # VOS_NT_WINDOWS32, VFT_APP, subtype and two time fields.
-    fixed = pack('<13I', 0xFEEF04BD, 0x10000, 0x30005, 0, 0x30005, 0,
+    fixed = pack('<13I', 0xFEEF04BD, 0x10000, 0x0001, 0, 0x0001, 0,
                  0x3f, 0, 0x40004, 1, 0, 0, 0)
     fields = {
         'CompanyName': '',
         'FileDescription': description,
-        'FileVersion': '3.5.0.0',
+        'FileVersion': '0.1.0.0',
         'InternalName': role.capitalize(),
-        'OriginalFilename': role.capitalize()+'.exe',
+        'OriginalFilename': 'RFEStudio.exe' if role=='launcher' else role.capitalize()+'.exe',
         'ProductName': PRODUCT,
-        'ProductVersion': '3.5.0.0',
+        'ProductVersion': '0.1.0.0',
     }
     table = block(f'{RUSSIAN:04X}{UTF16:04X}', children=[
         block(key, wide(value)) for key, value in fields.items()])
@@ -58,7 +58,8 @@ def version(role, description):
 
 
 def resources(role, arch):
-    ico = ICON.read_bytes()
+    win = HERE.parents[1] / "platform" / arch / "win"
+    ico = ((win/"Optics.ico") if role == "launcher" else ICON).read_bytes()
     reserved, kind, count = unpack_from('<HHH', ico)
     if (reserved,kind) != (0,1) or not count:
         raise ValueError('Expected Windows ICO')
@@ -71,10 +72,12 @@ def resources(role, arch):
             raise ValueError('Bad ICO image offset or length')
         images[i+1] = {0: ico[start:start+length]}
         group += ico[entry:entry+12] + pack('<H', i+1)
-    description = PRODUCT+' · '+ROLES[role]
+    description = PRODUCT+' · '+('Среда моделирования' if role=='launcher' else ROLES[role])
     xml = (HERE / 'installer.manifest.in').read_text('utf-8')
     manifest = (xml.replace('@ARCH@', arch).replace('@ROLE@', role.capitalize())
                 .replace('@DESCRIPTION@', description).encode('utf-8'))
+    if role == 'launcher':
+        manifest = (win/'Optics.manifest').read_bytes()
     # Type / ID / LANGID. Neutral resources must load in any locale.
     return {3: images, 14: {1: {0: bytes(group)}},
             16: {1: {RUSSIAN: version(role, description)}}, 24: {1: {0: manifest}}}
@@ -122,3 +125,8 @@ if __name__ == '__main__':
             path = HERE / f'{role}_{arch}.syso'
             path.write_bytes(coff(role, arch))
             print(path.name, path.stat().st_size)
+
+    for arch in TARGETS:
+        win = HERE.parents[1]/'platform'/arch/'win'
+        if win.is_dir():
+            (win/f'rsrc_windows_{arch}.syso').write_bytes(coff('launcher',arch))

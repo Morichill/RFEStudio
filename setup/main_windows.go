@@ -211,7 +211,7 @@ func makeControls() {
 	sendMsg.Call(iconView, 0x0170, ico, 0) // STM_SETICON
 	label("RFE Studio", 91, 12, 365, 35, 0, headFont)
 	label("Версия "+displayVersion+"     /     Windows 11     /     "+arch, 92, 49, 385, 24, 0, smallFont)
-	label("Meep 1.29", 451, 32, 144, 24, 2, inkFont)
+	label("Meep 1.36", 451, 32, 144, 24, 2, inkFont)
 	control("STATIC", "", 0, 86, winWidth, 2, 0x10, 0, 0)
 	heading := "Установка для текущего пользователя"
 	summary := "В комплект входят Meep, справочники материалов и примеры. В меню «Пуск» появятся ярлыки программы, примеров и инструкции."

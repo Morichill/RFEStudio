@@ -82,7 +82,7 @@ export function display(c,a,apply){
  }
  $('VTK').onclick=()=>{
   const thermal=$('Map').value==='T',xyz=thermal?a.pos:pos,[nx,ny,nz]=xyz.map(p=>p.length)
-  const out=['# vtk DataFile Version 3.0','RFE Studio 3.5 / nm / '+c.lo+' nm','ASCII','DATASET RECTILINEAR_GRID','DIMENSIONS '+[nx,ny,nz].join(' ')]
+  const out=['# vtk DataFile Version 3.0','RFE Studio 0.1 / nm / '+c.lo+' nm','ASCII','DATASET RECTILINEAR_GRID','DIMENSIONS '+[nx,ny,nz].join(' ')]
   xyz.forEach((v,i)=>out.push(axes[i]+'_COORDINATES '+v.length+' double',v.join(' ')))
   out.push('POINT_DATA '+nx*ny*nz)
   for(const [k,map] of Object.entries(a.maps)){

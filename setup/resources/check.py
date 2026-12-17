@@ -96,7 +96,7 @@ def check(path, role, arch):
         size, off = unpack_from('<II', ico, orig+8)
         assert ico[off:off+size] == data[3][key][0]
     xml = ET.fromstring(data[24][1][0])
-    assert xml.find('./{*}assemblyIdentity').get('version') == '3.5.0.0'
+    assert xml.find('./{*}assemblyIdentity').get('version') == '0.1.0.0'
     assert xml.find('./{*}assemblyIdentity').get('processorArchitecture') == arch
     assert xml.find('.//{*}requestedExecutionLevel').attrib == dict(level='asInvoker', uiAccess='false')
     dll = xml.find('.//{*}dependentAssembly/{*}assemblyIdentity')
@@ -106,12 +106,12 @@ def check(path, role, arch):
     ver = data[16][1][0x419]
     root, (fixed, sub), end = parse_version(ver)
     assert root == 'VS_VERSION_INFO' and end == len(ver)
-    assert unpack_from('<6I', fixed) == (0xfeef04bd, 0x10000, 0x30005, 0, 0x30005, 0)
+    assert unpack_from('<6I', fixed) == (0xfeef04bd, 0x10000, 0x0001, 0, 0x0001, 0)
     translation = sub['VarFileInfo'][1]['Translation'][0]
     assert unpack_from('<HH',translation) == (0x419,1200)
     strings = sub['StringFileInfo'][1]['041904B0'][1]
-    assert strings['FileDescription'][0] == 'RFE Studio 3.5 · '+ROLES[role]
-    assert strings['ProductVersion'][0] == strings['FileVersion'][0] == '3.5.0.0'
+    assert strings['FileDescription'][0] == 'RFE Studio 0.1 · '+ROLES[role]
+    assert strings['ProductVersion'][0] == strings['FileVersion'][0] == '0.1.0.0'
     assert not strings['CompanyName'][0]
     print('OK', path.name, arch, role, len(data[3]), 'icons, manifest, VERSIONINFO', flush=True)
 

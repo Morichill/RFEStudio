@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity name="OpticsStudio.@ROLE@" version="3.5.0.0" type="win32" processorArchitecture="@ARCH@"/>
+  <assemblyIdentity name="OpticsStudio.@ROLE@" version="0.1.0.0" type="win32" processorArchitecture="@ARCH@"/>
   <description>@DESCRIPTION@</description>
   <dependency>
     <dependentAssembly>
