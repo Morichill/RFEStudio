@@ -42,7 +42,10 @@ class Grid:
         if not self.history:
             return values
         x, y = self.back if reverse else self.into
-        return (y@values.reshape(-1, *self.shape[1:])@x.T).reshape(values.shape)
+        # Small overlap matrices. Contract each axis directly, without
+        # dispatching strided/batched products to platform BLAS kernels.
+        rows = np.einsum('ij,bjk->bik', y, values.reshape(-1, *self.shape[1:]))
+        return np.einsum('bik,jk->bij', rows, x).reshape(values.shape)
 
     def adapt(self, gas):
         if not self.strength or not gas.mass.any():
@@ -72,7 +75,8 @@ class Grid:
         u = (u/self.length[:, None]).reshape(*self.shape, -1)
         for i, (a, b) in enumerate(zip(self.edges, new)):
             axis = 2-i
-            u = np.moveaxis(np.tensordot(overlap(a, b), u, axes=(1, axis)), 0, axis)
+            moved = np.moveaxis(u, axis, 0)
+            u = np.moveaxis(np.einsum('ij,j...->i...', overlap(a, b), moved), 0, axis)
         self.edges = new
         self.update()
         u = u.reshape(len(self.length), -1)*self.length[:, None]
