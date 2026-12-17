@@ -92,6 +92,10 @@ export function toggleEffects(){
  $('ls-adapter').disabled=$('ls-device').value!=='GPU'
  const volume=linked&&$('ls-volume').checked
  $('ls-spatial-params').disabled=$('ls-spatial-params').hidden=!volume||!$('ls-spatial').checked
+ const angular=$('ls-angular').checked
+ $('ls-angular-params').hidden=$('ls-angular-params').disabled=!angular
+ $('ls-strength').disabled=$('ls-strength').closest('label').hidden=angular
+ $('ls-axial-note').hidden=angular
  $('ls-bands-panel').hidden=$('ls-bands-panel').disabled=!volume
  for(const id of ['epsilon','grey']){
   const el=$('ls-'+id)
@@ -136,7 +140,7 @@ export function readEffects(read,layers){
  return result
 }
 export function processingInputs(layers,saved,wavelength,val){
- const c=saved.coupled||{}
+ const c=saved.coupled||{}, angular=c.volume?.spatial?.angular
  return `<fieldset id="ls-material">
  <fieldset id="ls-linked">
  <h3>Объёмный расчёт от начала импульса</h3>
@@ -162,7 +166,21 @@ export function processingInputs(layers,saved,wavelength,val){
  <textarea rows="3" id="ls-lines" placeholder="Пусто для расчёта без линий">${esc((c.volume?.spatial?.lines||[]).map(r=>r.join(' ')).join('\n'))}</textarea></label>
  <div class="row"><button id="ls-si-lines" type="button" style="flex:none">Пример Si I</button>
  <small>До четырёх строк. Длины волн Si I из NIST в воздухе, ширины и силы условные. Пример заполняет только пустое поле.</small></div>
- <small>Шесть направлений вдоль координатных осей. Меняются размеры ячеек газа, число ячеек сохраняется. До 450 000 пар «ячейка и спектральный интервал».</small>
+ <label class="ls-effect"><input type="checkbox" id="ls-angular" ${angular?'checked':''}>Локальная сетка AMR, рассеяние и уровни атомов</label>
+ <fieldset id="ls-angular-params">
+ <div class="ls-params">
+ ${val('parents','Ячеек для деления · 0 без AMR',angular?.parents??6,0,1024,1)}
+ ${val('threshold','Порог скачка, доля максимума',angular?.threshold??.15,.000001,1)}
+ <label>Направлений света<select id="ls-directions"><option>8</option><option ${angular?.directions===24?'selected':''}>24</option></select></label>
+ ${val('scatter','Рассеяние газа, м²/кг',angular?.scatter??500,0,1e8)}
+ </div>
+ <label>Переходы · нижний и верхний уровни в см⁻¹, веса gₗ и gᵤ, A в с⁻¹, заряд 0…3, ширина в нм
+ <textarea rows="3" id="ls-transitions" placeholder="Пусто для расчёта без переходов">${esc((angular?.transitions||[]).map(r=>r.join(' ')).join('\n'))}</textarea></label>
+ <button id="ls-atom" type="button">Переход Si I · 197,76 нм</button>
+ <small>Уровни и A из NIST. Ширина и рассеяние условные. Для каждого заряда укажите переход с уровня 0. До четырёх линий вместе с ручными. Не дублируйте переход в обоих полях. Для первого расчёта попробуйте 5 × 5 × 5 и 8 направлений.</small>
+ <small>Деление 1 → 8 заменяет перемещение целых плоскостей. При выборе GPU потоки газа и кинетика идут на GPU, угловой перенос и лазерные лучи в газе на CPU. Лимит 1,2 млн комбинаций ячейки, интервала и направления.</small>
+ </fieldset>
+ <small id="ls-axial-note">Шесть направлений вдоль координатных осей. Меняются размеры ячеек газа, число ячеек сохраняется. До 450 000 пар «ячейка и спектральный интервал».</small>
  </fieldset>
  </fieldset>
  <small>До 4096 частиц. Шаг задаётся ниже, в гидродинамике. Смещение по x относится к пучку. Без отметки рассчитываются независимые столбцы с серым излучением. Акустический откол доступен отдельно в методе «Нелинейная оптика, плавление и кратер». Параметры по умолчанию условные.</small>
