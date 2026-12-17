@@ -1,0 +1,84 @@
+body>header{gap:7px;padding-inline:14px}body>header .brand{margin-right:1vw}body>header nav{gap:0}body>header nav button{padding-inline:clamp(7px,.8vw,15px)}body>header .brand:after{content:"3.5";color:#1663d5;border:1px solid #bbd5ff;background:#f3f8ff;border-radius:4px;padding:0 4px;line-height:18px;font-size:12px}
+.workspace{flex:1;min-height:0;min-width:0;overflow:auto;background:var(--bg)}.workspace [hidden]{display:none!important}
+#library,#impedance{display:flex;flex-direction:column;padding:17px 20px;gap:14px}
+.ws-bar{display:flex;align-items:center;gap:9px;min-height:36px}.ws-bar small{font-size:12px}
+.ws-layout{flex:1;min-height:0;display:grid;grid-template-columns:clamp(305px,28vw,445px) minmax(0,1fr);gap:14px}
+.ws-card{padding:18px;min-height:0;min-width:0;overflow:auto;background:#fff;border:1px solid var(--line);border-radius:10px}
+.ws-card p{margin:8px 0}.ws-card h3{margin:15px 0 8px}.ws-card h2{margin-bottom:5px}
+.ws-card hr{border:0;border-bottom:1px solid var(--line);margin:14px 0}
+#libList{display:flex;flex-direction:column;padding:12px;gap:9px}
+#libList .seg button{padding-inline:7px;height:30px;font-size:12px}
+#libList>input{flex-shrink:0}
+#libResults{overflow:auto;flex:1;min-height:0;padding:0 3px}
+#libGroup{flex:1}
+#libDetail{overflow-wrap:anywhere;padding:22px}
+#libDetail .row{flex-wrap:wrap}
+.ws-mark{color:#1162bb;letter-spacing:.65px;font-size:11px;font-weight:650;text-transform:uppercase}
+#library .ws-top{display:flex;gap:12px;align-items:center;justify-content:space-between;margin:5px 0 10px}
+#library .ws-top h2{font-size:21px}
+.ws-card .assignment{display:flex;align-items:center;flex-wrap:wrap;gap:9px;border-radius:7px;padding:11px 12px;background:#eff5fd;margin:14px 0}
+.assignment select{max-width:45%;flex:1}
+.phys-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-radius:7px;border:1px solid var(--line);gap:1px;background:var(--line);overflow:hidden}
+.phys-grid>div{background:white;padding:11px 12px}
+.phys-grid span{color:var(--muted);font-size:11.5px;display:block;margin:0 0 5px}
+.phys-grid b{font-size:15px;font-weight:620}.phys-grid small{font-size:11px}.phys-grid sup{font-size:10px;color:var(--blue)}
+.srcLine{border-top:1px solid var(--line);padding:11px 0 5px}
+.srcLine a{color:var(--blue);text-decoration:none}.srcLine a:hover{text-decoration:underline}
+.srcLine .hint{display:block;margin:4px 0}
+.physform{display:flex;flex-direction:column;gap:10px}.physform input,.physform select,.physform textarea{width:100%}.physform textarea{display:block;margin-top:5px;border:1px solid var(--line);font:inherit;padding:8px;border-radius:5px;min-height:60px}
+.physform .stick{position:sticky;bottom:-22px;background:#fff;border-top:1px solid var(--line);padding-block:11px}
+.ws-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.ws-actions button{height:30px;font-size:12px}
+#libDetail .stats>div{min-width:0}.ws-flag{border-radius:4px;font-size:11px;color:#007a68;background:#e6f7f4;padding:2px 6px}
+.ws-deck{display:grid;gap:12px;grid-template-columns:1fr 1fr}.ws-deck>div{min-width:0}.ws-line{height:1px;background:var(--line);margin:10px 0}
+#impedance .plot{height:195px}#impedance .ws-card select{width:100%}
+#impedance .block label{text-wrap:balance}
+.ws-toggle{margin-top:5px;display:flex;gap:7px;align-items:center;font-size:12px}
+body>header nav button.active{background:#f5f9ff}
+@media(max-width:1300px){body>header .brand{font-size:16px;margin-right:2px}body>header nav button{padding-inline:7px;font-size:12px}body>header{padding-inline:10px;gap:4px}body>header #open,body>header #save{font-size:0;gap:0;width:33px}#library,#impedance{padding:12px}.ws-bar small{display:none}#libDetail{padding:14px}.ws-bar h1{font-size:20px}}
+@media(max-width:1120px){.ws-bar button{padding-inline:7px}.ws-bar{gap:6px}.ws-layout{grid-template-columns:295px minmax(0,1fr);gap:9px}body>header .brand:after{display:none}.phys-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-height:780px){#library,#impedance{padding-block:9px;gap:9px}#impedance .plot{height:156px}}
+
+/* Compute selection and the live admission report */
+body>header{gap:5px;padding-inline:12px}
+body>header .brand{margin-right:5px}
+body>header nav button{padding-inline:clamp(7px,.74vw,17px)}
+#resources{height:31px;color:#245795;background:#f2f7ff;border-color:#cedeef;font-size:12px;gap:6px;padding:0 9px;flex-shrink:0}
+#resources.isgpu{color:#006d5a;background:#eafaf5;border-color:#b3dfcf}
+#resources.rejected{color:#b33424;background:#fff2ea;border-color:#f7cebf}
+#resources:hover{box-shadow:0 1px 5px #0e3c7720}.hw-arr{font-size:11px;color:inherit}
+.hw-choice{display:grid;grid-template-columns:1fr 1fr;gap:11px;margin:12px 0}
+.hw-choice button{flex-direction:column;justify-content:center;align-items:flex-start;padding:11px 15px;height:68px;gap:4px;text-align:left;background:#f9fbfe}
+.hw-choice button.chosen{color:#114daa;background:#edf5ff;border:1px solid #3379db;box-shadow:inset 0 0 0 .4px #3379db}
+.hw-choice span{font-size:12px;color:#5c708b;font-weight:400}
+#hwGraphic:not(:empty){border-radius:6px;background:#fff4dc;color:#814800;margin:7px 0 14px;padding:10px}
+.hw-sub{display:flex;align-items:center;margin:10px 0;color:#52637c;font-size:12px}
+.hw-grid{border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.hw-grid>div{display:grid;grid-template-columns:1.04fr 1fr 1.12fr .94fr;gap:5px;padding:10px 14px;border-bottom:1px solid var(--line)}
+.hw-grid>div:first-child{background:#f4f7fb;padding-block:7px}.hw-grid>div:last-child{border-bottom:0}
+.hw-grid strong{color:#057960;font-weight:550}.hw-grid strong.bad{color:#b23822}
+.hw-info{display:grid;grid-template-columns:1fr 1fr;gap:5px 16px;font-size:12px;color:var(--muted);padding:11px 13px;background:#f6f9fd;border-radius:7px}
+.hw-info>div{overflow-wrap:anywhere;display:flex;align-items:center;gap:8px;justify-content:space-between}
+.hw-info b{white-space:nowrap;color:var(--ink);font-weight:550}
+#hwPrevious{margin:14px 0}#hwPrevious summary{cursor:pointer;color:var(--blue)}
+.hw-actions{margin-top:14px;padding-top:13px;border-top:1px solid var(--line)}
+@media(max-width:1630px){body>header nav button{padding-inline:7px;font-size:12.5px}body>header .brand{font-size:16px;margin-right:2px}}
+@media(max-width:1540px){body>header #open,body>header #save{font-size:0;gap:0;width:33px}body>header{padding-inline:9px;gap:3px}body>header nav button{font-size:12px;padding-inline:6px}body>header .brand:after{display:none}}
+@media(max-width:1340px){body>header{flex-wrap:wrap;height:79px;padding:6px 12px 0;gap:1px 6px}body>header .brand:after{display:block}body>header #open,body>header #save{font-size:12px;gap:5px;width:auto}body>header nav{width:100%;order:5;height:36px;justify-content:space-between;margin-top:auto}body>header nav button{flex:1;padding-inline:7px;font-size:12px}}
+
+
+#hwGraphic.hw-good:not(:empty){background:#e8f7f2;color:#006c56}
+
+@media(max-width:1340px){body>header nav button{padding-inline:3px;font-size:12px;flex:auto}}
+
+/* Navigation for optical experiments */
+#tabs{gap:2px;min-width:0}#tabs .tabsep{height:20px;border-left:1px solid var(--line);margin:0 6px}
+#otherGroup{position:relative;height:100%}#otherToggle.active,#otherToggle[aria-expanded=true]{background:#edf4ff;color:var(--blue)}
+#otherMenu{position:absolute;right:0;top:calc(100% - 1px);z-index:90;display:flex;flex-direction:column;background:#fff;box-shadow:0 10px 24px #17283f22;padding:9px;border-radius:10px;border:1px solid var(--line);min-width:234px}
+#otherMenu div{color:var(--muted);font-size:11px;padding:8px 11px 6px;letter-spacing:.7px;text-transform:uppercase}
+#otherMenu button{border:0;height:34px;text-align:left;justify-content:start;padding:5px 11px;border-radius:5px;flex:auto;font-size:13px}
+#otherMenu button.active{background:#e8f2ff;color:var(--blue)}
+#otherToggle span{max-width:151px;overflow:hidden;text-overflow:ellipsis}
+body>header #tabs>button,#otherToggle{padding-inline:clamp(7px,.73vw,15px);font-size:13px}
+body>header .brand:after{display:block}
+@media(min-width:1341px) and (max-width:1540px){body>header #tabs>button,#otherToggle{padding-inline:8px;font-size:12.5px}}
+@media(max-width:1340px){body>header #tabs>button,#otherToggle{padding-inline:5px;font-size:12.5px}}

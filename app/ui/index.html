@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFE Studio 3.5</title><link rel="icon" href="logo.svg"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="work.css"><link rel="stylesheet" href="rfe.css"></head>
+<body>
+<header>
+<div class="brand"><img src="logo.svg" width="32" height="32">RFE <b>Studio</b></div>
+<div id="fileGroup"><button id="fileToggle" aria-expanded="false">Файл ▾</button>
+<div id="fileMenu" hidden><div id="fileName">Файл не выбран</div>
+<button id="newFile">Создать модель…</button>
+<button id="fileOpen">Открыть… <small>Ctrl O</small></button>
+<button id="fileSave">Сохранить <small>Ctrl S</small></button>
+<button id="saveAs">Сохранить как… <small>Ctrl Shift S</small></button>
+<button id="exportFile">Скачать копию</button>
+</div></div><nav id="tabs" aria-label="Инструменты">
+<button class="active" data-page="model">Модель</button>
+<button data-page="volume" title="Объёмная сцена, булевы операции и серии">3D CAD</button><button data-page="editor" title="Расположение и размеры объектов">Слои</button>
+<button data-page="nearfield" title="Поля E и H в сечении">Поля</button>
+<button data-page="refine" title="Проверка сходимости Meep">Сетка</button>
+<button data-page="design" title="Подбор параметров структуры">Оптимизация</button>
+<span class="tabsep"></span>
+<button data-page="ri">Материалы</button>
+<button data-page="library">Библиотеки</button>
+<button data-page="inverse" title="Восстановление оптических констант">n, k</button>
+<button data-page="laser">Лазер</button>
+<div id="otherGroup"><button id="otherToggle" aria-expanded="false" aria-controls="otherMenu"><span>Ещё</span> ▾</button>
+<div id="otherMenu" hidden>
+<div>Электрофизика</div>
+<button data-page="charge">p–n-переход</button><button data-page="pin">Фотодиод PIN</button>
+<button data-page="transport">Транспорт</button><button data-page="quantum">Квантовые приборы</button>
+<button data-page="doping">Профили</button><button data-page="impedance">Импеданс</button>
+<div>Оконные конструкции</div>
+<button data-page="glass">Остекление</button><button data-page="ec">ЭХ-окно</button></div></div></nav>
+<div class="push"></div><button id="resources" aria-label="Настройки вычислений" title="Настройки вычислений"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="5" y="5" width="14" height="14" rx="3"/><rect x="9" y="9" width="6" height="6" rx=".5"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/></svg><span id="resourceName">CPU</span><span class="hw-arr">▾</span></button>
+<button id="help"  class="icon" title="Справка" data-i="help"></button>
+<button id="open" title="Открыть файл проекта" data-i="open">Открыть</button><button id="save" title="Сохранить проект в файл" data-i="save">Сохранить</button>
+</header>
+<section id="model">
+<div class="tools"><button id="preset" data-i="grid">Примеры</button><i></i><input id="title" aria-label="Название проекта" maxlength="90"><div class="push"></div><button id="undo" class="icon" data-i="undo" title="Отменить правку"></button><button id="redo" class="icon" data-i="redo" title="Повторить правку"></button><i></i>
+<select id="mode" aria-label="Метод расчёта"><option value="meep">Meep · FDTD</option><option value="tmm">Плёнки · TMM</option></select>
+<button id="run" data-i="play" class="primary">Рассчитать</button></div>
+<main>
+<aside id="tree"><div class="section"><h3>Объекты</h3><span class="push"></span><button class="icon" id="add" data-i="plus" title="Добавить слой"></button></div>
+<div class="sub">Свет вдоль +Z <span class="push"></span>нм</div>
+<input id="findNode" type="search" placeholder="Найти объект  /" aria-label="Поиск по дереву"><div id="nodes"></div><div class="row ops"><button class="icon" id="up" title="Выше" data-i="up"></button><button class="icon" id="down" title="Ниже" data-i="down"></button><button class="icon" id="copy" title="Дублировать слой" data-i="copy"></button><div class="push"></div><button class="icon" id="remove" title="Удалить слой" data-i="trash"></button></div>
+<div class="sep"></div><div class="section"><h3>Расчётная область</h3></div><div id="domain"></div>
+<div class="push"></div><div id="env"></div></aside>
+<div id="mid">
+<div id="scene"><div id="view"></div><div id="mosaic" hidden></div><div class="overlay"><div id="views"><button data-v="iso" class="active">3D</button><button data-v="xz">XZ</button><button data-v="xy">XY</button><button data-v="yz">YZ</button><button data-v="quad" title="Четыре проекции · Q">⊞ 4</button></div><div class="push"></div><button class="icon active" id="planes" data-i="layers" title="Показать или скрыть источник и экраны"></button><button class="icon active" id="array" data-i="grid" title="Одна ячейка / массив 3 × 3"></button><button class="icon" data-i="fit" id="fit" title="Вписать"></button></div>
+<div class="caption"><span id="vinfo"></span><span class="push"></span>Вращение мышью · Масштаб колёсиком</div></div>
+<div id="sizer" title="Перетащите для изменения высоты"></div>
+<div id="spectrum">
+<div class="row resulttitle"><h3>Спектр</h3><span id="tag"></span><span class="push"></span><button id="refPin" title="Запомнить спектр для сравнения до закрытия окна">Эталон</button><select id="refMode" aria-label="Сравнить с эталоном" hidden><option value="">T R A</option><option value="1">T ↔ T₀</option><option value="2">R ↔ R₀</option><option value="3">A ↔ A₀</option></select><button id="warn" class="icon" data-i="info" title="Параметры и предупреждения"></button><button id="table" class="icon" title="Таблица" data-i="table"></button><button id="csv" data-i="export">CSV</button></div>
+<div id="legend"></div><div id="chart"></div></div>
+</div>
+<aside id="settings"><div id="inspector"></div></aside>
+</main><div id="progress"><div></div></div>
+<footer><span id="dot"></span><span id="status">Загрузка проекта…</span><div class="push"></div><span id="autosave"></span></footer>
+</section>
+<section id="catalog" hidden><div id="catHead"></div><div id="catPane"><div id="listing"><div id="filters"></div><div id="matches"></div><div id="paging"></div></div><div id="detail"></div></div></section>
+<section id="volume" class="workspace" hidden></section><section id="editor" class="workspace" hidden></section>
+<section id="nearfield" class="workspace" hidden></section>
+<section id="adaptive" class="workspace" hidden></section><section id="refine" class="workspace" hidden></section>
+<section id="design" class="workspace" hidden></section>
+<section id="inverse" class="workspace" hidden></section>
+<section id="laser" class="workspace" hidden></section>
+<section id="transport" class="workspace" hidden></section>
+<section id="quantum" class="workspace" hidden></section>
+<section id="doping" class="workspace" hidden></section>
+<section id="pin" class="workspace" hidden></section>
+<section id="charge"  class="workspace" hidden></section>
+<section id="impedance" class="workspace" hidden></section>
+<section id="library" class="workspace" hidden></section>
+<iframe id="ec" hidden title="Электрохромное окно"></iframe>
+<dialog id="dialog"></dialog><div id="toast" hidden></div>
+<input type="file" id="projectFile" accept=".json,.optics" hidden>
+<script type="module" src="main.js"></script></body></html>

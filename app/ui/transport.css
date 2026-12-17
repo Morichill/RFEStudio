@@ -1,0 +1,37 @@
+#transport{display:flex;flex-direction:column;overflow:hidden}
+#transport .tp-bar{background:white;border-bottom:1px solid var(--line);padding:9px 16px}
+#transport .tp-tag{background:#e8f1ff;color:#2156ac;font-size:12px;padding:4px 8px;border-radius:6px}
+#transport .tp-main{display:grid;grid-template-columns:clamp(300px,24vw,365px) minmax(0,1fr);flex:1;min-height:0}
+#transport .tp-side{background:white;border-right:1px solid var(--line);overflow:auto;padding:0 16px 15px}
+#transport .tp-side .block{gap:9px}
+#transport summary{cursor:pointer;color:var(--blue);font-weight:550}
+#transport details>*+*{margin-top:9px}
+#transport .tp-out{overflow:auto;min-width:0;padding:14px;display:flex;flex-direction:column;gap:12px}
+#transport .tp-out>*{flex:none}
+#transport .tp-ref{background:#102743;color:white;border-radius:10px;padding:13px 18px}
+#transport .tp-ref small{color:#bed3e9}
+#transport .tp-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:12px}
+#transport .tp-kpis div{padding-left:12px;border-left:2px solid #365573}
+#transport .tp-kpis div:first-child{border-color:#6ad9c9}
+#transport .tp-kpis b{display:block;font-size:clamp(14px,1.34vw,21px);line-height:1.55}
+#transport .tp-plots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#transport .tp-card,#transport .tp-ready{background:white;border-radius:10px;border:1px solid var(--line);padding:12px 14px;min-width:0}
+#transport .tp-card p{margin-bottom:8px}
+#transport .tp-card select,#transport .tp-card h3{height:30px;font-weight:600;line-height:30px}
+#transport .tp-plot{height:clamp(145px,21vh,295px);position:relative;overflow:hidden;margin-top:5px}
+#transport .tp-plot canvas{position:absolute;inset:0}
+#transport .tp-key{margin-top:6px;min-height:36px;font-size:11.5px;line-height:1.6}
+#transport .tp-key .series{margin-left:8px}
+#transport .tp-ready{margin:auto;max-width:670px;padding:30px}
+#transport .tp-ready p{font-size:14px;margin:9px 0}
+#transport .tp-steps{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:18px 0}
+#transport .tp-steps div{background:#f2f6fc;border-radius:8px;padding:12px}
+#transport .tp-steps b{display:block;font-size:20px;margin-bottom:6px;color:#175fc6}
+@media(max-width:1180px){
+ #transport .tp-out{padding:9px;gap:9px}
+ #transport .tp-plots{gap:9px}
+ #transport .tp-card,#transport .tp-ref{padding:10px}
+ #transport .tp-key,#transport .tp-ref small{font-size:11px}
+ #transport .tp-kpis div{padding-left:6px}
+ #transport .tp-actions h3{font-size:13px}
+}

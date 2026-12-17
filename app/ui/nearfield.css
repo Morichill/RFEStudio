@@ -1,0 +1,49 @@
+#nearfield {display:flex;flex-direction:column;gap:12px;padding:14px 18px 17px;--nf-navy:#101e31}
+#nearfield .nf-body {flex:1;min-height:0;display:grid;grid-template-columns:clamp(280px,23vw,370px) minmax(0,1fr);gap:14px}
+#nearfield .nf-aside {overflow:auto;padding:17px 18px;display:flex;flex-direction:column;gap:14px}
+#nearfield .nf-name {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:39vw}
+#nearfield .nf-card {min-width:0;min-height:0;overflow:hidden;border:1px solid var(--line);border-radius:11px;background:white}
+#nearfield .nf-aside{overflow:auto}
+#nearfield .nf-grid {display:grid;grid-template-columns:1fr 1fr;gap:9px}
+#nearfield label{display:flex;flex-direction:column;gap:4px;color:#51657c;font-size:12px}
+#nearfield input,#nearfield select{font-size:13px;color:var(--ink);width:100%}
+#nearfield label.nf-check{flex-direction:row;align-items:center;gap:6px;cursor:pointer}
+#nearfield input[type=checkbox]{width:auto;margin:0}
+#nearfield input[type=range]{accent-color:var(--blue);height:18px;margin:0;cursor:pointer;padding:0}
+#nearfield hr{border:0;border-top:1px solid var(--line);width:100%;margin:1px 0}
+#nearfield #nf-msg{line-height:1.55;border-radius:6px;background:#edf5ff;color:#215aa0;padding:10px;font-size:12px;overflow-wrap:anywhere}
+#nearfield #nf-msg.error{background:#fff0e9;color:#9e3c18}
+#nearfield #nf-msg b{display:block;margin-bottom:3px}
+#nearfield progress {width:100%;height:8px;accent-color:var(--blue)}
+#nearfield details {font-size:12px;color:#586e86;overflow-wrap:anywhere}
+#nearfield details p{margin:8px 0}
+#nearfield summary{cursor:pointer;color:#96530b}
+#nearfield .nf-main{display:flex;flex-direction:column}
+#nearfield .nf-head {padding:11px 15px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#nearfield #nf-title{font-size:14px;font-weight:650}
+#nearfield #nf-meta{color:#586e86;font-size:12px}
+#nearfield #nf-export,#nearfield #nf-image{height:28px}
+#nearfield #nf-plot {position:relative;min-height:215px;flex:1;background:var(--nf-navy);color:white;overflow:hidden}
+#nearfield #nf-can{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair;outline:none}
+#nearfield #nf-empty{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:13px;color:#b9c9de;pointer-events:none}
+#nearfield #nf-empty b{font-size:19px;color:white}
+#nearfield .nf-foot{background:#f9fbfe;display:grid;grid-template-columns:1.15fr 1fr 1fr;gap:1px}
+#nearfield .nf-foot>div{padding:10px 15px 11px;background:white;min-width:0}
+#nearfield .nf-foot small{display:block;margin-bottom:4px;color:#698099;font-size:11.5px}
+#nearfield .nf-foot b{font-weight:600;white-space:nowrap;font-size:14px}
+#nearfield #nf-mark{border:1px solid #cae0ff;font-size:12px;border-radius:4px;color:#1059b1;background:#edf5ff;padding:3px 8px;display:inline-flex}
+#nearfield .nf-pill{font-weight:600;font-size:12px;color:#12695c;border-radius:5px;padding:5px 9px;background:#def6ee}
+#nearfield #nf-example{border-color:#cddced;background:#f8fbff;color:#2056a3}
+#nearfield #nf-example:hover{background:#ecf4ff}
+#nearfield .nf-key{color:#60748d;font-size:12px;line-height:1.65}
+#nearfield #nf-caption{padding:8px 15px;background:#172a41;color:#cbd9ee;font-size:12px}
+#nearfield .ws-bar{flex-wrap:wrap}
+#nearfield .ws-bar h2{margin-right:5px}
+#nearfield #nf-phase{height:23px}
+#nearfield #nf-layers{line-height:1.65;font-size:12px;color:var(--muted)}
+#nearfield #nf-layers button{display:inline-flex;padding:2px 6px;color:#43576f;font-size:12px;max-width:100%;height:auto;margin:2px 4px 2px 0;background:#f7f9fc}
+#nearfield #nf-layers button>span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#nearfield #nf-layers i{width:9px;height:9px;border-radius:2px;flex-shrink:0}
+@media(max-height:780px){#nearfield{padding:9px 11px;gap:8px}#nearfield .nf-aside{gap:10px;padding:12px 14px}#nearfield .nf-foot b{font-size:13px}}
+@media(max-width:1210px){#nearfield .nf-body{grid-template-columns:274px minmax(0,1fr)}#nearfield .nf-foot b {font-size:12px}#nearfield .nf-foot>div{padding:9px 10px}#nearfield .nf-name{max-width:205px}}
+

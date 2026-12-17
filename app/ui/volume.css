@@ -1,0 +1,59 @@
+#volume:not([hidden]){display:flex;flex-direction:column;min-height:0;flex:1;background:#eef3f8;color:#21374e;font-size:13px}
+#volume button{font-size:12px;padding:0 10px;height:31px;white-space:nowrap;gap:4px}
+#volume input,#volume select,.vfields input{width:100%;min-width:0;height:31px;font-size:13px;padding:0 7px;border-radius:5px}
+#volume input[type=checkbox]{width:14px;height:14px;accent-color:#008982;flex:none;margin:0}
+.vtop,.vbottom,.vbar,.vnav,.vfoot,.vname{display:flex;gap:6px;align-items:center}
+.vtop{height:48px;padding:0 14px;flex-shrink:0;border-bottom:1px solid #d6e0ea}
+.vtop i{border-left:1px solid #cad6e4;height:20px;margin:0 4px}
+#volume #vRun{color:white;background:#067e79;border-color:#067e79;min-width:126px}
+#volume #vRun.danger{background:#a23740;border-color:#a23740}
+.vbody{display:grid;grid-template-columns:clamp(210px,18vw,290px) minmax(0,1fr) clamp(270px,22vw,350px);min-height:0;flex:1}
+.vleft,.vright,.vcenter,.vresults{display:flex;flex-direction:column;min-height:0;min-width:0;background:#fff}
+.vleft{background:#f8fbfe;border-right:1px solid #d7e1eb}
+.vright{border-left:1px solid #d7e1eb}
+#vProps,#vList{overflow:auto;min-height:0;flex:1}
+.vpad,#vProps{padding:14px}
+#vList{padding:0 7px}
+#volume h3,#volume h4{margin:0 0 10px;font-size:14px}
+#volume h4{font-size:12px;color:#496584;border-top:1px solid #e0e7f0;margin-top:16px;padding-top:13px;display:flex;align-items:center;justify-content:space-between}
+#volume small,#volume p{font-size:12px;line-height:1.55;color:#647994}
+#volume h3 small{float:right}
+#vShapes,.vfields{display:grid;grid-template-columns:repeat(var(--cols,2),minmax(0,1fr));gap:6px;margin-bottom:10px}
+#volume #vShapes button{padding:0 3px;color:#175086}
+#volume .vitem{display:flex;align-items:center;gap:5px;padding:4px 8px;border:1px solid transparent;border-radius:6px}
+#volume .vitem.picked{background:#e2f6f5;border-color:#b4e6e2;box-shadow:inset 3px 0 #13a197}
+#volume .vitem button{background:transparent;height:auto;min-height:43px;flex:1;min-width:0;border:none;text-align:left;justify-content:flex-start;padding:0 2px;gap:8px;font-size:13px}
+.vitem i{width:12px;height:12px;border-radius:3px;flex:none}
+.vitem span,.vitem small,.vbottom span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+.vitem:has(input:not(:checked)){opacity:.55}
+.vfoot,.vnav{padding:9px 7px;justify-content:center;flex-wrap:wrap;border-top:1px solid #dae5ef}
+.vnav{background:#f5f8fc;border-bottom:1px solid #dae5ef}
+#volume .vnav button{flex:1}
+#volume .vnav .active{color:#026d69;border-color:#70ccc1;background:#e8faf6}
+#volume .vname input[type=color]{width:38px;padding:3px}
+.vname,.vmat,#vProps select,#vProps .vbar{margin-bottom:9px}
+.vmat{color:#135b94;overflow-wrap:anywhere}
+.vfields label,#vProps label{font-size:12px;color:#536d84;display:flex;flex-direction:column;gap:5px;min-width:0}
+.vstage{position:relative;min-height:0;flex:1;background:radial-gradient(#bed9ff1a .65px,transparent 1px) 0 0/19px 19px,linear-gradient(145deg,#132943,#0c192c);display:flex;flex-direction:column}
+.vstage .vbar{padding:10px 12px;color:#afcde9}
+#volume .vstage button{color:#c4e7ff;border-color:#365270;background:#1a3350;height:27px}
+#volume .vstage button:hover{background:#28527d}
+.vstage label{display:flex;align-items:center;font-size:12px;gap:5px;margin-right:8px}
+#vCanvas{width:100%;height:0;flex:1;min-height:0;touch-action:none;cursor:grab}
+#vCanvas:active{cursor:grabbing}
+#vInfo{font-size:12px;padding:5px 15px 10px;color:#b1ccdf}
+.vresults{height:34%;min-height:166px;padding:9px 12px 0}
+#volume #vCase{width:auto;max-width:42%}
+#vPlot{position:relative;flex:1;min-height:0}
+#vValues{display:flex;gap:13px;font-size:12px;line-height:21px}
+#vValues b:nth-child(1){color:#1462dc}
+#vValues b:nth-child(2){color:#ba6602}
+#vValues b:nth-child(3){color:#009485}
+.vbottom{height:38px;padding:0 12px;gap:12px;border-top:1px solid #d2dfea;font-size:12px}
+#vProg{height:7px;accent-color:#0a9c92;width:105px;flex:none}
+@media(max-width:1130px){#volume button{padding-inline:6px}.vpad,#vProps{padding:10px}#volume .vbar{gap:4px}.vstage label{margin-right:1px}.vtop{height:42px}}
+
+#volume #vTool{width:93px;background:#1a3350;color:#e4fffe;border-color:#365270;height:27px;font-size:12px}
+#volume .vstage label{color:#c1d9e8}
+@media(max-width:1100px){#volume .vstage button{padding:0 6px}#volume #vTool{width:80px}}
+.vtop{overflow-x:auto}.vtop>*{flex-shrink:0}.labGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:12px 0}.labGrid label{display:grid;gap:6px;color:#425670}.labGrid input,.labGrid select{width:100%;min-width:0}#labCanvas{width:100%;display:block;border-radius:8px;margin:12px auto}#labRead{font-variant-numeric:tabular-nums;color:#008072}.labFlex{flex-wrap:wrap}.labFlex select{max-width:245px}.labFlex input[type=range]{width:120px}#labMode{width:100%}#labFar{flex:none}#labCoord{font-size:12px}

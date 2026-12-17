@@ -1,0 +1,58 @@
+#refine{display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden;background:var(--bg)}
+#refine .rf-toolbar{background:white;border-bottom:1px solid var(--line);padding:8px 16px;min-height:52px}
+#refine h2{font-size:17px}
+#refine .rf-badge{background:#e8f2ff;color:#215fa4;padding:3px 8px;border-radius:5px;font-weight:550;font-size:12px}
+#rf-local{margin-left:7px;border-color:#accbee;color:#175eb2;background:#f2f8ff}
+#rf-local:hover{background:#dcecff}
+#refine .rf-main{display:grid;grid-template-columns:clamp(308px,25vw,365px) minmax(0,1fr);flex:1;min-height:0}
+#refine .rf-input{background:white;border-right:1px solid var(--line);overflow:auto;padding:0 16px 14px}
+#refine .rf-input .block{gap:9px}
+#refine .rf-name{font-size:13px;font-weight:600;overflow-wrap:anywhere;min-width:0}
+#refine .rf-input label{min-width:0}
+#refine .rf-input .hint{font-size:11.5px}
+#refine .rf-switch{display:grid;grid-template-columns:1fr 1fr;border-radius:8px;background:#edf2f8;padding:3px}
+#refine .rf-switch button{height:28px;border:none;font-size:12px;background:none;color:#47607a}
+#refine .rf-switch .picked{color:var(--blue);background:white;box-shadow:0 1px 3px #162b4625}
+#refine .rf-output,#rf-results{display:flex;flex-direction:column;gap:12px;min-width:0}
+#refine .rf-output{overflow:auto;padding:14px}
+#refine .rf-output>*{flex:none}
+#refine .rf-card{background:white;border-radius:10px;border:1px solid var(--line);padding:13px 15px;min-width:0}
+#refine .rf-head{border-radius:10px;background:#142e4f;color:white;padding:13px 16px}
+#refine .rf-head .row>span,#refine .rf-short{font-size:12px;color:#cadbf2}
+#refine .rf-short{overflow-wrap:anywhere;margin-top:3px}
+#refine .rf-steps{display:flex;gap:7px;margin:12px 0;flex-wrap:wrap}
+#refine .rf-steps>div{flex:1;min-width:87px;background:#28476a;border-radius:6px;padding:8px 10px}
+#refine .rf-steps>div.rf-complete{background:#125b61}
+#refine .rf-steps small,#refine .rf-steps span{font-size:11.5px;color:#c6def7}
+#refine .rf-steps .rf-complete small,#refine .rf-steps .rf-complete span{color:#c3efeb}
+#refine .rf-steps b{display:block;font-size:15px;margin:2px 0;overflow-wrap:anywhere}
+#refine .rf-head+.warning{margin-top:8px}
+#rf-progress progress{width:100%;height:8px;accent-color:var(--blue);margin-top:8px}
+#refine .rf-explain p{margin:8px 0 0}
+#refine .rf-actions{flex-wrap:wrap}
+#refine .rf-actions button{height:29px;font-size:12px}
+#refine .rf-actions b{font-size:14px}
+#refine .rf-actions .rf-ok{color:var(--teal)}
+#refine .rf-actions .rf-bad{color:#aa5610}
+#rf-apply{color:var(--blue);background:#eff6ff}
+#refine .rf-numbers{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:10px 0}
+#refine .rf-numbers b{display:block;font-size:16px;letter-spacing:-.3px}
+#refine .rf-charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#refine .rf-charts h3{line-height:30px}
+#refine .rf-charts select{height:29px;font-size:12px}
+#rf-level{flex:1}
+#refine .rf-plot{height:clamp(160px,24vh,305px);position:relative;overflow:hidden;margin-top:8px}
+#refine .rf-plot canvas{position:absolute;inset:0}
+#refine .rf-wait{display:grid;place-items:center;height:100%;color:var(--muted);text-align:center}
+#refine .rf-legend{min-height:24px;margin-top:6px;font-size:11.5px;line-height:1.55}
+#refine .rf-legend .series{margin-left:7px}
+#refine .scroll{max-height:none;margin-top:7px}
+#refine summary{color:#245eab;cursor:pointer;margin:8px 0}
+#refine p.hint{margin:9px 0 0}
+@media(max-width:1180px){
+ #refine .rf-output{padding:10px;gap:9px}
+ #refine .rf-card{padding:10px}
+ #refine .rf-numbers b{font-size:14px}
+ #refine .rf-steps>div{padding:7px;min-width:74px}
+ #refine .rf-steps b{font-size:13px}
+}

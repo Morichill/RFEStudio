@@ -1,0 +1,223 @@
+"""Finite-volume CSG front end for the paired, periodic Meep solver."""
+import math, itertools
+import solver
+
+SHAPES=('box','cylinder','ellipsoid','cone','pyramid','ring')
+KEYS=('x','y','z','a','b','h','rx','ry','rz','wall','n','k')
+GLOBAL=('theta','phi','kx','ky','px','py','dx','r','t','pad','pml','depth','decay')
+
+def number(v):
+    if type(v) not in (int,float) or not math.isfinite(v) or abs(v)>1e8:
+        raise ValueError('Нужно конечное число в допустимом диапазоне.')
+    return v
+
+def frames(cfg):
+    axes=cfg.get('axes',[])
+    if not isinstance(axes,list) or len(axes)>2:raise ValueError('Задайте до двух осей серии.')
+    ranges=[];targets=[]
+    for a in axes:
+        n=a['count'];j=a['index'];key=a['key']
+        if type(n)!=int or not 1<=n<=10000:raise ValueError('Проверьте число точек серии.')
+        if type(j)!=int or not -1<=j<len(cfg['objects']) or key not in (GLOBAL if j==-1 else KEYS) or (j,key) in targets:
+            raise ValueError('Укажите разные параметры серии.')
+        if j==-1 and key in (('theta','phi') if cfg['fixed'] else ('kx','ky')):
+            raise ValueError('Параметр не используется в выбранном режиме Блоха.')
+        if j>=0:
+            o=cfg['objects'][j]
+            if not o['enabled'] or (key in ('n','k') and (o.get('mat') or o['op']!='add')) or (key=='wall' and o['shape']!='ring'):
+                raise ValueError('Этот параметр объекта не участвует в расчёте.')
+        x,y=number(a['start']),number(a['end'])
+        targets.append((j,key));ranges.append([x+(y-x)*i/max(1,n-1) for i in range(n)])
+    if math.prod(map(len,ranges))>10000:raise ValueError('Разбейте серию на части до 10 000 вариантов.')
+    for values in itertools.product(*ranges):
+        f={**cfg,'objects':cfg['objects'].copy()}
+        for (j,key),v in zip(targets,values):
+            if j<0:f[key]=v
+            else:f['objects'][j]={**f['objects'][j],key:v}
+        yield f,values
+
+def direction(c,w):
+    if c['fixed']:
+        u,v=c['kx']*w/1000,c['ky']*w/1000
+        if math.hypot(u,v)>=1:raise ValueError('Заданный вектор Блоха не соответствует распространяющейся волне в воздухе.')
+        theta=math.degrees(math.asin(math.hypot(u,v)))
+        phi=math.atan2(v,u) if u or v else math.radians(c['phi'])
+    else:
+        theta=c['theta'];phi=math.radians(c['phi'])
+        u,v=math.sin(math.radians(theta))*math.cos(phi),math.sin(math.radians(theta))*math.sin(phi)
+    if not 0<=theta<=75:raise ValueError('Допустимый угол падения от 0 до 75°.')
+    x,y=math.cos(phi),math.sin(phi)
+    return dict(theta=theta,phi=math.degrees(phi),kx=u*1000/w,ky=v*1000/w,
+                currents=[-y,x] if c['pol']=='s' else [x,y])
+
+def bounds(c):
+    for k in GLOBAL:number(c[k])
+    d=c['dx']
+    if d<=0 or c['pol'] not in ('s','p') or type(c['fixed'])!=bool:raise ValueError('Проверьте шаг, режим и поляризацию.')
+    dims=[]
+    for key in ('px','py','depth'):
+        q=c[key]/d
+        if not (1<=q<=100000 and abs(q-round(q))<1e-6):raise ValueError('Размеры области X, Y, Z должны быть кратны шагу.')
+        dims.append(round(q))
+    if min(dims[:2])<4 or math.prod(dims)>4_000_000:raise ValueError('Проверьте сетку. Требуется ≥ 4 ячеек по X и Y и ≤ 4 млн внутри сцены.')
+    return dims
+
+def proxy(c,ws):
+    bounds(c)
+    for w in ws:direction(c,w)
+    p={k:c[k] for k in ('px','py','r','t','pml','pad','decay','dx')}
+    p.update(mode='meep',pol='Ex',wavelengths=ws,layers=[dict(shape='circle',x=c['dx'],thickness=c['depth'],nk=[[1,0]]*len(ws))])
+    solver.validate(p)
+    return p
+
+def estimate(p,opts):
+    ws=p['wavelengths']
+    if not ws or len(ws)>5001:raise ValueError('Проверьте спектр.')
+    if opts.get('lab'):
+        import lab
+        lab.check(opts,ws)
+    upper=None;size=0
+    for i,(c,_) in enumerate(frames(opts)):
+        if (i+1)*len(ws)>10000:raise ValueError('До 10 000 пар запусков на серию.')
+        s=proxy(c,ws); n=round(s['px']/s['dx'])*round(s['py']/s['dx'])*solver._cells_z(s)
+        if n>size:upper,size=s,n
+    return upper
+
+def solid(c):
+    import numpy as np
+    dims=bounds(c);d=c['dx']
+    grid=np.zeros(dims,dtype=np.int32);notes=[]
+    for i,o in enumerate(c['objects']):
+        if not o['enabled']:continue
+        for k in KEYS:number(o[k])
+        a,b,h=o['a'],o['b'],o['h']
+        kind=o['shape'];op=o['op']
+        if kind not in SHAPES+('mesh','polygon') or op not in ('add','cut','keep') or min(a,b,h)<=0:
+            raise ValueError(f'Проверьте форму и размеры объекта {i+1}.')
+        if kind=='ring' and not 0<2*o['wall']<min(a,b):raise ValueError('Толщина стенки должна быть меньше обоих радиусов.')
+        if min(a,b,h)<3*d or kind=='ring' and o['wall']<2*d:notes.append(f'Объект {i+1} содержит детали менее трёх шагов сетки.')
+        u,v,w=map(math.radians,(o['rx'],o['ry'],o['rz']))
+        C,S=math.cos,math.sin
+        R=np.array([[C(w),-S(w),0],[S(w),C(w),0],[0,0,1]])@np.array([[C(v),0,S(v)],[0,1,0],[-S(v),0,C(v)]])@np.array([[1,0,0],[0,C(u),-S(u)],[0,S(u),C(u)]])
+        mid=np.array([o['x']+c['px']/2,o['y']+c['py']/2,o['z']])
+        r=np.abs(R)@np.array([a,b,h])/2
+        if np.any(mid-r < -1e-7) or np.any(mid+r>np.array(dims)*d+1e-7):
+            notes.append(f'Объект {i+1} может быть обрезан границей ячейки.')
+        lo=np.clip(np.floor((mid-r)/d),0,dims).astype(int);hi=np.clip(np.ceil((mid+r)/d),0,dims).astype(int)
+        section=tuple(map(slice,lo,hi))
+        xyz=np.ix_(*[(np.arange(l,t)+.5)*d-m for l,t,m in zip(lo,hi,mid)])
+        x,y,z=[sum(k*f for k,f in zip(col,xyz))*2/L for col,L in zip(R.T,(a,b,h))]
+        mask=(z>=-1)&(z<1)
+        if kind=='mesh':
+            import lab
+            mask=lab.mesh(o,xyz,R)
+        elif kind=='polygon':
+            import lab
+            mask &= lab.poly(o,x,y)
+        elif kind in ('box','pyramid'):
+            f=1 if kind=='box' else (1+z)/2
+            mask&=(x>=-f)&(x<f)&(y>=-f)&(y<f)
+        elif kind=='ellipsoid':mask&=x*x+y*y+z*z<=1
+        else:
+            mask&=x*x+y*y<=(((1+z)/2)**2 if kind=='cone' else 1)
+            if kind=='ring':mask&=(x/(1-2*o['wall']/a))**2+(y/(1-2*o['wall']/b))**2>=1
+        if not mask.any():notes.append(f'В объект {i+1} не попал ни один центр ячейки.')
+        if op=='keep':
+            new=np.zeros_like(grid);new[section]=grid[section]*mask;grid=new
+        else:grid[section][mask]=i+1 if op=='add' else 0
+    return grid,notes
+
+def blocks(g,d):
+    """Merge contiguous identical x runs along y and then z."""
+    import numpy as np
+    active={};out=[]
+    for k in range(g.shape[2]+1):
+        rectangles={};lines={}
+        if k<g.shape[2]:
+            plane=g[:,:,k]
+            for j in range(g.shape[1]+1):
+                runs={}
+                if j<g.shape[1]:
+                    line=plane[:,j]
+                    edges=np.r_[0,np.flatnonzero(line[1:]!=line[:-1])+1,len(line)]
+                    for a,b in zip(edges,edges[1:]):
+                        tag=int(line[a])
+                        if tag:
+                            key=(tag,int(a),int(b));runs[key]=lines.pop(key,j)
+                for key,start in lines.items():
+                    rect=(*key,start,j);rectangles[rect]=active.pop(rect,k)
+                lines=runs
+        for (tag,a,b,l,m),start in active.items():
+            out.append([tag-1,((a+b)-g.shape[0])*d/2,((l+m)-g.shape[1])*d/2,(start+k)*d/2,(b-a)*d,(m-l)*d,(k-start)*d])
+        if len(out)>60000:raise ValueError('Более 60 000 блоков после разбиения. Укрупните шаг или упростите сцену.')
+        active=rectangles
+    return out
+
+def preview(c):
+    g,notes=solid(c)
+    return dict(blocks=blocks(g,c['dx']),warnings=notes,filled=int((g!=0).sum()))
+
+def geometry(mp,s,i,z):
+    result=[];cache={}
+    for j,x,y,t,a,b,h in s['bricks']:
+        if j not in cache:cache[j]=solver._medium(mp,*s['media'][j][i],1000/s['wavelengths'][i])
+        result.append(mp.Block(material=cache[j],center=mp.Vector3(x/1000,y/1000,z+t/1000),
+            size=mp.Vector3(a/1000,b/1000,h/1000)))
+    return result
+
+def prepare(c,ws,notes,cache,case=1):
+    from optics import sample,ri
+    s=proxy(c,ws);v=preview(c)
+    notes.extend(v['warnings'])
+    if not v['filled']:notes.append(f'Вариант {case} пуст. Рассчитывается воздух.')
+    media={};s.update(bricks=v['blocks'],media=media,illum=c)
+    for j in sorted({b[0] for b in s['bricks']}):
+        obj=c['objects'][j];key=obj.get('mat')
+        if not key:
+            nk=sample(dict(id='constant',n=obj['n'],k=obj['k']),ws)
+        else:
+            if key not in cache:
+                if not key.startswith(('ec:','user:')) and not ri.details(key)['has_k']:notes.append(key+' — нет k, принято k = 0')
+                cache[key]=sample(c.get('custom',{}).get(key,{'id':key}),ws)
+            nk=cache[key]
+        media[j]=nk
+    nmax=max([1]+[math.hypot(*p) for arr in media.values() for p in arr])
+    if any(k>0 for arr in media.values() for _,k in arr):notes.append('Потери заданы на отдельных частотах. Проверьте сходимость A.')
+    s['layers'][0].update(nk=[[nmax,0]]*len(ws),shape='film')
+    notes.extend(solver.validate(s))
+    return s
+
+def gpu(c,ws):
+    estimate(dict(wavelengths=ws),c)
+    if c['axes'] or c.get('lab',{}).get('kind') not in (None,'field') or any(direction(c,w)['theta'] or direction(c,w)['phi'] for w in ws):
+        raise ValueError('GPU поддерживает спектр и карту поля одной сцены при θ = φ = 0. Для других задач выберите CPU.')
+    notes=['GPU · ступенчатые границы на сетке CAD. Проверьте сходимость при уменьшении шага.']
+    s=prepare(c,ws,notes,{})
+    s.pop('illum')
+    s.update(pol='Ey' if c['pol']=='s' else 'Ex',capture=bool(c.get('lab')),intensity=c.get('lab',{}).get('I',1))
+    return s,notes
+
+def solve(spec,opts,report):
+    import lab
+    if opts.get('lab',{}).get('kind')=='inverse':return lab.inverse(spec,opts,report)
+
+    import meep as mp
+    from optics import sample,ri
+    mp.verbosity(0)
+    ws=spec['wavelengths'];estimate(spec,opts)
+    total=math.prod(a['count'] for a in opts.get('axes',[]))*len(ws)
+    rows=[];notes=[];cache={}
+    for case,(c,values) in enumerate(frames(opts),1):
+        s=prepare(c,ws,notes,cache,case)
+        if opts.get('lab'):s['capture']=True
+        for i,w in enumerate(ws):
+            direction0=direction(c,w)
+            def update(_,phase,t):
+                report(100*(len(rows)+(phase+t)/2)/total,f'Вариант {case} · {w:g} нм · '+('Структура' if phase else 'Нормировка'))
+            row,warns=solver._point(mp,s,i,update)
+            notes.extend(warns)
+            rows.append(dict(**row,**{k:direction0[k] for k in ('theta','phi','kx','ky')},case=case,values=values))
+            report(len(rows)*100/total,f'Готово {len(rows)} из {total}',rows[-1])
+    result=dict(rows=rows,warnings=list(dict.fromkeys(notes)))
+    if opts.get('lab'):result['analysis']=lab.finish(s,rows[0],result['warnings'])
+    return result

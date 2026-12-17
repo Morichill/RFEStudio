@@ -1,0 +1,130 @@
+import {dialog,esc,table,csv,toast,download} from './common.js'
+const $=id=>document.getElementById('lab'+id),fmt=x=>Number(x.toPrecision(5)).toString()
+export function controls(c,index,run){
+ const a=c.study35||{},o=c.objects[index],field=(key,title,value)=>`<label>${title}<input type="number" step="any" id="lab${key}" value="${esc(a[key]??value)}"></label>`
+ dialog('Анализ 3D · '+c.lo+' нм',`<p>Используется первая длина волны. Оси серии временно отключены.</p>
+ <select id="labMode"><option value="field">Ближнее поле и дифракция · CPU / GPU</option><option value="heat">Поле и нагрев · CPU</option><option value="charge">Поле, нагрев и p–n-переход · CPU</option><option value="inverse">Обратное проектирование · CPU</option></select>
+ <section id="labPhysical"><div class="labGrid">${field('I','Облучённость по лучу, Вт/м²',1000)}</div>
+ <div id="labHeat"><p>Стационарная теплопроводность однородной среды. Верх изолирован, снизу термостат. Сгущение тепловой сетки по габаритам выбранного объекта до поворота.</p>
+ <div class="labGrid">${field('K','κ, Вт/(м·К)',1.4)}${field('T0','Термостат, К',300)}<label>Сетка тепла<select id="labfactor"><option>1</option>${o?'<option>2</option><option>3</option>':''}</select></label></div></div>
+ <div id="labCharge"><p>Односторонняя связь. Эквивалентный 1D-переход по всей глубине с равными p- и n-областями. G усредняется по XY, температура по объёму. Подвижность в см²/(В·с).</p>
+ <div class="labGrid">${field('yield','Квантовый выход',1)}${field('NA','Nₐ, см⁻³',1e16)}${field('ND','Nᴅ, см⁻³',1e16)}${field('ni','nᵢ, см⁻³',1e10)}${field('eps','εᵣ',11.7)}${field('tau','τ SRH, нс',1000)}${field('mn','μₙ',1350)}${field('mp','μₚ',450)}</div></div></section>
+ <div id="labInv"><p>Поиск по одному параметру · ${esc(o?.name||'выберите объект')}. Каждый кандидат проверяется в Meep. Размеры задаются в нм, угол в градусах.</p>
+ <div class="labGrid"><label>Параметр<select id="labkey">${['a','b','h','x','y','z','rz'].map((k,i)=>`<option value="${k}">${['Размер X','Размер Y','Высота','Центр X','Центр Y','Центр Z','Поворот Z'][i]}</option>`).join('')}</select></label><label>Метрика<select id="labmetric"><option>T</option><option>R</option><option>A</option></select></label>${field('target','Цель, доля',1)}${field('lo','От',o?.a/2||20)}${field('hi','До',o?.a*1.5||120)}${field('budget','Вариантов · 3–40',5)}</div></div>
+ <p class="hint">Для WebGPU нужны θ = φ = 0°, λ больше обоих периодов и n² − k² ≥ 1. Карты до 120 000 ячеек. Экспортируйте их перед изменением сцены или закрытием программы.</p>
+ <button class="primary" id="labGo">Запустить анализ</button>`,675)
+ for(const key of ['factor','key','metric'])if(a[key]!=null&&[...$(key).options].some(o=>o.value==a[key]))$(key).value=a[key]
+ $('Mode').value=a.kind||'field'
+ $('Mode').onchange=()=>{let m=$('Mode').value;$('Inv').hidden=m!=='inverse';$('Physical').hidden=m==='inverse';$('Heat').hidden=m==='field';$('Charge').hidden=m!=='charge'}
+ $('Mode').onchange()
+ $('Go').onclick=()=>{
+  const opt={index,kind:$('Mode').value,key:$('key').value,metric:$('metric').value,factor:+$('factor').value}
+  for(let el of document.querySelectorAll('#dialog input[type=number]')){if(!el.value&&el.offsetWidth){toast('Заполните все поля');return}opt[el.id.slice(3)]=+el.value}
+  c.study35=opt;document.getElementById('dialog').close();run(opt)
+ }
+}
+export function display(c,a,apply){
+ if(a.history){
+  dialog('Обратное проектирование · '+a.metric,`<p>Лучший вариант · ${esc(a.key)} = ${fmt(a.best)}</p>${table(['Параметр',a.metric,'Ошибка'],a.history.map(r=>r.map(fmt)))}<div class="row"><button id="labSave">CSV</button><button class="primary" id="labApply">Применить к сцене</button></div>`)
+  $('Save').onclick=()=>csv('design',[a.key,a.metric,'error'],a.history)
+  $('Apply').onclick=()=>{document.getElementById('dialog').close();apply(a)}
+  return
+ }
+ const labels={F:'|E|² / |E₀|²',Q:'Поглощённая мощность, Вт/м³',T:'Температура, К',Ex:'|Eₓ| / |E₀|',Ey:'|Eᵧ| / |E₀|',Ez:'|E𝓏| / |E₀|',φx:'Фаза Eₓ, рад',φy:'Фаза Eᵧ, рад',φz:'Фаза E𝓏, рад'}
+ const headers=['m','n','θ, °','φ, °','R','T']
+ dialog('Карты поля · '+c.lo+' нм',`<div class="row labFlex"><select id="labMap">${Object.keys(a.maps).map(k=>`<option value="${k}">${labels[k]}</option>`).join('')}</select><select id="labPlane"><option>XY</option><option>XZ</option><option>YZ</option></select><input id="labSlice" type="range" min="0"><b id="labCoord"></b><button id="labSave">CSV среза</button><button id="labPNG">PNG</button><button id="labVTK">VTK · объём</button></div>
+ <canvas id="labCanvas" width="1000" height="460"></canvas><div id="labRead">Наведите курсор на карту для измерения</div>
+ <p>Поглощение по объёму · ${fmt(a.volumeA)}${a.mean!=null?'　Средняя T · '+fmt(a.mean)+' К　Теплоотвод · '+fmt(a.sink)+' Вт':''}</p>
+ ${a.iv?`<details open><summary>Перенос заряда · Jsc = ${fmt(a.jsc)} А/см² · Jген = ${fmt(a.jgen)} А/см²</summary>${table(['U, В','J, А/см²'],a.iv.map(r=>[fmt(r.V),fmt(r.J)]))}<button id="labGen">G(z) · CSV</button></details>`:''}
+ <details open><summary>Дальнее поле · распространяющиеся порядки в воздухе</summary><div class="row"><canvas width="270" height="240" id="labFar"></canvas><div style="overflow:auto;max-height:230px">${table(headers,a.orders.map(r=>r.map(fmt)))}<button id="labOrders">CSV порядков</button></div></div></details>`,850)
+ if(a.G)$('Gen').onclick=()=>csv('G',['z_nm','G_cm-3_s-1'],a.G.map((v,i)=>[(i+.5)*c.dx,v]))
+ $('Orders').onclick=()=>csv('orders',headers,a.orders)
+ const far=$('Far').getContext('2d')
+ for(const r of [45,90]){far.strokeStyle='#bccddd';far.beginPath();far.arc(135,107,r,0,7);far.stroke()}
+ for(const [m,n,t,p,R,T] of a.orders){
+  let r=90*Math.sin(t*Math.PI/180),x=135+r*Math.cos(p*Math.PI/180),y=107-r*Math.sin(p*Math.PI/180)
+  for(const [v,col,start] of [[R,'#ec8051',Math.PI],[T,'#008d94',0]]){
+   far.beginPath();far.moveTo(x,y);far.arc(x,y,16*Math.sqrt(v),start,start+Math.PI);far.fillStyle=col;far.fill()
+  }
+  far.fillStyle='#153951';far.fillText(m+','+n,x+6,y-9)
+ }
+ far.fillText('sin θ · сверху R, снизу T · площадь ∝ мощности',14,230)
+ const canvas=$('Canvas'),g=canvas.getContext('2d'),sl=$('Slice')
+ const pos=[c.px,c.py,c.depth].map((s,i)=>Array.from({length:Math.round(s/c.dx)},(_,j)=>(j+.5)*c.dx-(i<2?s/2:0)))
+ const axes='XYZ',palette=[[19,24,71],[41,76,151],[20,163,178],[100,211,162],[255,227,111],[254,112,64]]
+ function draw(reset){
+  let k=$('Map').value,coords=k==='T'?a.pos:pos,[u,v]=[...$('Plane').value].map(t=>axes.indexOf(t)),w=3-u-v
+  sl.max=coords[w].length-1;if(reset===true)sl.value=Math.floor(sl.max/2)
+  const point=[];point[w]=+sl.value
+  $('Coord').textContent=axes[w]+' = '+fmt(coords[w][point[w]])+' нм'
+  const value=(i,j)=>{point[u]=i;point[v]=j;return a.maps[k][(point[0]*coords[1].length+point[1])*coords[2].length+point[2]]}
+  const sizes=[c.px,c.py,c.depth],scale=Math.min(715/sizes[u],355/sizes[v]),W=scale*sizes[u],H=scale*sizes[v],l=420-W/2,t=218-H/2
+  let low=Infinity,high=-Infinity,rows=[]
+  const each=fn=>coords[u].forEach((x,i)=>coords[v].forEach((y,j)=>fn(x,y,i,j,value(i,j))))
+  each((x,y,i,j,z)=>{low=Math.min(low,z);high=Math.max(high,z);rows.push([x,y,coords[w][point[w]],z])})
+  function color(f){let m=Math.min(4,Math.floor(5*f));return 'rgb('+palette[m].map((a,i)=>Math.round(a+(palette[m+1][i]-a)*(5*f-m))).join(',')+')'}
+  g.fillStyle='#101e32';g.fillRect(0,0,1000,460)
+  const bounds=coords.map((p,i)=>{let b=[i<2?-sizes[i]/2:0];for(let x of p)b.push(2*x-b.at(-1));return b.map(x=>(x-b[0])*scale)})
+  const X=bounds[u],Y=bounds[v]
+  each((x,y,i,j,z)=>{g.fillStyle=color(high>low?(z-low)/(high-low):.5);g.fillRect(l+X[i],t+H-Y[j+1],X[i+1]-X[i]+.5,Y[j+1]-Y[j]+.5)})
+  for(let i=0;i<320;i++){g.fillStyle=color(i/319);g.fillRect(808,375-i,21,2)}
+  g.fillStyle='white';g.font='17px sans-serif'
+  for(let i=0;i<=4;i++)g.fillText(fmt(low+(high-low)*i/4),843,380-80*i)
+  g.fillText(labels[k]+'    ·    '+$('Coord').textContent,65,26)
+  g.fillText(axes[u]+'  ['+fmt(coords[u][0])+', '+fmt(coords[u].at(-1))+'] нм',330,431)
+  g.save();g.translate(30,300);g.rotate(-Math.PI/2);g.fillText(axes[v]+'  ['+fmt(coords[v][0])+', '+fmt(coords[v].at(-1))+'] нм',0,0);g.restore()
+  canvas.onmousemove=e=>{
+   let x=e.offsetX*1000/canvas.clientWidth-l,y=H+t-e.offsetY*460/canvas.clientHeight
+   let i=X.findIndex(a=>a>x)-1,j=Y.findIndex(a=>a>y)-1
+   if(i>=0&&j>=0)$('Read').textContent=axes[u]+' '+fmt(coords[u][i])+' нм　'+axes[v]+' '+fmt(coords[v][j])+' нм　'+labels[k]+' = '+fmt(value(i,j))
+  }
+  $('Save').onclick=()=>csv('RFE-'+k,[axes[u]+'_nm',axes[v]+'_nm',axes[w]+'_nm',labels[k]],rows)
+ }
+ $('VTK').onclick=()=>{
+  const thermal=$('Map').value==='T',xyz=thermal?a.pos:pos,[nx,ny,nz]=xyz.map(p=>p.length)
+  const out=['# vtk DataFile Version 3.0','RFE Studio 3.5 / nm / '+c.lo+' nm','ASCII','DATASET RECTILINEAR_GRID','DIMENSIONS '+[nx,ny,nz].join(' ')]
+  xyz.forEach((v,i)=>out.push(axes[i]+'_COORDINATES '+v.length+' double',v.join(' ')))
+  out.push('POINT_DATA '+nx*ny*nz)
+  for(const [k,map] of Object.entries(a.maps)){
+   if((k==='T')!==thermal)continue
+   const name=({F:'E2_normalized',Q:'Q_W_m3',T:'T_K'})[k]||k.replace('φ','phase_rad_')
+   out.push('SCALARS '+name+' double 1','LOOKUP_TABLE default')
+   for(let z=0;z<nz;z++)for(let y=0;y<ny;y++){
+    let line=[]
+    for(let x=0;x<nx;x++)line.push(map[(x*ny+y)*nz+z])
+    out.push(line.join(' '))
+   }
+  }
+  download(thermal?'RFE-thermal.vtk':'RFE-field.vtk',out.join('\n')+'\n','application/octet-stream')
+ }
+ $('PNG').onclick=()=>{let el=document.createElement('a');el.href=canvas.toDataURL();el.download='RFE-'+$('Map').value+'.png';el.click()}
+ $('Map').onchange=$('Plane').onchange=()=>draw(true);sl.oninput=()=>draw(false);draw(true)
+}
+
+export function importCAD(c,add){
+ dialog('Импорт геометрии',`<p>STL и STEP · замкнутое тело. GDSII · плоские полигоны BOUNDARY одного слоя. Все части объединяются в один объект и центрируются в ячейке.</p>
+ <input id="labFile" type="file" accept=".stl,.step,.stp,.gds,.gdsii">
+ <div class="labGrid"><label>Слой GDSII<input id="labLayer" type="number" value="0"></label><label>Толщина GDSII, нм<input id="labHeight" type="number" value="${c.dx*3}"></label><label>нм на единицу STL<input id="labScale" type="number" value="1"></label></div>
+ <label><input id="labFit" type="checkbox" checked> Масштабировать до 90 % ячейки</label><p class="hint">Снимите отметку для импорта в исходном масштабе. Для STEP единицы берутся из файла. Проверьте габариты после импорта.</p><p id="labMsg"></p><button id="labImport" class="primary">Добавить в сцену</button>`)
+ $('Import').onclick=async()=>{
+  let file=$('File').files[0],message=$('Msg'),button=$('Import')
+  if(!file||file.size>32*1024**2){message.textContent='Выберите файл до 32 МиБ';return}
+  button.disabled=true;message.textContent='Чтение геометрии…'
+  const worker=new Worker('./cadWorker.js')
+  const fail=text=>{worker.terminate();message.textContent=text;button.disabled=false}
+  worker.onerror=e=>fail(e.message)
+  worker.onmessage=({data:{error,obj,dims}})=>{
+   worker.terminate()
+   if(!message.isConnected||!document.getElementById('dialog').open)return
+   if(error)return fail(error)
+   let [a,b,h]=dims.map(x=>x*(ext==='stl'?+$('Scale').value:1))
+   let s=$('Fit').checked?.9*Math.min(c.px/a,c.py/b,h?c.depth/h:Infinity):1
+   h=h?h*s:+$('Height').value
+   if(!(s>0&&h>0&&a>0&&b>0))return fail('Проверьте размеры')
+   document.getElementById('dialog').close()
+   add({...obj,name:file.name.slice(0,80),a:a*s,b:b*s,h,z:c.depth/2})
+  }
+  const ext=file.name.split('.').pop().toLowerCase(),buf=await file.arrayBuffer()
+  worker.postMessage({buf,layer:+$('Layer').value,ext},[buf])
+ }
+}

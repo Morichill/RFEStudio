@@ -1,0 +1,263 @@
+"""Admission control for RFE Studio. All capacities are bytes, not pages."""
+import json, math, os, shutil, tempfile, time, threading, uuid
+from pathlib import Path
+import solver, studies
+
+MiB=2**20
+RAM_FLOOR=256*MiB
+DISK_FLOOR=256*MiB
+CPU={'qfet','rtd','quantum-stack','run','selftest','laser','charge','inverse','impedance','transport','doping','pin'}
+LOCAL={'ec','ec-grid','glazing','calibration'}
+def _count(v,low=1,high=10**8):
+    if type(v) not in (int,float) or not math.isfinite(v) or not low<=v<=high or int(v)!=v:
+        raise ValueError('Некорректный объём расчёта. Проверьте числа точек и размеры сетки.')
+    return int(v)
+
+def grid(p):
+    for k in ('dx','pad','r','t','pml'):
+        solver._number(p[k],k)
+    for l in p['layers']:solver._number(l['thickness'],'Толщина слоя')
+    z=solver._cells_z(p)
+    xy=[1,1]
+    if solver._periodic(p):
+        for j,k in enumerate(('px','py')):
+            xy[j]=max(1,math.ceil(solver._number(p[k],k)/p['dx']-1e-10))
+    return [*xy,z]
+
+def estimate(kind,d,nbytes=0):
+    """Cold-start envelope. Retain the full cell count, even with mirror planes."""
+    nbytes=_count(nbytes,0,96*MiB)
+    ram=192*MiB+8*nbytes
+    disk=16*MiB+2*nbytes
+    label=kind
+    shape=None
+    gpu=0
+    limits=[]
+    if kind in studies.LABELS:
+        # A refinement or search is admitted at the largest requested mesh.
+        upper,pixels=studies.envelope(kind,d['project'],d.get('options',{}))
+        bound=estimate('run',{'project':upper},nbytes)
+        bound.update(kind=kind, label=studies.LABELS[kind]+' · '+bound['label'])
+        if kind=='volume':
+            # Complex Bloch fields and temporary CSG arrays.
+            bound['ram']+=math.prod(bound['shape'])*950+96*MiB
+            bound['disk']+=32*MiB
+            if d.get('options',{}).get('lab'):
+                bound['ram']+=320*MiB
+                bound['disk']+=96*MiB
+        if kind=='adaptive':bound['label']='Локальная сетка МКЭ · CPU · сравнение с TMM'
+        bound['ram']+=112*MiB+pixels*2500
+        bound['disk']+=24*MiB+pixels*900
+        return bound
+    if kind in ('run','gpu'):
+        p=d['project']
+        if p['mode'] not in ('meep','tmm'):raise ValueError('Неизвестный решатель оптики.')
+        n=_count(len(p['wavelengths']),1,5001)
+        if kind=='gpu' and d.get('cad'):
+            import volume
+            c=d['cad']
+            volume.estimate(p,c)
+            ram+=128*MiB+math.prod(volume.bounds(c))*240
+            if c.get('lab'):ram+=192*MiB
+        layers=_count(len(p['layers']),1,100)
+        ram+=n*(layers*424+2400)
+        disk+=n*(layers*240+4096)
+        if p['mode']=='tmm':
+            label='TMM'
+            if solver._periodic(p):limits.append('TMM требует сплошных плоских слоёв.')
+        else:
+            shape=grid(p)
+            is3d=solver._periodic(p)
+            label='FDTD 3D' if is3d else 'FDTD 1D'
+            cells=math.prod(shape)
+            if any(l.get('incoherent') for l in p['layers']):
+                limits.append('Для FDTD отключите усреднение фазы.')
+            if kind=='run':
+                # 8 byte fields, both field sets, conductivities, dispersive
+                # polarizations, material arrays, temporary buffers and PML.
+                # Time steps and wavelengths are streamed, DFTs exist on two faces.
+                x,y,z=shape
+                ram+=256*MiB+cells*(640+96*layers)+x*y*(512+math.ceil(p['pml']/p['dx'])*512)
+                if cells>10_000_000 or solver._depth(p)/p['dx']>150000:
+                    limits.append('Превышен предел Meep для этой сборки. Увеличьте шаг сетки или используйте TMM для плёнок.')
+            else:
+                dx=p['dx']
+                z=2*math.ceil(p['pml']/dx)+3*math.ceil(p['pad']/dx)+math.ceil(solver._depth(p)/dx)+sum(math.floor(p[k]/dx+.5) for k in ('r','t'))+1
+                shape[2]=z
+                cells=math.prod(shape)
+                if is3d:
+                    if cells>1_000_000:limits.append('Превышен предел WebGPU 3D в миллион ячеек. Увеличьте шаг или выберите Meep.')
+                    if min(p['wavelengths'])<=max(p['px'],p['py']):limits.append('Для WebGPU 3D требуется λ больше обоих периодов. Выберите Meep для высших порядков.')
+                    if p['pml']<8*dx:limits.append('Для 3D нужен поглотитель толщиной от восьми шагов сетки.')
+                    ram+=cells*160
+                    gpu=32*MiB+math.ceil((64*(cells+z)+64*(shape[0]*shape[1]+1)+64)*1.35)
+                else:
+                    if z>32768:limits.append('Превышен предел WebGPU 1D в 32 768 узлов. Выберите TMM или Meep.')
+                    batch=min(32,n,max(1,131072//z))
+                    ram+=cells*batch*48
+                    gpu=32*MiB+math.ceil((32+batch*(144+40*z))*1.35)
+        if kind=='gpu':
+            gpu=max(gpu,32*MiB+n*(layers*24+128))
+            largest=_count(d.get('bytes',0),0,2**44)
+            gpu=max(gpu,32*MiB+math.ceil(largest*1.35))
+            # Include upload/staging and UMA allocations in system RAM.
+            ram+=gpu
+        label=('WebGPU ' if kind=='gpu' else 'CPU ')+label
+    elif kind=='selftest':
+        ram+=512*MiB;disk+=128*MiB;label='Самопроверка'
+    elif kind=='laser':
+        label='Пучок' if d.get('preview') else 'Лазер'
+        if not d.get('preview'):
+            m=_count(d.get('laser',{}).get('mesh',1),1,2)
+            ram+=(112+44*m+len(d['project']['layers'])*2)*MiB
+            disk+=12*MiB
+    elif kind=='inverse':
+        ram+=96*MiB+_count(len(d['rows']),2,5001)*24576;label='Обратная задача'
+    elif kind=='impedance':
+        label='Импеданс';ram+=_count(d.get('count',101))*1536
+    elif kind=='charge':
+        label='Перенос заряда'
+        ram+=96*MiB+_count(d.get('nodes',301))*16384+_count(d.get('count',31))*2048
+    elif kind=='rtd':
+        label='Двухбарьерная структура'
+        ram+=180*MiB+_count(d.get('count',161))*_count(d.get('points',801))*280
+        disk+=8*MiB
+    elif kind=='qfet':
+        label='Баллистический транзистор'
+        n=_count(d.get('nodes',161))
+        ram+=180*MiB+n*_count(d.get('energies',320))*512+_count(d.get('count',31))*n*256
+        disk+=8*MiB
+    elif kind=='quantum-stack':
+        label='Перенос AlGaAs в TMM'
+        ram+=96*MiB
+        disk+=8*MiB
+    elif kind=='transport':
+        label='Монте-Карло';ram+=96*MiB+_count(d.get('particles',4096))*8192
+    elif kind=='pin':
+        label='PIN';ram+=64*MiB+(_count(d.get('count',1001))+_count(d.get('steps',501)))*8192
+    elif kind=='doping':
+        label='Легирование';ram+=100*MiB+_count(d.get('count',121))*_count(d.get('cells',200))*400
+    elif kind in LOCAL:
+        label={'ec':'ЭХ-окно','ec-grid':'Карта ЭХ-окна','glazing':'Стеклопакет','calibration':'После лазера'}[kind]
+        ram+=_count(d.get('points',1))*512
+    else: raise ValueError('Неизвестная задача.')
+    return dict(kind=kind,label=label,device='GPU' if kind=='gpu' else 'CPU',ram=math.ceil(ram*1.2),
+                disk=math.ceil(disk*1.25),vram=gpu,shape=shape,limits=limits)
+
+def available_linux():
+    try:
+        table={x.split(':')[0]:int(x.split()[1])*1024 for x in Path('/proc/meminfo').read_text().splitlines() if x.startswith(('MemAvailable:','MemTotal:'))}
+        free=table['MemAvailable'];total=table['MemTotal']
+    except (OSError,ValueError,KeyError):
+        page=os.sysconf('SC_PAGE_SIZE')
+        free=os.sysconf('SC_AVPHYS_PAGES')*page
+        total=os.sysconf('SC_PHYS_PAGES')*page
+    if free<0 or total<=0:raise OSError('Не удалось определить доступную ОЗУ.')
+    paths={Path('/sys/fs/cgroup')}
+    try:
+        for line in Path('/proc/self/cgroup').read_text().splitlines():
+            if line.startswith('0::'):
+                p=Path('/sys/fs/cgroup')/line.split('::',1)[1].strip('/')
+                if '..' in p.parts:continue
+                while p.is_relative_to('/sys/fs/cgroup'):
+                    paths.add(p);p=p.parent
+    except OSError:pass
+    for p in paths:
+        for k,r in [('memory.max','memory.current'),('memory/memory.limit_in_bytes','memory/memory.usage_in_bytes')]:
+            try:
+                limit=int((p/k).read_text());used=int((p/r).read_text())
+                total=min(total,limit);free=min(free,max(0,limit-used))
+            except (OSError,ValueError):pass
+    return free,total
+
+def metrics(state):
+    errors=[];notes=[];sources=[]
+    osmem=total=hostmem=hostdisk=commit=0
+    h=None;vol=[]
+    try:osmem,total=available_linux()
+    except Exception:errors.append('Не удалось прочитать объём ОЗУ Linux.')
+    sources.append(osmem)
+    for label,path in [('Временные файлы',tempfile.gettempdir()),('Проекты',str(state))]:
+        try:
+            v=shutil.disk_usage(path)
+            if not os.access(path,os.W_OK):raise OSError()
+            vol.append(dict(name=label,path=path,free=v.free))
+        except OSError:errors.append('Недоступен рабочий диск — '+label+'.')
+    hostpath=os.environ.get('OPTICS_HOST_METRICS')
+    if hostpath or os.environ.get('OPTICS_HOST_REQUIRED')=='1':
+        try:
+            if not hostpath:raise ValueError()
+            h=json.loads(Path(hostpath).read_text('utf-8-sig'))
+            if not isinstance(h,dict) or h.get('version')!=1 or not abs(time.time()-float(h['ts']))<=12:
+                raise ValueError()
+            hostmem=_count(h['ram_available'],0,2**63)
+            hostdisk=_count(h['disk_free'],0,2**63)
+            sources.append(hostmem)
+            if h.get('commit_available') is not None:
+                commit=_count(h['commit_available'],0,2**63);sources.append(commit)
+            vol.append(dict(name='Windows · диск среды',path=str(h.get('disk_path','')),free=hostdisk))
+            notes+=list(h.get('warnings') or [])[:5]
+        except (OSError,KeyError,ValueError,TypeError):
+            h=None
+            errors.append('Нет свежих данных Windows об ОЗУ или диске. Откройте программу через RFEStudio.exe и проверьте часы WSL.')
+    elif 'WSL_DISTRO_NAME' in os.environ or 'microsoft' in os.uname().release.lower():
+        errors.append('Для проверки свободного места на диске Windows запустите программу через RFEStudio.exe.')
+    return dict(ram=min(sources),linux=osmem,total=total,host=h,disks=vol,disk=min((a['free'] for a in vol),default=0),
+                notes=notes,errors=errors,ts=time.time())
+
+def pretty(b):
+    return f'{b/2**30:.2f} ГиБ' if b>=2**30 else f'{b/MiB:.1f} МиБ'
+
+def assess(need,system,others=()):
+    held={k:sum(a[k] for a in others) for k in ('ram','disk','vram')}
+    errors=[*system['errors'],*need['limits']]
+    notes=list(system['notes'])
+    net={}
+    for k,floor,label in [('ram',RAM_FLOOR,'ОЗУ'),('disk',DISK_FLOOR,'места на диске')]:
+        net[k]=max(0,system[k]-held[k]-floor)
+        if net[k]<need[k]:
+            errors.append(f'Недостаточно {label}. Требуется {pretty(need[k])}, доступно с учётом резерва {pretty(net[k])}.')
+    if need['vram']:
+        adapters=(system['host'] or {}).get('gpus') or []
+        # Adapter names may be redacted by Chromium. Only enforce a DXGI
+        # budget where a single discrete adapter is unambiguous.
+        v=adapters[0].get('available_bytes') if len(adapters)==1 and adapters[0].get('is_uma') is False else None
+        if type(v) in (float,int) and v>=0:
+            net['vram']=max(0,int(v)-held['vram'])
+            if net['vram']<need['vram']:notes.append(f'Бюджет DXGI может быть недостаточным. Нужно {pretty(need["vram"])}, доступно {pretty(net["vram"])}.')
+        else:notes.append('Точный бюджет выбранного GPU недоступен. Проверяются лимиты WebGPU и выделение буферов. Общая память учтена в ОЗУ.')
+    return dict(ok=not errors,need=need,available=net,held=held,reserve=dict(ram=RAM_FLOOR,disk=DISK_FLOOR),
+                system=system,errors=errors,notes=notes)
+
+class Blocked(ValueError):
+    def __init__(self,report):
+        self.report=report
+        super().__init__('Расчёт не запущен. '+' '.join(report['errors']))
+
+class Scheduler:
+    """Atomic logical reservations prevent check-then-launch races between tasks."""
+    def __init__(self,state):
+        self.state=state;self.lock=threading.RLock();self.active={}
+    def _sweep(self):
+        for key,(a,stop,proc) in list(self.active.items()):
+            if (stop and stop<time.monotonic()) or (proc and proc.poll() is not None):self.active.pop(key,None)
+    def check(self,need,hold=False,ttl=0):
+        with self.lock:
+            self._sweep()
+            report=assess(need,metrics(self.state),[a[0] for a in self.active.values()])
+            if hold:
+                if not report['ok']:raise Blocked(report)
+                token=uuid.uuid4().hex
+                self.active[token]=(need,time.monotonic()+ttl if ttl else 0,None)
+                return report,token
+            return report
+    def track(self,token,proc):
+        with self.lock:self.active[token]=(self.active[token][0],0,proc)
+    def renew(self,token):
+        with self.lock:
+            self._sweep()
+            if token not in self.active or not self.active[token][1]:raise ValueError('Истёк срок проверки ресурсов.')
+            self.active[token]=(self.active[token][0],time.monotonic()+120,None)
+    def release(self,token):
+        with self.lock:self.active.pop(token,None)
+
