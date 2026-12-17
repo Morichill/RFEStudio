@@ -1,0 +1,70 @@
+{
+  "version": 3,
+  "project": {
+    "name": "TiO₂ · повёрнутый эллипс",
+    "mode": "meep",
+    "lo": 600,
+    "hi": 700,
+    "count": 1,
+    "px": 360,
+    "py": 320,
+    "dx": 10,
+    "r": 200,
+    "t": 200,
+    "pad": 200,
+    "pml": 400,
+    "decay": 36,
+    "pol": "Ex",
+    "layers": [
+      {
+        "name": "TiO₂",
+        "mat": "main/TiO2/Zhukovsky",
+        "shape": "ellipse",
+        "color": "#55caeb",
+        "thickness": 160,
+        "x": 224,
+        "y": 128,
+        "cx": 32,
+        "cy": -18,
+        "angle": 30
+      },
+      {
+        "name": "SiO₂",
+        "mat": "main/SiO2/Malitson",
+        "shape": "film",
+        "color": "#94ded0",
+        "thickness": 120,
+        "x": 180,
+        "y": 120
+      }
+    ]
+  },
+  "materials": {},
+  "groups": [
+    "Мои материалы"
+  ],
+  "ownPhysics": [],
+  "settings": {
+    "nearfield": {
+      "plane": "XZ",
+      "position": -18,
+      "wavelength": 600
+    }
+  },
+  "result": {
+    "rows": [
+      {
+        "wavelength": 600,
+        "R": 0.08169471409177012,
+        "T": 0.9182665729990918,
+        "A": 3.8712909138149953e-05
+      }
+    ],
+    "demo": true,
+    "warnings": [
+      "main/SiO2/Malitson — нет k, принято k = 0"
+    ],
+    "done": true,
+    "meep": "1.29.0"
+  }
+}

@@ -1,0 +1,36 @@
+http://127.0.0.1:8891
+v1 project loaded
+user copy of Si with temperature pair and original reference
+F=0.03, n,k at 532 nm and sigma [532, 1.75, 0.049999999999999996] 5.5
+Si heating retained after other record added
+WO3 activation energy retained
+trilayer 532 нм
+Прохождение
+30,67 %
+Отражение
+14,03 %
+Поглощение
+55,3 %
+laser trilayer Максимальная T
+316,958 К
+ΔT = 16,96 К
+Время пика
+36 нс
+От начала расчёта
+Поглощение A
+55,3 %
+R 14,03 % · T 30,67 %
+A при нагреве
+55,3 %
+R 14,03 % · T 30,67 %
+Температура, К
+Во времени
+По глубине
+CSV
+36 нс
+Поверхность
+311,2924 К
+Максимум
+316,9585 К
+Поверхность при r = 0,5291 
+1100 desktop fit 1100

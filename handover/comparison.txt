@@ -1,0 +1,6 @@
+RFEStudio_3.5_Setup_x64.exe 3def5c1ec4eb7835196411bf4e21c33c6c0464633256ed6dcca9f71e0064fe78
+build/RFEStudio_3.5_Setup_x64.exe 27a17346745bbbf7a2d50724cd2bcf9fae066ef300e5644c6fea1c86f1611b35
+Original: 229 Rebuilt: 229 different files: []
+RFEStudio_3.5_Setup_ARM64.exe 41300db38e05e97fcb25a7e17a950a0adfc97ad3864a2ff36ec60bf8d6d8663d
+build/RFEStudio_3.5_Setup_ARM64.exe 0833e5b6d56a975c2f3c6251c5de7f2450e1c37bbd79e9ebf173749aa2cb9e6e
+Original: 231 Rebuilt: 231 different files: []

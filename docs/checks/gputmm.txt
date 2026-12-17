@@ -1,0 +1,25 @@
+Chromium 131.0.6778.0 adapter ['google', 'swiftshader', '', None]
+air                     wavelengths     1  max error 0  WebGPU   200.30 ms
+quarter_wave            wavelengths     1  max error 1.7881e-07  WebGPU     1.20 ms
+absorbing_film          wavelengths   201  max error 2.5785e-07  WebGPU     4.80 ms
+metal                   wavelengths   201  max error 2.4547e-07  WebGPU     2.40 ms
+opaque                  wavelengths   201  max error 2.1874e-08  WebGPU     1.40 ms
+plate_coherent          wavelengths   201  max error 1.7881e-07  WebGPU     1.20 ms
+plate_averaged          wavelengths   201  max error 1.1921e-07  WebGPU     1.30 ms
+two_pane                wavelengths   201  max error 8.4108e-07  WebGPU     1.90 ms
+ec_window               wavelengths   201  max error 4.9473e-07  WebGPU     7.30 ms
+mixed_ends              wavelengths   201  max error 4.623e-07  WebGPU     3.50 ms
+real_semiconductor      wavelengths   201  max error 1.7004e-07  WebGPU     4.90 ms
+coherent_2              wavelengths   201  max error 4.9207e-07  WebGPU     1.40 ms
+mixed_2                 wavelengths   201  max error 3.3342e-07  WebGPU     2.40 ms
+coherent_5              wavelengths   201  max error 4.7566e-07  WebGPU     3.70 ms
+mixed_5                 wavelengths   201  max error 6.7283e-07  WebGPU     2.60 ms
+coherent_17             wavelengths   201  max error 1.3485e-06  WebGPU     6.10 ms
+mixed_17                wavelengths   201  max error 1.2723e-06  WebGPU     7.20 ms
+coherent_100            wavelengths   201  max error 1.1827e-06  WebGPU    36.10 ms
+mixed_100               wavelengths   201  max error 7.7086e-07  WebGPU    24.20 ms
+bragg_20                wavelengths   201  max error 4.5088e-06  WebGPU     4.90 ms
+full_5001               wavelengths  5001  max error 5.4102e-07  WebGPU    65.60 ms
+Ill-conditioned cavity correctly rejected
+Validation, cancellation, concurrent calls OK
+8621 wavelengths. Peak absolute discrepancy 4.5088e-06

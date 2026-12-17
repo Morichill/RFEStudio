@@ -1,0 +1,57 @@
+{
+  "version": 2,
+  "project": {
+    "name": "Электроны в n-Si · вкладка «Транспорт»",
+    "mode": "tmm",
+    "lo": 350,
+    "hi": 1150,
+    "count": 161,
+    "px": 360,
+    "py": 360,
+    "dx": 5,
+    "r": 210,
+    "t": 210,
+    "pad": 300,
+    "pml": 500,
+    "decay": 120,
+    "pol": "Ex",
+    "layers": [
+      {
+        "name": "Si · 10 мкм",
+        "physics": "si",
+        "mat": "main/Si/Green-2008",
+        "thickness": 10000,
+        "x": 180,
+        "y": 180,
+        "color": "#70cce3",
+        "shape": "film"
+      }
+    ]
+  },
+  "settings": {
+    "transport": {
+      "model": "borzdov",
+      "axis": "density",
+      "field": 700,
+      "temp": 300,
+      "density": 1e+17,
+      "low": 1000000000000000.0,
+      "high": 1e+18,
+      "count": 25,
+      "particles": 16384,
+      "seed": 42,
+      "probe": 10,
+      "mu300": 1400,
+      "power": 2.3,
+      "eps": 11.7,
+      "mass": 0.36,
+      "alpha": 0.5
+    }
+  },
+  "materials": {},
+  "result": null,
+  "ownPhysics": [],
+  "groups": [
+    "Мои материалы"
+  ]
+}

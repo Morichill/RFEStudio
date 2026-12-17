@@ -1,0 +1,215 @@
+Optics Studio 3.2 · Debian AArch64 · QEMU user-mode · 153 успешные проверки
+Проверки проведены сериями. В тесте test_islands восемь независимых
+расчётов распределены по четырём процессам. Проверку результатов
+выполняет штатный тест. Запуск на физическом ПК под Windows ARM64
+в эту проверку не входит.
+
+test_bulk_selection (test_adaptive.AdaptiveChecks.test_bulk_selection) ... ok
+test_bundled_example (test_adaptive.AdaptiveChecks.test_bundled_example) ... ok
+test_interfaces_history_and_progress (test_adaptive.AdaptiveChecks.test_interfaces_history_and_progress) ... ok
+test_limit_no_replacement_with_tmm (test_adaptive.AdaptiveChecks.test_limit_no_replacement_with_tmm) ... ok
+test_local_refinement_at_absorbing_surface (test_adaptive.AdaptiveChecks.test_local_refinement_at_absorbing_surface) ... ok
+test_lossy_slab_field_and_integral (test_adaptive.AdaptiveChecks.test_lossy_slab_field_and_integral) ... ok
+test_project_lookup (test_adaptive.AdaptiveChecks.test_project_lookup) ... ok
+test_quarter_wave_glass (test_adaptive.AdaptiveChecks.test_quarter_wave_glass) ... ok
+test_reject_unsupported_data (test_adaptive.AdaptiveChecks.test_reject_unsupported_data) ... ok
+test_size_cap (test_adaptive.AdaptiveChecks.test_size_cap) ... ok
+test_unit_incidence_and_phase (test_adaptive.AdaptiveChecks.test_unit_incidence_and_phase) ... ok
+test_all_modules_block_before_invoke (test_capacity.Capacity.test_all_modules_block_before_invoke) ... ok
+test_bad_inputs (test_capacity.Capacity.test_bad_inputs) ... ok
+test_cells_and_spectra (test_capacity.Capacity.test_cells_and_spectra) ... ok
+test_concurrent_reservations (test_capacity.Capacity.test_concurrent_reservations) ... ok
+test_error_releases_lease (test_capacity.Capacity.test_error_releases_lease) ... ok
+test_local_reservations_and_cleanup (test_capacity.Capacity.test_local_reservations_and_cleanup) ... ok
+test_no_ram_no_disk (test_capacity.Capacity.test_no_ram_no_disk) ... ok
+test_ram_disk_os_minimum_and_stale (test_capacity.Capacity.test_ram_disk_os_minimum_and_stale) ... ok
+test_vram_and_uma (test_capacity.Capacity.test_vram_and_uma) ... ok
+test_drude (test_charge.TransportChecks.test_drude) ... ok
+test_equilibrium (test_charge.TransportChecks.test_equilibrium) ... ok
+test_generation_normalization (test_charge.TransportChecks.test_generation_normalization) ... ok
+test_illuminated_pin (test_charge.TransportChecks.test_illuminated_pin) ... ok
+test_invalid_inputs (test_charge.TransportChecks.test_invalid_inputs) ... ok
+test_mesh_convergence (test_charge.TransportChecks.test_mesh_convergence) ... ok
+test_uniform_ohmic (test_charge.TransportChecks.test_uniform_ohmic) ... ok
+test_aggregate (test_design.DesignTests.test_aggregate) ... ok
+test_cancel_and_bounds (test_design.DesignTests.test_cancel_and_bounds) ... ok
+test_estimate_before_nk (test_design.DesignTests.test_estimate_before_nk) ... ok
+test_lossy_agreement (test_design.DesignTests.test_lossy_agreement) ... ok
+test_multi_and_match (test_design.DesignTests.test_multi_and_match) ... ok
+test_quarter_wave (test_design.DesignTests.test_quarter_wave) ... ok
+test_rotated_bounds (test_design.DesignTests.test_rotated_bounds) ... ok
+test_meep_1d (test_design.MeepDesignTests.test_meep_1d) ... ok
+test_meep_3d (test_design.MeepDesignTests.test_meep_3d) ... ok
+
+
+test_cancel (test_refine.RefineTests.test_cancel) ... ok
+test_confirmation_resets_and_stops_early (test_refine.RefineTests.test_confirmation_resets_and_stops_early) ... ok
+test_invalid_flux_not_converged (test_refine.RefineTests.test_invalid_flux_not_converged) ... ok
+test_limits (test_refine.RefineTests.test_limits) ... ok
+test_nonconvergence (test_refine.RefineTests.test_nonconvergence) ... ok
+test_periodic_alignment (test_refine.RefineTests.test_periodic_alignment) ... ok
+test_preflight_raw_plan (test_refine.RefineTests.test_preflight_raw_plan) ... ok
+test_real_meep_matches_slab (test_refine.RefineTests.test_real_meep_matches_slab) ... Warning: grid volume is not an integer number of pixels; cell size will be rounded to nearest pixel.
+Warning: grid volume is not an integer number of pixels; cell size will be rounded to nearest pixel.
+ok
+test_worst_absorption_over_all_wavelengths (test_refine.RefineTests.test_worst_absorption_over_all_wavelengths) ... ok
+test_denial_precedes_lookup_and_start (test_studies.StudyAdmission.test_denial_precedes_lookup_and_start) ... ok
+test_example_matches_geometry_and_vector_norm (test_studies.StudyAdmission.test_example_matches_geometry_and_vector_norm) ... ok
+test_largest_grid (test_studies.StudyAdmission.test_largest_grid) ... ok
+test_previous_session_untouched (test_studies.StudyAdmission.test_previous_session_untouched) ... ok
+test_stale_token (test_studies.StudyAdmission.test_stale_token) ... ok
+test_worker_failure_releases (test_studies.StudyAdmission.test_worker_failure_releases) ... ok
+test_custom_source (test_doping.ProfileTests.test_custom_source) ... ok
+test_diffusion_budget (test_doping.ProfileTests.test_diffusion_budget) ... ok
+test_export_agrees_tmm (test_doping.ProfileTests.test_export_agrees_tmm) ... ok
+test_fresnel_and_ellipsometry (test_doping.ProfileTests.test_fresnel_and_ellipsometry) ... ok
+test_gaussian_and_activation (test_doping.ProfileTests.test_gaussian_and_activation) ... ok
+test_import_neumann_and_sheet (test_doping.ProfileTests.test_import_neumann_and_sheet) ... ok
+test_kdb_layers (test_doping.ProfileTests.test_kdb_layers) ... ok
+test_limits (test_doping.ProfileTests.test_limits) ... ok
+test_sheet_conductance_in_reduced_stack (test_doping.ProfileTests.test_sheet_conductance_in_reduced_stack) ... ok
+test_zero_time_and_cap (test_doping.ProfileTests.test_zero_time_and_cap) ... ok
+test_insulator (test_impedance.Impedance.test_insulator) ... ok
+test_reject_island (test_impedance.Impedance.test_reject_island) ... ok
+test_stack (test_impedance.Impedance.test_stack) ... ok
+test_alpha_both_roots (test_inverse.InverseChecks.test_alpha_both_roots) ... ok
+test_ellipsometry (test_inverse.InverseChecks.test_ellipsometry) ... ok
+test_film_free (test_inverse.InverseChecks.test_film_free) ... ok
+test_film_substrate (test_inverse.InverseChecks.test_film_substrate) ... ok
+test_invalid_measurements (test_inverse.InverseChecks.test_invalid_measurements) ... ok
+test_noisy_film (test_inverse.InverseChecks.test_noisy_film) ... ok
+test_regularized_noisy_film (test_inverse.InverseChecks.test_regularized_noisy_film) ... ok
+test_slab (test_inverse.InverseChecks.test_slab) ... ok
+test_slab_no_absorption (test_inverse.InverseChecks.test_slab_no_absorption) ... ok
+test_activated_conduction (test_laser.LaserTests.test_activated_conduction) ... ok
+test_axisymmetric_benchmark (test_laser.LaserTests.test_axisymmetric_benchmark) ... ok
+test_focusing_and_modes (test_laser.LaserTests.test_focusing_and_modes) ... ok
+test_layer_absorption (test_laser.LaserTests.test_layer_absorption) ... ok
+test_outside_range_and_unsupported_geometry (test_laser.LaserTests.test_outside_range_and_unsupported_geometry) ... ok
+test_profiles (test_laser.LaserTests.test_profiles) ... ok
+test_semiconductor (test_laser.LaserTests.test_semiconductor) ... ok
+test_zero_absorption (test_laser.LaserTests.test_zero_absorption) ... ok
+test_air_glass (test_optics.OpticalChecks.test_air_glass) ... ok
+test_catalogue (test_optics.OpticalChecks.test_catalogue) ... ok
+test_interpolation (test_optics.OpticalChecks.test_interpolation) ... ok
+test_windows (test_optics.OpticalChecks.test_windows) ... ok
+test_films (test_physics_data.PhysicalProperties.test_films) ... ok
+test_inventory_and_traceability (test_physics_data.PhysicalProperties.test_inventory_and_traceability) ... ok
+test_semiconductor_units (test_physics_data.PhysicalProperties.test_semiconductor_units) ... ok
+test_thermal_optics (test_physics_data.PhysicalProperties.test_thermal_optics) ... ok
+test_bare_fresnel_and_quarter_wave (test_pin.TestPin.test_bare_fresnel_and_quarter_wave) ... ok
+test_collection_against_quadrature (test_pin.TestPin.test_collection_against_quadrature) ... ok
+test_cv_area_and_linearization (test_pin.TestPin.test_cv_area_and_linearization) ... ok
+test_demo (test_pin.TestPin.test_demo) ... ok
+test_full_depletion (test_pin.TestPin.test_full_depletion) ... ok
+test_independent_lifetimes (test_pin.TestPin.test_independent_lifetimes) ... ok
+test_invalid_inputs (test_pin.TestPin.test_invalid_inputs) ... ok
+test_photo_balance (test_pin.TestPin.test_photo_balance) ... ok
+test_surfaces_and_thickness (test_pin.TestPin.test_surfaces_and_thickness) ... ok
+test_article_and_convergence (test_qfet.TestQFET.test_article_and_convergence) ... ok
+test_electrostatic_symmetry (test_qfet.TestQFET.test_electrostatic_symmetry) ... ok
+test_flat_band (test_qfet.TestQFET.test_flat_band) ... ok
+test_landauer_flux (test_qfet.TestQFET.test_landauer_flux) ... ok
+test_limits (test_qfet.TestQFET.test_limits) ... ok
+test_matched_channel_and_step (test_qfet.TestQFET.test_matched_channel_and_step) ... ok
+test_short_spacers (test_qfet.TestQFET.test_short_spacers) ... ok
+test_subbands (test_qfet.TestQFET.test_subbands) ... ok
+test_bad_geometry (test_quantum_stack.QuantumStackTests.test_bad_geometry) ... ok
+test_bad_profile (test_quantum_stack.QuantumStackTests.test_bad_profile) ... ok
+test_constant_profile_against_airy (test_quantum_stack.QuantumStackTests.test_constant_profile_against_airy) ... ok
+test_dielectric_interpolation (test_quantum_stack.QuantumStackTests.test_dielectric_interpolation) ... ok
+test_exact_tabulations (test_quantum_stack.QuantumStackTests.test_exact_tabulations) ... ok
+test_import_format_and_double_barrier (test_quantum_stack.QuantumStackTests.test_import_format_and_double_barrier) ... ok
+test_linear_profile_and_columns (test_quantum_stack.QuantumStackTests.test_linear_profile_and_columns) ... ok
+test_off_grid_conservation (test_quantum_stack.QuantumStackTests.test_off_grid_conservation) ... ok
+test_passive_tmm (test_quantum_stack.QuantumStackTests.test_passive_tmm) ... ok
+test_bias_and_resolution (test_rtd.ResonantDiode.test_bias_and_resolution) ... ok
+test_coherent_limit (test_rtd.ResonantDiode.test_coherent_limit) ... ok
+test_contact_integrals (test_rtd.ResonantDiode.test_contact_integrals) ... ok
+test_equilibrium_and_peak (test_rtd.ResonantDiode.test_equilibrium_and_peak) ... ok
+test_figures_2_3_trends (test_rtd.ResonantDiode.test_figures_2_3_trends) ... ok
+test_length_units (test_rtd.ResonantDiode.test_length_units) ... ok
+test_reject_invalid (test_rtd.ResonantDiode.test_reject_invalid) ... ok
+test_scattering (test_rtd.ResonantDiode.test_scattering) ... ok
+test_brooks_herring_closed_form (test_transport.ElectronTransport.test_brooks_herring_closed_form) ... ok
+test_equation_15 (test_transport.ElectronTransport.test_equation_15) ... ok
+test_input_limits (test_transport.ElectronTransport.test_input_limits) ... ok
+test_parabolic_equilibrium (test_transport.ElectronTransport.test_parabolic_equilibrium) ... ok
+test_rate_majorant (test_transport.ElectronTransport.test_rate_majorant) ... ok
+test_renewal_flights (test_transport.ElectronTransport.test_renewal_flights) ... ok
+test_sampling_matches_quadrature (test_transport.ElectronTransport.test_sampling_matches_quadrature) ... ok
+test_series_energy_balance (test_transport.ElectronTransport.test_series_energy_balance) ... ok
+test_bad_values (test_solver.Validation.test_bad_values) ... ok
+test_json_error (test_solver.Validation.test_json_error) ... ok
+test_multilayer (test_solver.FDTD.test_multilayer) ... ok
+test_fresnel (test_solver.FDTD.test_fresnel) ... ok
+
+----------------------------------------------------------------------
+Ran 99 tests in 238.414s
+
+OK
+
+Elapsed run time = 238.4656 s
+
+
+test_independent_offsets_and_depths (test_placements.MeepPlacement.test_independent_offsets_and_depths) ... ok
+test_positions_and_orientation (test_placements.MeepPlacement.test_positions_and_orientation) ... ok
+test_rotating_ellipse_exchanges_axes (test_placements.MeepPlacement.test_rotating_ellipse_exchanges_axes) ... ok
+test_translation_keeps_power (test_placements.MeepPlacement.test_translation_keeps_power) ... ok
+test_invalid_parameters (test_placements.Placement.test_invalid_parameters) ... ok
+test_project_to_solver (test_placements.Placement.test_project_to_solver) ... ok
+test_rotated_footprint (test_placements.Placement.test_rotated_footprint) ... ok
+test_tangent_and_outside (test_placements.Placement.test_tangent_and_outside) ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 158.197s
+
+OK
+
+Elapsed run time = 158.2070 s
+
+
+test_bad_plane_or_offset (test_nearfield.NearFieldValidation.test_bad_plane_or_offset) ... ok
+test_capacity_bound (test_nearfield.NearFieldValidation.test_capacity_bound) ... ok
+test_limits (test_nearfield.NearFieldValidation.test_limits) ... ok
+test_3d_air_off_grid (test_nearfield.NearFieldMeep.test_3d_air_off_grid) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 43.618s
+
+OK
+
+Elapsed run time = 43.6514 s
+
+
+test_cross_sections (test_nearfield.NearFieldMeep.test_cross_sections) ... ok
+test_empty_plane_wave_and_progress (test_nearfield.NearFieldMeep.test_empty_plane_wave_and_progress) ... ok
+test_lossy_film_amplitude_phase_and_convergence (test_nearfield.NearFieldMeep.test_lossy_film_amplitude_phase_and_convergence) ... ok
+test_metal_film (test_nearfield.NearFieldMeep.test_metal_film) ... ok
+test_cancel_during_sample (test_nearfield.NearFieldMeep.test_cancel_during_sample) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 152.112s
+
+OK
+
+Elapsed run time = 152.1476 s
+
+
+Parallel island evaluation 8
+circle Ex {'wavelength': 600, 'R': 0.006731179421664492, 'T': 0.9932684418930757, 'A': 3.7868525981643586e-07}
+square Ex {'wavelength': 600, 'R': 0.011315394177437451, 'T': 0.9886839988186436, 'A': 6.070039190175791e-07}
+cone Ex {'wavelength': 600, 'R': 0.0011752254186917395, 'T': 0.9988244061264099, 'A': 3.6845489836956347e-07}
+sphere Ex {'wavelength': 600, 'R': 0.003921958295457125, 'T': 0.996077757779856, 'A': 2.8392468687243877e-07}
+ellipse Ex {'wavelength': 600, 'R': 0.003425863361116409, 'T': 0.9965738399309009, 'A': 2.967079827387309e-07}
+circle Ey {'wavelength': 600, 'R': 0.006730873025618962, 'T': 0.9932687483023767, 'A': 3.7867200441965565e-07}
+ellipse Ey {'wavelength': 600, 'R': 0.0024459639510676515, 'T': 0.9975538311329555, 'A': 2.0491597685357021e-07}
+pyramid Ex {'wavelength': 600, 'R': 0.002020529463037215, 'T': 0.9979746023380968, 'A': 4.868198866025963e-06}
+test_islands (__main__.IslandParallel.test_islands) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 0.026s
+
+OK
+
+Elapsed run time = 174.7050 s

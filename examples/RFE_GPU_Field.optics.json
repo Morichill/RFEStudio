@@ -1,0 +1,86 @@
+{
+  "version": 3,
+  "workspace": "volume",
+  "project": {
+    "name": "Контрольный слой · CPU и GPU",
+    "mode": "tmm",
+    "lo": 600,
+    "hi": 750,
+    "count": 1,
+    "px": 360,
+    "py": 360,
+    "dx": 10,
+    "r": 210,
+    "t": 210,
+    "pad": 300,
+    "pml": 500,
+    "decay": 120,
+    "pol": "Ex",
+    "layers": [
+      {
+        "name": "Подложка SiO₂",
+        "shape": "film",
+        "thickness": 80,
+        "x": 480,
+        "y": 360,
+        "color": "#73b3df",
+        "mat": "main/SiO2/Malitson"
+      }
+    ]
+  },
+  "materials": {},
+  "result": null,
+  "ownPhysics": [],
+  "groups": [
+    "Мои материалы"
+  ],
+  "settings": {
+    "volume": {
+      "config": {
+        "px": 120,
+        "py": 120,
+        "depth": 120,
+        "dx": 20,
+        "r": 200,
+        "t": 200,
+        "pad": 200,
+        "pml": 400,
+        "decay": 18,
+        "theta": 0,
+        "phi": 0,
+        "fixed": false,
+        "kx": 0,
+        "ky": 0,
+        "pol": "s",
+        "lo": 600,
+        "hi": 700,
+        "count": 1,
+        "axes": [],
+        "objects": [
+          {
+            "shape": "box",
+            "name": "Контрольный слой · CPU и GPU",
+            "color": "#73b3df",
+            "op": "add",
+            "enabled": true,
+            "x": 0,
+            "y": 0,
+            "z": 60,
+            "a": 120,
+            "b": 120,
+            "h": 120,
+            "rx": 0,
+            "ry": 0,
+            "rz": 0,
+            "wall": 30,
+            "n": 1.5,
+            "k": 0.04,
+            "mat": ""
+          }
+        ]
+      },
+      "index": 0,
+      "last": null
+    }
+  }
+}

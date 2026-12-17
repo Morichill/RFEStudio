@@ -1,0 +1,184 @@
+{
+  "version": 3,
+  "workspace": "volume",
+  "project": {
+    "name": "Кольцо и планки · Δ 20 нм",
+    "mode": "tmm",
+    "lo": 600,
+    "hi": 750,
+    "count": 1,
+    "px": 360,
+    "py": 360,
+    "dx": 10,
+    "r": 210,
+    "t": 210,
+    "pad": 300,
+    "pml": 500,
+    "decay": 120,
+    "pol": "Ex",
+    "layers": [
+      {
+        "name": "Подложка SiO₂",
+        "shape": "film",
+        "thickness": 80,
+        "x": 480,
+        "y": 360,
+        "color": "#73b3df",
+        "mat": "main/SiO2/Malitson"
+      }
+    ]
+  },
+  "materials": {},
+  "result": null,
+  "ownPhysics": [],
+  "groups": [
+    "Мои материалы"
+  ],
+  "settings": {
+    "volume": {
+      "config": {
+        "px": 480,
+        "py": 360,
+        "depth": 240,
+        "dx": 20,
+        "r": 260,
+        "t": 260,
+        "pad": 200,
+        "pml": 400,
+        "decay": 24,
+        "theta": 20,
+        "phi": 30,
+        "fixed": false,
+        "kx": 0,
+        "ky": 0,
+        "pol": "s",
+        "lo": 600,
+        "hi": 700,
+        "count": 1,
+        "axes": [],
+        "objects": [
+          {
+            "shape": "box",
+            "name": "Подложка SiO₂",
+            "color": "#73b3df",
+            "op": "add",
+            "enabled": true,
+            "x": 0,
+            "y": 0,
+            "z": 200,
+            "a": 480,
+            "b": 360,
+            "h": 80,
+            "rx": 0,
+            "ry": 0,
+            "rz": 0,
+            "wall": 30,
+            "n": 1.46,
+            "k": 0,
+            "mat": "main/SiO2/Malitson"
+          },
+          {
+            "shape": "cylinder",
+            "name": "Резонатор",
+            "color": "#20c7bf",
+            "op": "add",
+            "enabled": true,
+            "x": -100,
+            "y": 0,
+            "z": 100,
+            "a": 220,
+            "b": 220,
+            "h": 120,
+            "rx": 0,
+            "ry": 0,
+            "rz": 0,
+            "wall": 30,
+            "n": 2.2,
+            "k": 0,
+            "mat": ""
+          },
+          {
+            "shape": "cylinder",
+            "name": "Канал",
+            "color": "#efac65",
+            "op": "cut",
+            "enabled": true,
+            "x": -100,
+            "y": 0,
+            "z": 100,
+            "a": 100,
+            "b": 100,
+            "h": 120,
+            "rx": 0,
+            "ry": 0,
+            "rz": 0,
+            "wall": 30,
+            "n": 1.9,
+            "k": 0,
+            "mat": ""
+          },
+          {
+            "shape": "box",
+            "name": "Планка A",
+            "color": "#9686e1",
+            "op": "add",
+            "enabled": true,
+            "x": 110,
+            "y": -70,
+            "z": 100,
+            "a": 160,
+            "b": 60,
+            "h": 120,
+            "rx": 0,
+            "ry": 0,
+            "rz": 20,
+            "wall": 30,
+            "n": 2.2,
+            "k": 0,
+            "mat": ""
+          },
+          {
+            "shape": "box",
+            "name": "Планка B",
+            "color": "#ef818d",
+            "op": "add",
+            "enabled": true,
+            "x": 110,
+            "y": 70,
+            "z": 100,
+            "a": 160,
+            "b": 60,
+            "h": 120,
+            "rx": 0,
+            "ry": 0,
+            "rz": -20,
+            "wall": 30,
+            "n": 2.2,
+            "k": 0,
+            "mat": ""
+          }
+        ]
+      },
+      "index": 1,
+      "last": {
+        "rows": [
+          {
+            "wavelength": 600,
+            "R": 0.02784676200337223,
+            "T": 0.9720314396691527,
+            "A": 0.00012179832747505337,
+            "theta": 20,
+            "phi": 29.999999999999996,
+            "kx": 0.4936635545433731,
+            "ky": 0.28501678610472386,
+            "case": 1,
+            "values": []
+          }
+        ],
+        "warnings": [
+          "main/SiO2/Malitson — нет k, принято k = 0"
+        ]
+      }
+    }
+  }
+}

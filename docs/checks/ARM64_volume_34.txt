@@ -1,0 +1,16 @@
+test_axes (test_volume.Volume.test_axes) ... ok
+test_bloch (test_volume.Volume.test_bloch) ... ok
+test_boolean (test_volume.Volume.test_boolean) ... ok
+test_box (test_volume.Volume.test_box) ... ok
+test_fresnel (test_volume.Volume.test_fresnel) ... ok
+test_many (test_volume.Volume.test_many) ... ok
+test_resources (test_volume.Volume.test_resources) ... ok
+test_series (test_volume.Volume.test_series) ... ok
+test_shapes (test_volume.Volume.test_shapes) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 125.502s
+
+OK
+
+Elapsed run time = 97.1681 s

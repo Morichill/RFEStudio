@@ -1,0 +1,13 @@
+Chromium 131.0.6778.0 adapter ['google', 'swiftshader', '']
+air                1 points, max |Δ|=0.000000000
+quarter-wave       1 points, max |Δ|=0.000045513
+lossy dx5          1 points, max |Δ|=0.000342808
+lossy dx2          1 points, max |Δ|=0.000052706
+lossy dx1          1 points, max |Δ|=0.000009541
+metal              3 points, max |Δ|=0.000114332
+subunit n          2 points, max |Δ|=0.000007142
+stack              4 points, max |Δ|=0.000239479
+fractional         3 points, max |Δ|=0.000017599
+alternative R/T    1 points, max |Δ|=0.000050892
+second batch      34 points, max |Δ|=0.000306074
+52 points, maximum error=0.000342808. Both memory paths, abort and bad inputs passed.

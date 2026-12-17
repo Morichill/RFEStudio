@@ -1,0 +1,68 @@
+{
+  "version": 2,
+  "project": {
+    "name": "Фотодиод Si · варианты А и Б во вкладке PIN",
+    "mode": "tmm",
+    "lo": 350,
+    "hi": 1150,
+    "count": 161,
+    "px": 360,
+    "py": 360,
+    "dx": 5,
+    "r": 210,
+    "t": 210,
+    "pad": 300,
+    "pml": 500,
+    "decay": 120,
+    "pol": "Ex",
+    "layers": [
+      {
+        "name": "Si · пример А",
+        "physics": "si",
+        "mat": "main/Si/Green-2008",
+        "thickness": 200300.0,
+        "x": 180,
+        "y": 180,
+        "color": "#70cce3",
+        "shape": "film"
+      }
+    ]
+  },
+  "settings": {
+    "pin": {
+      "compare": true,
+      "area": 1,
+      "rho": 1000,
+      "emitter": 0.3,
+      "nd": 1e+17,
+      "tau_e": 10,
+      "coat": 0,
+      "index": 2,
+      "shade": 0,
+      "bias": 5,
+      "vmax": 20,
+      "steps": 101,
+      "lo": 350,
+      "hi": 1150,
+      "count": 161,
+      "probe": 905,
+      "power": 1,
+      "base": 200,
+      "tau": 10,
+      "tau_g": 20,
+      "front": 10000.0,
+      "rear": 1000,
+      "base_b": 200,
+      "tau_b": 50,
+      "tau_g_b": 80,
+      "front_b": 10000.0,
+      "rear_b": 1000
+    }
+  },
+  "materials": {},
+  "result": null,
+  "ownPhysics": [],
+  "groups": [
+    "Мои материалы"
+  ]
+}

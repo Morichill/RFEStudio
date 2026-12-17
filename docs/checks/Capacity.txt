@@ -1,0 +1,9 @@
+http://127.0.0.1:8898
+{'disk': 0.03} 409 Расчёт не запущен. Недостаточно места на диске. Требуется 20.0 МиБ, доступно с учётом резерва 0.0 МиБ.
+Every protected numerical route denied
+{'mem': 0.08} 409 Расчёт не запущен. Недостаточно ОЗУ. Требуется 230.4 МиБ, доступно с учётом резерва 0.0 МиБ.
+Every protected numerical route denied
+{'offset': -25} 409 Расчёт не запущен. Нет свежих данных Windows об ОЗУ или диске. Откройте программу через Optics.exe и проверьте часы WSL.
+Every protected numerical route denied
+Back to normal 200 {'wavelength': 532, 'R': 0.1402832593439303, 'T': 0.30669227942295363, 'A': 0.5530244612331161}
+Lease contention and release passed

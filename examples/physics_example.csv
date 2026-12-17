@@ -1,0 +1,2 @@
+name;formula;kind;rho;cp;kappa;sigma;eps_r;alphaR;dn_dT;dk_dT;Tref;Tmin;Tmax;source;notes;group
+Условная плёнка;X;other;2900;650;1.4;10;12;0.002;0.00015;0.00001;300;295;350;Синтетические данные для проверки импорта;Вымышленный образец;Проверка импорта

@@ -1,0 +1,22 @@
+test_air_glass (test_optics.OpticalChecks.test_air_glass) ... ok
+test_catalogue (test_optics.OpticalChecks.test_catalogue) ... ok
+test_interpolation (test_optics.OpticalChecks.test_interpolation) ... ok
+test_windows (test_optics.OpticalChecks.test_windows) ... ok
+test_fresnel (test_solver.FDTD.test_fresnel) ... ok
+test_islands (test_solver.FDTD.test_islands) ... ok
+test_multilayer (test_solver.FDTD.test_multilayer) ... ok
+test_bad_values (test_solver.Validation.test_bad_values) ... ok
+test_json_error (test_solver.Validation.test_json_error) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 17.151s
+
+OK
+
+Elapsed run time = 17.1521 s
+....
+----------------------------------------------------------------------
+Ran 4 tests in 0.570s
+
+OK
+3559 cards. Valid evaluations: 456519. Rejected in resonance bands: 12.

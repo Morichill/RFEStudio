@@ -1,0 +1,1 @@
+3559 cards. Valid evaluations: 456519. Rejected in resonance bands: 12.
