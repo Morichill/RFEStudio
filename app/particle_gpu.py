@@ -180,6 +180,9 @@ class GPU:
                 from optical_gpu import KERNELS
                 from gas_gpu import KERNELS as GAS
                 code += KERNELS+GAS
+                if spatial:
+                    from profile_gpu import KERNELS as PROFILES
+                    code += PROFILES
                 if angular:
                     from angular_gpu import KERNELS as ANGULAR
                     from excitation_gpu import KERNELS as CR
@@ -195,6 +198,8 @@ class GPU:
             if extended:
                 self.kernels = {name: new('Kernel', prog, name.encode())
                                 for name in ('laser', 'shield', 'react', 'spectrum', 'euler', 'rays3', 'subfaces')}
+                if spatial:
+                    self.kernels['profile_w'] = new('Kernel', prog, b'profile_w')
                 if angular:
                     for name in ('collide', 'gather_faces', 'levels', 'photons'):
                         self.kernels[name] = new('Kernel', prog, name.encode())

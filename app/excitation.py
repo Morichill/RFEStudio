@@ -33,7 +33,9 @@ class Excitation:
         self.table = np.array(cfg.get('rates', []), dtype=float)
         self.pump = cfg.get('pump', False)
         self.sigma = np.array(cfg.get('photo', [0., 0., 0.]))
-        self.optical = self.pump or self.sigma.any()
+        from continuum import Continuum
+        self.continuum = Continuum(cfg)
+        self.optical = self.pump or self.sigma.any() or bool(self.continuum.excited)
         self.events = np.zeros(3+len(self.edges))
         self.electron_J = 0.
         self.saturated = 0
@@ -48,6 +50,7 @@ class Excitation:
         # End-of-step populations include transport, escape and charge exchange.
         counts = np.sum(area[:, None]*self.values, axis=0)
         energy = float(np.sum(counts*self.energy)*1e12)
+        self.continuum.sample(time)
         self.history.append([time*1e9, energy, *counts.tolist()])
         if self.optical or self.table.size:
             self.light_history.append([time*1e9, self.electron_J*1e12, *self.events.tolist(),

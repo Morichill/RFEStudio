@@ -124,13 +124,19 @@ class VolumePlume(KineticPlume):
             self.state()
 
     def charge_step(self, dt):
+        thresholds = None
+        if self.cr is not None and self.cr.continuum.ipd:
+            self.state()
+            thresholds = self.threshold-self.cr.continuum.shift(self)
         if not self.gpu:
-            return super().react(dt)
+            return super().react(dt, thresholds)
+        if thresholds is None:
+            thresholds = np.broadcast_to(self.threshold, (len(self.mass), 3))
         cfg = self.cfg
         result = self.gpu.run('react', len(self.mass),
                               [dt, self.dz, cfg['exchange_ps']*1e-12, cfg['impact'],
                                cfg['recombine'], e, *self.threshold],
-                              [np.column_stack((self.pop, self.ee, self.eh, self.length))], 8*len(self.mass))
+                              [np.column_stack((self.pop, self.ee, self.eh, self.length, thresholds))], 8*len(self.mass))
         y = result.reshape(-1, 8)
         self.pop, self.ee, self.eh = y[:, :4].copy(), y[:, 4].copy(), y[:, 5].copy()
         self.limited += int(y[:, 6].sum())
@@ -269,6 +275,8 @@ class VolumePlume(KineticPlume):
                                                remaining_pJ=float(self.cr.stored()@self.area*1e12),
                                                limited=self.cr.limited, inverted=self.cr.inverted,
                                                levels=list(self.cr.index), history=self.cr.history)
+            if self.cr.continuum.enabled:
+                r['kinetic']['excitation']['continuum'] = self.cr.continuum.result()
             if self.cr.light_history:
                 r['kinetic']['excitation']['photons'] = dict(
                     history=self.cr.light_history, limited=self.cr.saturated,

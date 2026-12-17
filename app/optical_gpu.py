@@ -57,7 +57,7 @@ __kernel void react(__global const double *src, __global double *dest,
                     double dt, double dz, double exchange, double impact, double recombine,
                     double e, double t1, double t2, double t3){
     int id=get_global_id(0);
-    __global const double *a=src+id*7;
+    __global const double *a=src+id*10;
     dz=a[6];
     __global double *out=dest+id*8;
     double n=a[0]+a[1]+a[2]+a[3], ne=a[1]+2*a[2]+3*a[3];
@@ -66,7 +66,7 @@ __kernel void react(__global const double *src, __global double *dest,
     double delta=((ee+eh)*(ne/(ne+n))-ee)*(-expm1(-dt/exchange));
     ee+=delta;eh-=delta;
     double t=ne>0.?max(ee/(1.5*e*ne),1.e-6):1.e-6;
-    double root=sqrt(t), chi[3]={t1,t2,t3};
+    double root=sqrt(t), chi[3]={a[7],a[8],a[9]};
     double lower[4]={0.}, upper[4]={0.}, diag[4]={1.,1.,1.,1.}, f[4];
     double potential[4]={0.,t1*e,(t1+t2)*e,(t1+t2+t3)*e};
     double stiff=0.;

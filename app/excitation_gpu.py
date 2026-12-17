@@ -73,21 +73,17 @@ __kernel void levels(__global const double *src, __global double *dst,
 }
 
 // Photon counts are limited by transport. Incoming ions enter the ground state.
-__kernel void photons(__global const double *src, __global double *dst, double nlev, double nline){
-    int n=(int)nlev, m=(int)nline, cell=get_global_id(0);
-    __global const double *in=src+4+2*m+cell*(n+7+m);
+__kernel void photons(__global const double *src, __global double *dst, double nlev, double channels){
+    int n=(int)nlev, m=(int)channels, cell=get_global_id(0);
+    __global const double *in=src+3*m+cell*(n+4+m);
     __global double *out=dst+cell*(n+4);
     for(int i=0;i<n+4;i++) out[i]=in[i];
-    for(int z=0;z<3;z++){
-        double count=in[n+4+z];
-        out[n+z]-=count; out[n+z+1]+=count;
-        if(src[z]>=0) out[(int)src[z]]-=count;
-        if(src[z+1]>=0) out[(int)src[z+1]]+=count;
-    }
     for(int r=0;r<m;r++){
-        double count=in[n+7+r];
-        out[(int)src[4+2*r]]-=count;
-        out[(int)src[5+2*r]]+=count;
+        int z=(int)src[3*r], from=(int)src[3*r+1], to=(int)src[3*r+2];
+        double count=in[n+4+r];
+        if(z>=0){ out[n+z]-=count; out[n+z+1]+=count; }
+        if(from>=0) out[from]-=count;
+        if(to>=0) out[to]+=count;
     }
 }
 """
@@ -106,9 +102,10 @@ def solve(gpu, cr, plume, capacity, dt):
 
 def absorb(gpu, cr, plume, events):
     cells, n = cr.values.shape
-    ground = [cr.index.get((z, 0.), -1) for z in range(4)]
+    targets = [(z, 0., 0.) for z in range(3)]+cr.continuum.excited
+    channels = [(z, cr.index.get((z, level), -1), cr.index.get((z+1, 0.), -1))
+                for z, level, _ in targets]+[(-1, i, u) for i, u, *_ in cr.edges]
     inputs = np.column_stack((cr.values, plume.pop, events.T))
-    result = gpu.run('photons', cells, [n, len(cr.edges)],
-                     [ground, [row[:2] for row in cr.edges], inputs],
+    result = gpu.run('photons', cells, [n, len(channels)], [channels, inputs],
                      cells*(n+4)).reshape(cells, n+4)
     cr.values, plume.pop = result[:, :n].copy(), result[:, n:].copy()

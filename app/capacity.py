@@ -76,6 +76,9 @@ def estimate(kind,d,nbytes=0):
                             if 'upsilon' in spatial['angular']:
                                 ram += 8*MiB + leaves*(4096+bands*128)
                                 disk += 4*MiB
+                                if any(x in spatial['angular'] for x in ('ipd', 'capture', 'excited')):
+                                    ram += 8*MiB + leaves*(2048+bands*160)
+                                    disk += 4*MiB
                             fine = voxels*8**spatial['angular'].get('depth', 1)
                             ram += fine*192 + leaves*4096
                             disk += 8*MiB + leaves*2304
@@ -199,6 +202,9 @@ def estimate(kind,d,nbytes=0):
             # Include upload/staging and UMA allocations in system RAM.
             ram+=gpu
         label=('WebGPU ' if kind=='gpu' else 'CPU ')+label
+    elif kind=='atomic-import':
+        label = 'Импорт NIST и CHIANTI'
+        ram += 128*MiB + 8*nbytes
     elif kind=='selftest':
         ram+=512*MiB;disk+=128*MiB;label='Самопроверка'
     elif kind=='laser':

@@ -283,6 +283,8 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
                 if 'upsilon' in opts['angular']:
                     from excitation import Excitation
                     gas.cr = Excitation(opts['angular'], gas.grid.n)
+                    if gas.cr.continuum.table.size:
+                        gas.cfg = dict(gas.cfg, recombine=0.)
                 spectrum = AngularSpectrum(config, gas.grid, ambient, gpu, gas.threshold)
             else:
                 gas.grid = Grid(gas.shape, gas.spacing, opts['strength'], opts['interval'])
@@ -379,7 +381,7 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
                     c['grey']*gas.mass, surface_t, gas.heavy, ambient, c['epsilon'], dt,
                     available, .25*gas.eh, sizes > 0)
             energy[top] += qs[rays]*area
-            # CR photons have already been debited from stored excitation.
+            # Correct for photons already accounted for in excitation, binding and electron energy.
             gas.eh += qg
             if extended and gas.cr is not None:
                 gas.eh += spectrum.decay
@@ -452,6 +454,13 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
     if extended:
         plume['spectrum'] = spectrum.result()
         if gas.cr is not None:
+            continuum = gas.cr.continuum
+            if continuum.outside:
+                warnings.append('Температура вне таблицы рекомбинации. Использованы крайние значения.')
+            if continuum.strong:
+                warnings.append('Экранирование сравнимо с kTₑ. Дебаевская оценка понижения порога за пределами слабой связи.')
+            if continuum.limited:
+                warnings.append('Понижение порога ограничено энергией газа или зазором до верхнего уровня.')
             if gas.cr.extrapolated:
                 warnings.append('Температура электронов вышла за таблицу CR. Использованы крайние значения.')
             if gas.cr.saturated:

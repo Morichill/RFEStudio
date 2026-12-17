@@ -51,7 +51,7 @@ class KineticPlume(Plume):
         self.light_e = self.pending*ratio(alpha*self.length, tau)
         return out, tau
 
-    def react(self, dt):
+    def react(self, dt, thresholds=None):
         self.state()
         cfg = self.cfg
         nuclei = self.pop.sum(axis=1)
@@ -62,7 +62,8 @@ class KineticPlume(Plume):
         self.ee += delta
         self.eh -= delta
         t = np.maximum(ratio(self.ee, 1.5*e*electrons), 1e-6)[:, None]
-        up = cfg['impact']*self.ne[:, None]*np.sqrt(t)*np.exp(-self.threshold/t)
+        chi = self.threshold if thresholds is None else thresholds
+        up = cfg['impact']*self.ne[:, None]*np.sqrt(t)*np.exp(-chi/t)
         down = cfg['recombine']*self.ne[:, None]*np.arange(1., 4.)**2/np.sqrt(t)
         self.stiff |= bool(np.any(dt*(up+down) > 1.))
         f = self.pop/np.where(nuclei > 0, nuclei, 1.)[:, None]

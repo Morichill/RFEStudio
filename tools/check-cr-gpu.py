@@ -36,10 +36,27 @@ def laser(wavelength, intensity, gpu):
     return np.r_[gas.pop.ravel(), gas.cr.values.ravel(), gas.ee, gas.cr.events, transmitted]
 
 
+def profiles(gpu):
+    from scipy.special import voigt_profile
+    from profile_gpu import profile
+    x = np.r_[0., np.geomspace(.00001, 1e3, 128)]
+    sigma = np.r_[0., np.geomspace(1e-6, 1e2, 1000)]
+    widths = np.linspace(.001, .02, len(x))
+    for fwhm in (1e-5, .02, 1000.):
+        a = profile(gpu, x, widths, sigma, fwhm, False)
+        b = voigt_profile(x[:, None], sigma, .5*fwhm)
+        print('FWHM', fwhm, 'max relative and peak-scaled differences',
+              abs(a/b-1).max(), (abs(a-b)/b[0]).max())
+        np.testing.assert_allclose(a/b[0], b/b[0], rtol=1e-11, atol=1e-13)
+        normalized = profile(gpu, x, widths, sigma, fwhm)
+        np.testing.assert_allclose(np.sum(normalized*widths[:, None], axis=0), 1., rtol=1e-13)
+
+
 def compare(adapter):
     gpu = GPU(adapter, 256, True, True, True)
     print(gpu.name)
     try:
+        profiles(gpu)
         cascade = [[0, 9000, 1, 3, 1e7, 0, .05], [9000, 22000, 3, 5, 4e7, 0, .05],
                    [0, 17000, 3, 2, 3e7, 1, .05], [0, 24000, 1, 5, 3e8, 2, .05]]
         separate = [[0, 9000+z*4000, 1, 3, 1e7, z, .05] for z in range(4)]

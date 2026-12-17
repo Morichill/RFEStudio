@@ -61,6 +61,8 @@ def angular_limit(cfg, cells):
         if (not transitions or not isinstance(values, list) or len(values) != len(transitions)
                 or any(type(x) not in (int, float) or not 0 <= x <= 1e4 for x in values)):
             raise ValueError('Для каждого перехода укажите одну эффективную силу столкновений от 0 до 10 000.')
+        from continuum import validate
+        validate(opt, weights)
         photo = opt.get('photo', [0., 0., 0.])
         if (type(opt.get('pump', False)) is not bool or not isinstance(photo, list) or len(photo) != 3 or
                 any(type(x) not in (int, float) or not 0 <= x <= 1e-14 for x in photo)):
@@ -78,7 +80,7 @@ def angular_limit(cfg, cells):
                         any(not 0 <= x <= 1e3 for x in row[1+len(values):])):
                     raise ValueError('Таблица CR требует возрастания T (1–10⁹ К), всех Υ (0–10⁴), затем ширин Штарка (0–1000 нм).')
                 previous = row[0]
-    elif any(key in opt for key in ('rates', 'photo', 'pump')):
+    elif any(key in opt for key in ('rates', 'photo', 'pump', 'ipd', 'capture', 'excited')):
         raise ValueError('Для фотопроцессов и таблицы коэффициентов включите неравновесные уровни.')
     return cells+7*min(opt['parents'], cells*((8**depth-1)//7))
 
@@ -97,10 +99,8 @@ def bins(config, nr, thresholds=None):
     if 'angular' in cfg:
         leaves = angular_limit(cfg, cells)
         if thresholds is not None:
-            from scipy.constants import h, e
-            for value, cross in zip(thresholds, cfg['angular'].get('photo', [])):
-                if cross:
-                    edges.extend((h*c*1e9/(value*e))*np.array([.25, .5, .75, .875, 1.]))
+            from continuum import edges as photo_edges
+            edges.extend(photo_edges(cfg['angular'], thresholds))
     for row in spectral_rows(cfg):
         if (not isinstance(row, list) or len(row) != 4 or any(type(v) not in (float, int) for v in row)
                 or not 1 <= row[0] <= 1e5 or not 1e-5 <= row[1] <= row[0]/64
@@ -118,9 +118,12 @@ def bins(config, nr, thresholds=None):
     return np.r_[edges, 0.]
 
 
-def line_profile(offsets, widths, wavelength, fwhm, atom, temperature):
+def line_profile(offsets, widths, wavelength, fwhm, atom, temperature, gpu=None):
     """Normalized bin densities per nm. Thermal Doppler sigma and Lorentz HWHM."""
     sigma = wavelength*np.sqrt(k*np.maximum(temperature, 0.)/atom)/c
+    if gpu:
+        from profile_gpu import profile
+        return profile(gpu, offsets, widths, sigma, fwhm)
     phi = voigt_profile(offsets[:, None], sigma, fwhm/2)
     return phi/np.sum(phi*widths[:, None], axis=0)
 
@@ -216,7 +219,7 @@ class SpatialSpectrum(Spectrum):
         alpha = self.opacity[:, None]*(plume.mass/grid.length)
         for ids, lam, width, strength, charge, offsets, widths in self.lines:
             if strength and plume.pop[:, charge].any():
-                phi = line_profile(offsets, widths, lam, width, plume.atom, plume.heavy)
+                phi = line_profile(offsets, widths, lam, width, plume.atom, plume.heavy, self.gpu)
                 alpha[ids] += strength*phi*(plume.pop[:, charge]*plume.atom/grid.length)
         # Normalize the six fluxes to the optically thin 4*pi emissivity.
         alpha *= 2/3

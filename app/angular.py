@@ -192,12 +192,15 @@ class AngularSpectrum(SpatialSpectrum):
         self.limited += int(np.count_nonzero(required > available))
         actual *= np.minimum(1., available/np.maximum(required, 1e-300))
         surface = actual.T[op.ray]*op.area[:, None]
+        cr = plume.cr
+        capture = None
+        if cr is not None and cr.continuum.table.size:
+            capture = cr.continuum.capture(plume, dt, self.edge)
         density = plume.mass/grid.length
         alpha = self.opacity[:, None]*density
         thermal = self.source(plume.heavy, dt)
         # Isotropic source 4*pi*B, where source() already includes pi*dt.
         emitted = 4*thermal*alpha
-        cr = plume.cr
         states = (cr.step(plume, dt) if cr is not None else
                   populations(self.rows, plume.pop/grid.length[:, None], plume.heavy))
         spontaneous = np.zeros_like(emitted) if cr is not None else emitted
@@ -211,7 +214,7 @@ class AngularSpectrum(SpatialSpectrum):
                 from plume import ratio
                 temperature = ratio(plume.ee, 1.5*k*plume.ne*grid.length)
                 width = cr.width(i-self.fixed, temperature, plume.ne)
-            phi = line_profile(offsets, widths, lam, width, plume.atom, plume.heavy)
+            phi = line_profile(offsets, widths, lam, width, plume.atom, plume.heavy, self.gpu)
             if i < self.fixed:
                 extra = strength*phi*(plume.pop[:, charge]*plume.atom/grid.length)
                 alpha[ids] += extra
@@ -235,6 +238,8 @@ class AngularSpectrum(SpatialSpectrum):
             self.stats[j, 3] += np.sum(power*(1. if cr is not None else scale)*grid.volume)*dt
         emitted *= scale*grid.volume
         if cr is not None:
+            if capture is not None:
+                spontaneous += capture/grid.length
             self.decay = spontaneous.sum(axis=0)*grid.length
             emitted += spontaneous*grid.volume
         for _ in range(32):
