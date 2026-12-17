@@ -1,0 +1,193 @@
+base-files	13.8+deb13u8	base-files	https://deb.debian.org/debian/pool/main/b/base-files/base-files_13.8+deb13u8_amd64.deb	f5a0546098f38bad5843380521781fe7214e5a283d3bed63f79c505545f262af
+base-passwd	3.6.7	base-passwd	https://deb.debian.org/debian/pool/main/b/base-passwd/base-passwd_3.6.7_amd64.deb	cf31c6956ab5f65815d9d9ea1615c4f78ecd2893c31119658248a4756cee83e7
+bash	5.2.37-2+b10	bash (5.2.37-2)	https://deb.debian.org/debian/pool/main/b/bash/bash_5.2.37-2+b10_amd64.deb	2fd7b04f1b7caa29c4e683f5216e6af354a41e3cdcf6e75394d7cda680f9ab82
+blt	2.5.3+dfsg-8	blt	https://deb.debian.org/debian/pool/main/b/blt/blt_2.5.3+dfsg-8_amd64.deb	1406ac77e60628c983375b0808d2ffa379c71fbc4be844c9a8c046caea05a8bd
+coreutils	9.7-3	coreutils	https://deb.debian.org/debian/pool/main/c/coreutils/coreutils_9.7-3_amd64.deb	1299ab6f9389a288eb2f5f3dd222c26cc777b9a2d5ecb6ee4cbd340cebcdada2
+dash	0.5.12-12	dash	https://deb.debian.org/debian/pool/main/d/dash/dash_0.5.12-12_amd64.deb	a8902cb6d8650134764a25fb80aec8589d858ef71ece1680a62e84816c37bb04
+debconf	1.5.91	debconf	https://deb.debian.org/debian/pool/main/d/debconf/debconf_1.5.91_all.deb	1ddc7e6c5925f748eefb7ca811d98e049f18c158bb21fbc7e122262ce6011e49
+debianutils	5.23.2	debianutils	https://deb.debian.org/debian/pool/main/d/debianutils/debianutils_5.23.2_amd64.deb	720e43fda316676076498b4224ad3318049deafe60cc7c601011048de03ee97d
+dpkg	1.22.22	dpkg	https://deb.debian.org/debian/pool/main/d/dpkg/dpkg_1.22.22_amd64.deb	3e800c6d75e8e709007ed1c356e5fa8509a75c1694fb0a1183709abc9cfdc1f3
+findutils	4.10.0-3	findutils	https://deb.debian.org/debian/pool/main/f/findutils/findutils_4.10.0-3_amd64.deb	3edf02b016456b6a98cefdbab99c5ce6f829b786f63affe970badea221aecfc7
+fontconfig-config	2.15.0-2.3	fontconfig	https://deb.debian.org/debian/pool/main/f/fontconfig/fontconfig-config_2.15.0-2.3_amd64.deb	0475c00d02660c07a15085051818625331bb502e053242106aaaa1f2ddb41225
+fonts-dejavu-core	2.37-8	fonts-dejavu	https://deb.debian.org/debian/pool/main/f/fonts-dejavu/fonts-dejavu-core_2.37-8_all.deb	86635b3d25b3655fc11cb3ecc3af59f0bf19643b02b94f2de48bd10253cdba12
+fonts-dejavu-mono	2.37-8	fonts-dejavu	https://deb.debian.org/debian/pool/main/f/fonts-dejavu/fonts-dejavu-mono_2.37-8_all.deb	3003e98a5debfdeadc7040a7f715fe9fe6fb67f68deacf6049b54e30f07fc014
+fonts-lyx	2.4.3-1	lyx	https://deb.debian.org/debian/pool/main/l/lyx/fonts-lyx_2.4.3-1_all.deb	ed031115bd478c1e7c479ab638a72182cb779541cd238b2b4e628a06b6b8587f
+gcc-14-base	14.2.0-19	gcc-14	https://deb.debian.org/debian/pool/main/g/gcc-14/gcc-14-base_14.2.0-19_amd64.deb	5b6825de4263824b78c4c51f6476414f3b4e89c2ab63e81dc8b9b5501e867cf6
+grep	3.11-4	grep	https://deb.debian.org/debian/pool/main/g/grep/grep_3.11-4_amd64.deb	2d78ed07d86a530ebf538f05cb2415f37c8daf908596bc32fc2563cc7e88c55a
+guile-3.0-libs	3.0.10+really3.0.10-4	guile-3.0	https://deb.debian.org/debian/pool/main/g/guile-3.0/guile-3.0-libs_3.0.10+really3.0.10-4_amd64.deb	4fcc777f4d5705041e01525b7301c3d965e1f860ece19a695960090cda23e89f
+gzip	1.13-1+deb13u1	gzip	https://deb.debian.org/debian/pool/main/g/gzip/gzip_1.13-1+deb13u1_amd64.deb	74cf12212beee4ab8d473bdc0107abf9e8cef737492198e2f4944a19f142b0ac
+libacl1	2.3.2-2+b1	acl (2.3.2-2)	https://deb.debian.org/debian/pool/main/a/acl/libacl1_2.3.2-2+b1_amd64.deb	08074f01e384bc07c0c2d79a58cf4a6523f71cf75d1808101c79617656c9a39d
+libaec0	1.1.3-1+b1	libaec (1.1.3-1)	https://deb.debian.org/debian/pool/main/liba/libaec/libaec0_1.1.3-1+b1_amd64.deb	a13684bdc8a38a44ddf038ddade23ebeee59fcc6e58d4a8d3800a457f11c8e19
+libatomic1	14.2.0-19	gcc-14	https://deb.debian.org/debian/pool/main/g/gcc-14/libatomic1_14.2.0-19_amd64.deb	212b399aae2f7299203d261a57e49372e09565a9a5ea971905f94a3960366c05
+libattr1	1:2.5.2-3	attr	https://deb.debian.org/debian/pool/main/a/attr/libattr1_2.5.2-3_amd64.deb	606b5ee12ea2786be607a17f40c1fb5e65c76ceaff66665bdf8f8c6c1b71d1fb
+libaudit-common	1:4.0.2-2+deb13u1	audit	https://deb.debian.org/debian/pool/main/a/audit/libaudit-common_4.0.2-2+deb13u1_all.deb	b9d32e5ff04fd747aacb7d6b3ebbbbf734ddefb2f1695f0b1b2a4b5e51b1052e
+libaudit1	1:4.0.2-2+deb13u1	audit	https://deb.debian.org/debian/pool/main/a/audit/libaudit1_4.0.2-2+deb13u1_amd64.deb	3d1dd3f031a56f01b747e2acc0e14575212580e6fa63d800c44cb0a31f1edfd7
+libblas3	3.12.1-6	lapack	https://deb.debian.org/debian/pool/main/l/lapack/libblas3_3.12.1-6_amd64.deb	4af245ecafc30bfa1de9d20af02fec96654ead2f06b1dac40cb03fc9eb0bfbe6
+libblkid1	2.41.5-0+deb13u1	util-linux	https://deb.debian.org/debian/pool/main/u/util-linux/libblkid1_2.41.5-0+deb13u1_amd64.deb	81535f3c2c0efc732965907c8749103a0a26377c761622c9ce39b4c92dcde52f
+libbrotli1	1.1.0-2+deb13u1	brotli	https://deb.debian.org/debian/pool/main/b/brotli/libbrotli1_1.1.0-2+deb13u1_amd64.deb	db46824c60fee46aff3cc0be3e5f736bc606cae669b1fb17516a41e8073251a9
+libbsd0	0.12.2-2	libbsd	https://deb.debian.org/debian/pool/main/libb/libbsd/libbsd0_0.12.2-2_amd64.deb	e5a85986fa6bec3307ab1bc860736b478b331882bc45e17675a7bdf88eecb43a
+libbz2-1.0	1.0.8-6	bzip2	https://deb.debian.org/debian/pool/main/b/bzip2/libbz2-1.0_1.0.8-6_amd64.deb	cba4cda04244b5e481bb15524bc3c983a7d1b6f330013b9b381706a2fcb65310
+libc-bin	2.41-12+deb13u5	glibc	https://deb.debian.org/debian/pool/main/g/glibc/libc-bin_2.41-12+deb13u5_amd64.deb	f30ee7381a9c6a3936165259bcd58e65f4b288e351606d200c8435724c5876dd
+libc6	2.41-12+deb13u5	glibc	https://deb.debian.org/debian/pool/main/g/glibc/libc6_2.41-12+deb13u5_amd64.deb	b59b0625cd1a791375d40dab23a4d5d3d0641e3d0a773501becdc3725b7f99cf
+libcap-ng0	0.8.5-4+b1	libcap-ng (0.8.5-4)	https://deb.debian.org/debian/pool/main/libc/libcap-ng/libcap-ng0_0.8.5-4+b1_amd64.deb	20a9e4b0619a3eb2566338223bed135dde5a601eaa2f8fdd5f20b94506addcac
+libcap2	1:2.75-10+deb13u1+b3	libcap2 (1:2.75-10+deb13u1)	https://deb.debian.org/debian/pool/main/libc/libcap2/libcap2_2.75-10+deb13u1+b3_amd64.deb	89fc4d34fc7a28ad6f0fcd0c561ab253b9dedf6f77f5a000b47c276c8295bf67
+libcom-err2	1.47.2-3+b12	e2fsprogs (1.47.2-3)	https://deb.debian.org/debian/pool/main/e/e2fsprogs/libcom-err2_1.47.2-3+b12_amd64.deb	bd43e020b8fed399db3eebf098111f10fba4c436fff99ccad72cc7e27c9764ec
+libcrypt1	1:4.4.38-1	libxcrypt	https://deb.debian.org/debian/pool/main/libx/libxcrypt/libcrypt1_4.4.38-1_amd64.deb	0ebc144d662e3197982d1bf3a7b8b35ca845e54c68811de0328b1f0d7c67585c
+libctl7t64	4.5.1-3	libctl	https://deb.debian.org/debian/pool/main/libc/libctl/libctl7t64_4.5.1-3_amd64.deb	2d4f01c3ba0fe112f02450bc402d63907f116d7ffac58e73afddf6918cdb34d8
+libcurl4t64	8.14.1-2+deb13u7	curl	https://deb.debian.org/debian/pool/main/c/curl/libcurl4t64_8.14.1-2+deb13u7_amd64.deb	4f89bd3e7a33bbd8f7422817a8a8e2233c9e194fda9c331e33bf98705f525bfc
+libdb5.3t64	5.3.28+dfsg2-9	db5.3	https://deb.debian.org/debian/pool/main/d/db5.3/libdb5.3t64_5.3.28+dfsg2-9_amd64.deb	18d02510ee78b67e4504ba050176797a200ff24214a7cd318082ab60ad7bf3fc
+libdebconfclient0	0.280	cdebconf	https://deb.debian.org/debian/pool/main/c/cdebconf/libdebconfclient0_0.280_amd64.deb	25acadc8b394bc86d05df16e70975e523f8f839a7d8d6d5e22c1cafdcef741aa
+libdeflate0	1.23-2	libdeflate	https://deb.debian.org/debian/pool/main/libd/libdeflate/libdeflate0_1.23-2_amd64.deb	5fe37fb79d53f5c91da6ba3ac4c1a8453e1f2b1ff0e0ea45189c5338bbfdbf82
+libexpat1	2.9.0-1~deb13u1	expat	https://deb.debian.org/debian/pool/main/e/expat/libexpat1_2.9.0-1~deb13u1_amd64.deb	feff874772cae904ae4d24e917b35664952bec4b4ae9100a4edda5a7fa746832
+libffi8	3.4.8-2	libffi	https://deb.debian.org/debian/pool/main/libf/libffi/libffi8_3.4.8-2_amd64.deb	0ebdc340de33333639c3c63874cd4b15ac2e83dfa1ef3053b7eefaf4919f4f68
+libfftw3-double3	3.3.10-2+b1	fftw3 (3.3.10-2)	https://deb.debian.org/debian/pool/main/f/fftw3/libfftw3-double3_3.3.10-2+b1_amd64.deb	5808e90242319a7ec7c0d50b40cdb1ebec9d0e695dcde14a4e7f1cd84657dc96
+libfontconfig1	2.15.0-2.3	fontconfig	https://deb.debian.org/debian/pool/main/f/fontconfig/libfontconfig1_2.15.0-2.3_amd64.deb	7ae91ec59857cc8e375eb2bdd371a4a69daea38f7787d06d474a847867d852b1
+libfreetype6	2.13.3+dfsg-1+deb13u2	freetype	https://deb.debian.org/debian/pool/main/f/freetype/libfreetype6_2.13.3+dfsg-1+deb13u2_amd64.deb	b57a449c874f2cc126a48149daa27b8d1a8935fbf1609ccfe28ca1610d00ee29
+libfribidi0	1.0.16-1	fribidi	https://deb.debian.org/debian/pool/main/f/fribidi/libfribidi0_1.0.16-1_amd64.deb	f8c35ec8606d0843bd3cf020c6cfa39ddfe717ec58ed826b5855ba9927eb0d55
+libgc1	1:8.2.8-1	libgc	https://deb.debian.org/debian/pool/main/libg/libgc/libgc1_8.2.8-1_amd64.deb	0279fc16692a3a4a6d5f84051f5e55fc721f3cbb0e2bbc052d8980888f18c698
+libgcc-s1	14.2.0-19	gcc-14	https://deb.debian.org/debian/pool/main/g/gcc-14/libgcc-s1_14.2.0-19_amd64.deb	3c71917b490d1a17aed43196a2787a256ecf060526cdb20216a74bedc061b150
+libgcrypt20	1.11.0-7+deb13u1	libgcrypt20	https://deb.debian.org/debian/pool/main/libg/libgcrypt20/libgcrypt20_1.11.0-7+deb13u1_amd64.deb	f0eb41f8cb40896e0822e9ab65611e8383c12b721c76c54764f744abb4a8c247
+libgdsii0	0.2+ds.1-1+b2	libgdsii (0.2+ds.1-1)	https://deb.debian.org/debian/pool/main/libg/libgdsii/libgdsii0_0.2+ds.1-1+b2_amd64.deb	4ee0886b31e59cd57feff46e7243c4bb0d6ceb9e088293969dc7800bc32fe86f
+libgfortran5	14.2.0-19	gcc-14	https://deb.debian.org/debian/pool/main/g/gcc-14/libgfortran5_14.2.0-19_amd64.deb	11b62b53f4704de557e44b510e18a1a2106bcd9a3fc31a475a45952a9aa3dbb2
+libglib2.0-0t64	2.84.4-3~deb13u5	glib2.0	https://deb.debian.org/debian/pool/main/g/glib2.0/libglib2.0-0t64_2.84.4-3~deb13u5_amd64.deb	e2baf92c57d1db1753e5781a61450d9a01e7833c7bd2dfe87776a6811c11ecc2
+libgmp10	2:6.3.0+dfsg-3	gmp	https://deb.debian.org/debian/pool/main/g/gmp/libgmp10_6.3.0+dfsg-3_amd64.deb	d0d0265eb01770f17afd0f7c8c0622f80479dcfbbe13653a0debeec61464e622
+libgnutls30t64	3.8.9-3+deb13u4	gnutls28	https://deb.debian.org/debian/pool/main/g/gnutls28/libgnutls30t64_3.8.9-3+deb13u4_amd64.deb	18a8bdfd91c7e3bcb01719d55a2b56849c7160b34f1f52b1c4fdfdd41bf1352b
+libgomp1	14.2.0-19	gcc-14	https://deb.debian.org/debian/pool/main/g/gcc-14/libgomp1_14.2.0-19_amd64.deb	72b7a1a33c48f3195efeb044111b34ae684b1e640bb6495c832443b798601cd5
+libgpg-error0	1.51-4	libgpg-error	https://deb.debian.org/debian/pool/main/libg/libgpg-error/libgpg-error0_1.51-4_amd64.deb	22b95570fd41c113ef6f5651563b4d748292844baab1278a46eb940c1dec2322
+libgraphite2-3	1.3.14-2+deb13u1	graphite2	https://deb.debian.org/debian/pool/main/g/graphite2/libgraphite2-3_1.3.14-2+deb13u1_amd64.deb	1769ba3ed3c1fc75b7fbe02678e32aa24391205813eceef4e1e3500015d12ee3
+libgsl28	2.8+dfsg-5	gsl	https://deb.debian.org/debian/pool/main/g/gsl/libgsl28_2.8+dfsg-5_amd64.deb	ebd7f5512d7fd59f87eb9329ff3be25708ca15428d8044cc62bafa8a43344d26
+libgslcblas0	2.8+dfsg-5	gsl	https://deb.debian.org/debian/pool/main/g/gsl/libgslcblas0_2.8+dfsg-5_amd64.deb	b76cde8b67f99ded77c8dcc6d9b3eb79c9093fe4b9807c87acbc4b1dcd64cc82
+libgssapi-krb5-2	1.21.3-5+deb13u1	krb5	https://deb.debian.org/debian/pool/main/k/krb5/libgssapi-krb5-2_1.21.3-5+deb13u1_amd64.deb	30847c1fde4240567d7ed3aeab4f655dd591203758b857e85e824045aae70299
+libharfbuzz0b	10.2.0-1+deb13u1	harfbuzz	https://deb.debian.org/debian/pool/main/h/harfbuzz/libharfbuzz0b_10.2.0-1+deb13u1_amd64.deb	932165b933e5eb633293afe984a983ebe89cb27c923ce7208626f1da6c0c7941
+libharminv3	1.4.2-1	harminv	https://deb.debian.org/debian/pool/main/h/harminv/libharminv3_1.4.2-1_amd64.deb	e47c988e8f0227600da5f70503eff270522d63469ce7c526d0925207b671f5a0
+libhdf5-310	1.14.5+repack-3	hdf5	https://deb.debian.org/debian/pool/main/h/hdf5/libhdf5-310_1.14.5+repack-3_amd64.deb	6432421c16e7ebfd4c29d8d7b5ee00196c2ebb357bd97c1de6e6d7940edc9f7e
+libhogweed6t64	3.10.1-1	nettle	https://deb.debian.org/debian/pool/main/n/nettle/libhogweed6t64_3.10.1-1_amd64.deb	b059ed155115ac09da295322de48ee1ed58ef5fa45edcc9e12ff0e94636ef25f
+libidn2-0	2.3.8-2	libidn2	https://deb.debian.org/debian/pool/main/libi/libidn2/libidn2-0_2.3.8-2_amd64.deb	90b039bcdc4578f8e1c4935adf8dbb525e36a164deefdbbb8c45bac347d48278
+libimagequant0	2.18.0-1+b2	libimagequant (2.18.0-1)	https://deb.debian.org/debian/pool/main/libi/libimagequant/libimagequant0_2.18.0-1+b2_amd64.deb	83a86fe813ca44d5c6ede86684d6ebe5c8f8b1b01d19743fa382315b38080b64
+libjbig0	2.1-6.1+b2	jbigkit (2.1-6.1)	https://deb.debian.org/debian/pool/main/j/jbigkit/libjbig0_2.1-6.1+b2_amd64.deb	95cbc44561651e1b3385454df08e8f2efe84498f6963a85259be2cc2fe798709
+libjpeg62-turbo	1:2.1.5-4	libjpeg-turbo	https://deb.debian.org/debian/pool/main/libj/libjpeg-turbo/libjpeg62-turbo_2.1.5-4_amd64.deb	5504299ad0e3c0a9ca9f962a68a650a040db52f9f416a109e74df48d55601d3f
+libjs-jquery	3.6.1+dfsg+~3.5.14-1	node-jquery	https://deb.debian.org/debian/pool/main/n/node-jquery/libjs-jquery_3.6.1+dfsg+~3.5.14-1_all.deb	a58c9ff6afe96c769cb6535754c909410760e4efa1e1540236194e489adcfb25
+libjs-jquery-ui	1.13.2+dfsg-1	jqueryui	https://deb.debian.org/debian/pool/main/j/jqueryui/libjs-jquery-ui_1.13.2+dfsg-1_all.deb	10e19573adde01d1276ddb4cf0453fbfb070b9b867162b6f7f10708b0631d369
+libk5crypto3	1.21.3-5+deb13u1	krb5	https://deb.debian.org/debian/pool/main/k/krb5/libk5crypto3_1.21.3-5+deb13u1_amd64.deb	7da07ee674b47f1f0be7cc89317c25310086a1f1761217d0f72e6ae2c5a69b84
+libkeyutils1	1.6.3-6	keyutils	https://deb.debian.org/debian/pool/main/k/keyutils/libkeyutils1_1.6.3-6_amd64.deb	0b11ad17be0300b63ad4eeb4c6450fed24d34b7b740f23e5363dcb29ee6d5eba
+libkrb5-3	1.21.3-5+deb13u1	krb5	https://deb.debian.org/debian/pool/main/k/krb5/libkrb5-3_1.21.3-5+deb13u1_amd64.deb	47d71d6a7f2e59b9bae5f89602397594805113b95889ad18fa703cd53abafc97
+libkrb5support0	1.21.3-5+deb13u1	krb5	https://deb.debian.org/debian/pool/main/k/krb5/libkrb5support0_1.21.3-5+deb13u1_amd64.deb	3a0acd8b37955c0e102c756b52c97df2a31f67b96453c35dab70df218d309117
+liblapack3	3.12.1-6	lapack	https://deb.debian.org/debian/pool/main/l/lapack/liblapack3_3.12.1-6_amd64.deb	abfc59c8410beee738617bb6daf86b295e45ec0bd08cc0e97bfecc3cfa40fe75
+liblcms2-2	2.16-2+deb13u2	lcms2	https://deb.debian.org/debian/pool/main/l/lcms2/liblcms2-2_2.16-2+deb13u2_amd64.deb	32e53c2002ccea8c60c02779bea0ba49ac132fef702988a30d64af79b6617806
+libldap2	2.6.10+dfsg-1	openldap	https://deb.debian.org/debian/pool/main/o/openldap/libldap2_2.6.10+dfsg-1_amd64.deb	60069e4a550ca890113fa89d3001417781b18e146ec5d637d31e368dec9909bd
+liblerc4	4.0.0+ds-5	lerc	https://deb.debian.org/debian/pool/main/l/lerc/liblerc4_4.0.0+ds-5_amd64.deb	2e0c13c0ddbde12968c2c713c2e0474a5b78e90d5216031256a725e8c76aa31c
+liblz4-1	1.10.0-4	lz4	https://deb.debian.org/debian/pool/main/l/lz4/liblz4-1_1.10.0-4_amd64.deb	c31ec4c7c82755a38b2f3fe066fc0c5518cc91a601a268fbcd19bdacb1f22e1e
+liblzma5	5.8.1-1+deb13u2	xz-utils	https://deb.debian.org/debian/pool/main/x/xz-utils/liblzma5_5.8.1-1+deb13u2_amd64.deb	b38acab30f295bf1066a6632e31cbd0a1980f2924b38040cda131d5dea5384ec
+libmd0	1.1.0-2+b1	libmd (1.1.0-2)	https://deb.debian.org/debian/pool/main/libm/libmd/libmd0_1.1.0-2+b1_amd64.deb	7244ec3839b61fac0c1884fe08aaa040f26e8f1f35f1f5d3482eacefd30d1b44
+libmeep33	1.29.0-2	meep	https://deb.debian.org/debian/pool/main/m/meep/libmeep33_1.29.0-2_amd64.deb	a4d9d82f1cd44510a331771b42b69570db59141d884d746c4dde413b364e0ed4
+libmount1	2.41.5-0+deb13u1	util-linux	https://deb.debian.org/debian/pool/main/u/util-linux/libmount1_2.41.5-0+deb13u1_amd64.deb	6d00f45f2e80e078e906e3eedecd3ba6913e39fef49bff361ee583f17f00ec05
+libncursesw6	6.5+20250216-2	ncurses	https://deb.debian.org/debian/pool/main/n/ncurses/libncursesw6_6.5+20250216-2_amd64.deb	47baa2e11579583654583a066b69bd5a5d2f22423081f707ed6c0c3ba6d538b7
+libnettle8t64	3.10.1-1	nettle	https://deb.debian.org/debian/pool/main/n/nettle/libnettle8t64_3.10.1-1_amd64.deb	1b03d4a9cd9c8143ba50fe6396f36937e901a317d492d179f4596862c1731cfe
+libnghttp2-14	1.64.0-1.1+deb13u2	nghttp2	https://deb.debian.org/debian/pool/main/n/nghttp2/libnghttp2-14_1.64.0-1.1+deb13u2_amd64.deb	a5c10b427f9dc625754a9f323b07f2a76932a10161888e6e040c8f9448c13f05
+libnghttp3-9	1.8.0-1	nghttp3	https://deb.debian.org/debian/pool/main/n/nghttp3/libnghttp3-9_1.8.0-1_amd64.deb	388e4c33b72829cbf0d098afdc8539fa5ba7458eddb077f5538fdb4d5538716b
+libnss-myhostname	257.13-1~deb13u1	systemd	https://deb.debian.org/debian/pool/main/s/systemd/libnss-myhostname_257.13-1~deb13u1_amd64.deb	5b7ac96d265e0645f2c550ee04567f3653aa4461af71fbe0fe661a96ebda5489
+libopenjp2-7	2.5.3-2.1~deb13u2	openjpeg2	https://deb.debian.org/debian/pool/main/o/openjpeg2/libopenjp2-7_2.5.3-2.1~deb13u2_amd64.deb	7ddf6360e8845853ba3c9cfaefc2ad6b92b2627eb8564a257f5f2a4c857f8748
+libp11-kit0	0.25.5-3	p11-kit	https://deb.debian.org/debian/pool/main/p/p11-kit/libp11-kit0_0.25.5-3_amd64.deb	784bf2063e166c8bc851a32623b74ebd85c499043a9d57c5bbd64fa63447f45a
+libpam-modules	1.7.0-5	pam	https://deb.debian.org/debian/pool/main/p/pam/libpam-modules_1.7.0-5_amd64.deb	9679ade117f8775ac0471f48a92652ab8e8dcda4e2ff06de75158cded9cfd83c
+libpam-modules-bin	1.7.0-5	pam	https://deb.debian.org/debian/pool/main/p/pam/libpam-modules-bin_1.7.0-5_amd64.deb	cc72066d008444317738e8e931d6131b301466b4e2dd5ef5baa75fb1a45d61a7
+libpam0g	1.7.0-5	pam	https://deb.debian.org/debian/pool/main/p/pam/libpam0g_1.7.0-5_amd64.deb	4f5bde27d8df2de6ea8990319b42d9974f56a3ba9907ce7296fd0f8964fc9fb1
+libpcre2-8-0	10.46-1~deb13u3	pcre2	https://deb.debian.org/debian/pool/main/p/pcre2/libpcre2-8-0_10.46-1~deb13u3_amd64.deb	e226f661d918f04daf38cdbc4806b7ed7d6ef95c7eb0ade692fc350e31970040
+libpng16-16t64	1.6.48-1+deb13u6	libpng1.6	https://deb.debian.org/debian/pool/main/libp/libpng1.6/libpng16-16t64_1.6.48-1+deb13u6_amd64.deb	0f8034d1c2547760430c81e8d87e5d6acd533a3493c80cf76dbecd0343b6773c
+libpsl5t64	0.21.2-1.1+b1	libpsl (0.21.2-1.1)	https://deb.debian.org/debian/pool/main/libp/libpsl/libpsl5t64_0.21.2-1.1+b1_amd64.deb	59d42bb1f9ebc0d1776fe616efb08a7a8568b05982e00f70b03c63863db768ab
+libpython3-stdlib	3.13.5-1	python3-defaults	https://deb.debian.org/debian/pool/main/p/python3-defaults/libpython3-stdlib_3.13.5-1_amd64.deb	7e142ed64a81ccdd39714f213467bd365736ef341adb2be11be981f638b9175f
+libpython3.13-minimal	3.13.5-2+deb13u5	python3.13	https://deb.debian.org/debian/pool/main/p/python3.13/libpython3.13-minimal_3.13.5-2+deb13u5_amd64.deb	a4aa6a9a8c77f87bfe545e1d14ec42c001d189ace90e3aa75deec882b39dee49
+libpython3.13-stdlib	3.13.5-2+deb13u5	python3.13	https://deb.debian.org/debian/pool/main/p/python3.13/libpython3.13-stdlib_3.13.5-2+deb13u5_amd64.deb	db161322a3481d2c0c3b9a3b9a03c3ab0e2b1718f54b88755fb4a3f939165b84
+libqhull-r8.0	2020.2-6+b2	qhull (2020.2-6)	https://deb.debian.org/debian/pool/main/q/qhull/libqhull-r8.0_2020.2-6+b2_amd64.deb	3e79f13dcbcd87c8cdfae1e1302f9acb237b00f341103d38e475ac059f296121
+libraqm0	0.10.2-1	raqm	https://deb.debian.org/debian/pool/main/r/raqm/libraqm0_0.10.2-1_amd64.deb	417415530d831b044f75212676944de1fc5a87838d1cf28b318294450a1353b3
+libreadline8t64	8.2-6	readline	https://deb.debian.org/debian/pool/main/r/readline/libreadline8t64_8.2-6_amd64.deb	eeadf2b5e755c9f183883feea2d9b5b28560284275d5f54d3e55d0923b1d0967
+librtmp1	2.4+20151223.gitfa8646d.1-2+b5	rtmpdump (2.4+20151223.gitfa8646d.1-2)	https://deb.debian.org/debian/pool/main/r/rtmpdump/librtmp1_2.4+20151223.gitfa8646d.1-2+b5_amd64.deb	93baa2004cbe6c8721b9e81beed078612540aef120970b4751305c51c6697368
+libsasl2-2	2.1.28+dfsg1-9	cyrus-sasl2	https://deb.debian.org/debian/pool/main/c/cyrus-sasl2/libsasl2-2_2.1.28+dfsg1-9_amd64.deb	66e49d7ae026811b49a0050f18b0325960a2625ffd1ff60d91b7844a815fa9d2
+libsasl2-modules-db	2.1.28+dfsg1-9	cyrus-sasl2	https://deb.debian.org/debian/pool/main/c/cyrus-sasl2/libsasl2-modules-db_2.1.28+dfsg1-9_amd64.deb	a5c38659fbd62c33c6d9bfa2be43e75a572d1818531aad32dd74d0a58cc4bd19
+libselinux1	3.8.1-1	libselinux	https://deb.debian.org/debian/pool/main/libs/libselinux/libselinux1_3.8.1-1_amd64.deb	68bb8d32bd8d6d7d2f5952a169db03d1484b46ae1e52abccdec42a19dccea5d5
+libsemanage-common	3.8.1-1	libsemanage	https://deb.debian.org/debian/pool/main/libs/libsemanage/libsemanage-common_3.8.1-1_all.deb	65375d886749c236bd1da4d9990b7c2469d2fe66019a28e5614f6814376d3dcb
+libsemanage2	3.8.1-1	libsemanage	https://deb.debian.org/debian/pool/main/libs/libsemanage/libsemanage2_3.8.1-1_amd64.deb	f97da7505d17ad3bdd8fc56302256df7e158e5e0d8b02cb766654199cbc406a9
+libsepol2	3.8.1-1	libsepol	https://deb.debian.org/debian/pool/main/libs/libsepol/libsepol2_3.8.1-1_amd64.deb	3595d2d3a6d24695e7953f4f00cdfe6974c9242d9a8dfee8998e77fbf7b2ba09
+libsharpyuv0	1.5.0-0.1	libwebp	https://deb.debian.org/debian/pool/main/libw/libwebp/libsharpyuv0_1.5.0-0.1_amd64.deb	51934833d909588f7761fd84362114e90d8d2d38af57edf5df5c4a705e037547
+libsmartcols1	2.41.5-0+deb13u1	util-linux	https://deb.debian.org/debian/pool/main/u/util-linux/libsmartcols1_2.41.5-0+deb13u1_amd64.deb	d96bac9c8805685f2734885098a214b82950da6ebb182c27a6b7a124a0323392
+libsqlite3-0	3.46.1-7+deb13u2	sqlite3	https://deb.debian.org/debian/pool/main/s/sqlite3/libsqlite3-0_3.46.1-7+deb13u2_amd64.deb	0a459adaffd901109f7811ab65f58e7a957b4907d05539cf3d1184efdcde0468
+libssh2-1t64	1.11.1-1+deb13u2	libssh2	https://deb.debian.org/debian/pool/main/libs/libssh2/libssh2-1t64_1.11.1-1+deb13u2_amd64.deb	dbb1024c192d4d292b7cfa902b96076cfe81b56a5eed4fb28da36e8bf543e49a
+libssl3t64	3.5.9-1~deb13u1	openssl	https://deb.debian.org/debian/pool/main/o/openssl/libssl3t64_3.5.9-1~deb13u1_amd64.deb	ffefb9af363e0e4592251b2533eb06453c8e470f7772e40263c4b2129251a6d5
+libstdc++6	14.2.0-19	gcc-14	https://deb.debian.org/debian/pool/main/g/gcc-14/libstdc++6_14.2.0-19_amd64.deb	ab1fa05837aa7a92aae748fd07a18a35f7d18bb4a71c4724fe2bbf0e32089de0
+libsystemd0	257.13-1~deb13u1	systemd	https://deb.debian.org/debian/pool/main/s/systemd/libsystemd0_257.13-1~deb13u1_amd64.deb	ab0d4127b5e46e6f8c015a1db15a62ba9ae274cdefa150083adf90ada0600ea1
+libsz2	1.1.3-1+b1	libaec (1.1.3-1)	https://deb.debian.org/debian/pool/main/liba/libaec/libsz2_1.1.3-1+b1_amd64.deb	3ebda96a09d91c27ab0eb5984da573e576096831824e3b1bee03d1b7f3bfe5ed
+libtasn1-6	4.20.0-2+deb13u1	libtasn1-6	https://deb.debian.org/debian/pool/main/libt/libtasn1-6/libtasn1-6_4.20.0-2+deb13u1_amd64.deb	23fec6e06583ce2bad9b2c04c9b485e90440e259b1abf8677cd80d3ce60831ad
+libtcl8.6	8.6.16+dfsg-1	tcl8.6	https://deb.debian.org/debian/pool/main/t/tcl8.6/libtcl8.6_8.6.16+dfsg-1_amd64.deb	7cfa070ca822e572a91bf1719f6ac7d9b464dc8da4142ea68cbd31aeac2fc52a
+libtiff6	4.7.0-3+deb13u3	tiff	https://deb.debian.org/debian/pool/main/t/tiff/libtiff6_4.7.0-3+deb13u3_amd64.deb	6bb2038f36817ae1ee6d33df03917b21835dcc2e0f3e3e80a71390e83c171173
+libtinfo6	6.5+20250216-2	ncurses	https://deb.debian.org/debian/pool/main/n/ncurses/libtinfo6_6.5+20250216-2_amd64.deb	8b9f6a7983e9418564e48a627518de4c03917b56efe68d7f3e93bd8fffa1cc10
+libtk8.6	8.6.16-1	tk8.6	https://deb.debian.org/debian/pool/main/t/tk8.6/libtk8.6_8.6.16-1_amd64.deb	1241ce0b77475093756dd1ac8063f4d8de90e64146583c3a8fc47802627456ef
+libunistring5	1.3-2	libunistring	https://deb.debian.org/debian/pool/main/libu/libunistring/libunistring5_1.3-2_amd64.deb	6dd3490bef06ea1096f32d10766b7e016cf579bfae8451d1b7df15ce05b8aa46
+libuuid1	2.41.5-0+deb13u1	util-linux	https://deb.debian.org/debian/pool/main/u/util-linux/libuuid1_2.41.5-0+deb13u1_amd64.deb	c1bf4c4c3ff48c57fabf93307dfb56996b60cfa33927afc4158b5db36fb2721e
+libwebp7	1.5.0-0.1	libwebp	https://deb.debian.org/debian/pool/main/libw/libwebp/libwebp7_1.5.0-0.1_amd64.deb	c749744b04abdd1426b0c7718e516362c03a557c5151662092d6d4f2cef6e7c1
+libwebpdemux2	1.5.0-0.1	libwebp	https://deb.debian.org/debian/pool/main/libw/libwebp/libwebpdemux2_1.5.0-0.1_amd64.deb	b6e4aba184b2c3f7ce88b3e49557fe0c38c909df54528ebe5e167ad651f0f593
+libwebpmux3	1.5.0-0.1	libwebp	https://deb.debian.org/debian/pool/main/libw/libwebp/libwebpmux3_1.5.0-0.1_amd64.deb	8bc86d509406ad496b6414c7068b3dadc0f8c502027973cbf1765c7bb54fabdf
+libx11-6	2:1.8.12-1	libx11	https://deb.debian.org/debian/pool/main/libx/libx11/libx11-6_1.8.12-1_amd64.deb	b5a3fd3bf8c8fd0364bfb9bea00dcba7fc301229bd02dded084632d31f5b0fb3
+libx11-data	2:1.8.12-1	libx11	https://deb.debian.org/debian/pool/main/libx/libx11/libx11-data_1.8.12-1_all.deb	c54f87069888f80ba4da586da6147d74c7598ccdd8b90906dbc4271fa414c738
+libxau6	1:1.0.11-1	libxau	https://deb.debian.org/debian/pool/main/libx/libxau/libxau6_1.0.11-1_amd64.deb	689a9f0e0ba3e2c65431f864871e303ee904de69dd28abfc462663fae030227f
+libxcb1	1.17.0-2+b1	libxcb (1.17.0-2)	https://deb.debian.org/debian/pool/main/libx/libxcb/libxcb1_1.17.0-2+b1_amd64.deb	5c222a72d11b866447da31693254f738430726e3e065a384e82687b2fd2f978b
+libxdmcp6	1:1.1.5-1	libxdmcp	https://deb.debian.org/debian/pool/main/libx/libxdmcp/libxdmcp6_1.1.5-1_amd64.deb	0740dc760916b2008b45417a42a8fd7dd5de370fb57d31373f15034cda8acf0b
+libxext6	2:1.3.4-1+b3	libxext (2:1.3.4-1)	https://deb.debian.org/debian/pool/main/libx/libxext/libxext6_1.3.4-1+b3_amd64.deb	fc618ec40465e5ce48622606299cb47833efc3fb235ba15543b81f850722f443
+libxft2	2.3.6-1+b4	xft (2.3.6-1)	https://deb.debian.org/debian/pool/main/x/xft/libxft2_2.3.6-1+b4_amd64.deb	0226da7b9186ab7a9f78efcbbefa7ce3b3b398745e1909e124a3d58471fa0edc
+libxml2	2.12.7+dfsg+really2.9.14-2.1+deb13u3	libxml2	https://deb.debian.org/debian/pool/main/libx/libxml2/libxml2_2.12.7+dfsg+really2.9.14-2.1+deb13u3_amd64.deb	e0c6b63ce4602a036a526f60fe5e6c1586710688058d98fc1001b9b3147b7efd
+libxrender1	1:0.9.12-1	libxrender	https://deb.debian.org/debian/pool/main/libx/libxrender/libxrender1_0.9.12-1_amd64.deb	9d042dfd5e613be1e02e6ddd0c5c4adef19c5eb08f6db838c2eba672c496dca4
+libxslt1.1	1.1.35-1.2+deb13u3	libxslt	https://deb.debian.org/debian/pool/main/libx/libxslt/libxslt1.1_1.1.35-1.2+deb13u3_amd64.deb	c8e5a745ca3afaa079b01e0c00d80a241101d1ab840407fcd4bb423de3326160
+libxss1	1:1.2.3-1+b3	libxss (1:1.2.3-1)	https://deb.debian.org/debian/pool/main/libx/libxss/libxss1_1.2.3-1+b3_amd64.deb	302d4a97800429fa0d67ae2e0e8e3adc1228b12d25d3d3cca6c9d24eeff40a6c
+libxxhash0	0.8.3-2	xxhash	https://deb.debian.org/debian/pool/main/x/xxhash/libxxhash0_0.8.3-2_amd64.deb	81da7064d56fc044f5db4bb3c1e80ff50a4986dcbbf80d958eeca565b44c157f
+libyaml-0-2	0.2.5-2	libyaml	https://deb.debian.org/debian/pool/main/liby/libyaml/libyaml-0-2_0.2.5-2_amd64.deb	8a5475402801de445a17887bb72d03613565a6a84b216b4b606d1462c613eeb2
+libzopfli1	1.0.3-3	zopfli	https://deb.debian.org/debian/pool/main/z/zopfli/libzopfli1_1.0.3-3_amd64.deb	f3ed4274d4cd6a8a82ce57cf34cf4760a6373e2af9a40f4509396779d5372533
+libzstd1	1.5.7+dfsg-1	libzstd	https://deb.debian.org/debian/pool/main/libz/libzstd/libzstd1_1.5.7+dfsg-1_amd64.deb	2f6a2aeacfc925eba8b00ac9139bc4bfccf8cacb09eb93de067074b26948eef9
+login.defs	1:4.17.4-2	shadow	https://deb.debian.org/debian/pool/main/s/shadow/login.defs_4.17.4-2_all.deb	b4bbb8242cbf5588de7aafeb9d578a3dee1db2891f444ab454fd30bd80ccf2b4
+lsb-base	11.6	lsb	https://deb.debian.org/debian/pool/main/l/lsb/lsb-base_11.6_all.deb	f8bedd167280e76636df3a1bc023cd2906d458916c1af4c1d7912c5b971fc642
+mawk	1.3.4.20250131-1	mawk	https://deb.debian.org/debian/pool/main/m/mawk/mawk_1.3.4.20250131-1_amd64.deb	ade14470c4dff8921bca6ca8b1ea20eadc0f2178b48caff3c74534b17a633292
+media-types	13.0.0	media-types	https://deb.debian.org/debian/pool/main/m/media-types/media-types_13.0.0_all.deb	0788e4b0b72db1bcf74a19cb24c3511e7770ad0b341f0f30e361701c3072f53e
+mount	2.41.5-0+deb13u1	util-linux	https://deb.debian.org/debian/pool/main/u/util-linux/mount_2.41.5-0+deb13u1_amd64.deb	eb70a615114ac40123768beb20e302554d5cb7edb33290be7e418ebe1075c878
+netbase	6.5	netbase	https://deb.debian.org/debian/pool/main/n/netbase/netbase_6.5_all.deb	76bafa92947ebd37b0a6f9ec6570412041f56edebc1c66d323731216d318471e
+openssl-provider-legacy	3.5.9-1~deb13u1	openssl	https://deb.debian.org/debian/pool/main/o/openssl/openssl-provider-legacy_3.5.9-1~deb13u1_amd64.deb	67c70904c8d494b4631e136a6bdb692cbb44515757d63c55e7bd1d2016f9f09f
+passwd	1:4.17.4-2	shadow	https://deb.debian.org/debian/pool/main/s/shadow/passwd_4.17.4-2_amd64.deb	c5eaef41c6947d2888fa3462f787a7e02158b997bd0119154283f425ba57b8b8
+python-matplotlib-data	3.10.1+dfsg1-4	matplotlib	https://deb.debian.org/debian/pool/main/m/matplotlib/python-matplotlib-data_3.10.1+dfsg1-4_all.deb	4fac090948410368e37afb5015ab7b7153452958e270ab9644471230bbe5950c
+python3	3.13.5-1	python3-defaults	https://deb.debian.org/debian/pool/main/p/python3-defaults/python3_3.13.5-1_amd64.deb	c1388174dc7140e6c19a6dd39f8a0dcb38a835cd66c65644e0dded43d5223cb0
+python3-attr	25.3.0-1	python-attrs	https://deb.debian.org/debian/pool/main/p/python-attrs/python3-attr_25.3.0-1_all.deb	72cee7fff9e57e8410956e3071ffe910d9de14ddedf14d598a616319428b369c
+python3-brotli	1.1.0-2+deb13u1	brotli	https://deb.debian.org/debian/pool/main/b/brotli/python3-brotli_1.1.0-2+deb13u1_amd64.deb	01d6731497f5fb5641dfd53be15bf788d9b4900a31b311551584abacef8dbbdf
+python3-contourpy	1.3.1-1+b1	contourpy (1.3.1-1)	https://deb.debian.org/debian/pool/main/c/contourpy/python3-contourpy_1.3.1-1+b1_amd64.deb	d7b58cd4823af40576faa51356f1c53ed5215ee25de3870d23a66dd69fe222cc
+python3-cycler	0.12.1-1	python-cycler	https://deb.debian.org/debian/pool/main/p/python-cycler/python3-cycler_0.12.1-1_all.deb	3deb8f4ec8a7dbd094829ac1d34daa1c95a2078dd2d64830a24b4f3d41178afc
+python3-dateutil	2.9.0-4	python-dateutil	https://deb.debian.org/debian/pool/main/p/python-dateutil/python3-dateutil_2.9.0-4_all.deb	c86f3b7e878e8035b0850cd4e0d0ee014a4b5ee4a8fb7386d8998e100452d06c
+python3-decorator	5.2.1-2	python-decorator	https://deb.debian.org/debian/pool/main/p/python-decorator/python3-decorator_5.2.1-2_all.deb	2822307c88b15aed40b62910dbb79523fad7bea9585c750788a4c6d00e76b03e
+python3-fonttools	4.57.0-1+deb13u1	fonttools	https://deb.debian.org/debian/pool/main/f/fonttools/python3-fonttools_4.57.0-1+deb13u1_amd64.deb	d7c0772c0879f02f85d6ca2e999dc07ef9043372411cb7c4fa4d070cc0b8e401
+python3-fs	2.4.16-7	python-fs	https://deb.debian.org/debian/pool/main/p/python-fs/python3-fs_2.4.16-7_all.deb	9fa1f0a961abd80f00c8eff66f813a5fae5d718d37cb6762144d494ddae12efe
+python3-kiwisolver	1.4.7-3+b1	kiwisolver (1.4.7-3)	https://deb.debian.org/debian/pool/main/k/kiwisolver/python3-kiwisolver_1.4.7-3+b1_amd64.deb	5e6946fb8bdcddb8b296462c76312a65b49e628b7f1b5231194e3cb4ed0e7e60
+python3-lxml	5.4.0-1	lxml	https://deb.debian.org/debian/pool/main/l/lxml/python3-lxml_5.4.0-1_amd64.deb	d3d2ae79d21d2433305a69d28bddf226331b3c13b5e53b71443f18366a425045
+python3-lz4	4.4.0+dfsg-2	python-lz4	https://deb.debian.org/debian/pool/main/p/python-lz4/python3-lz4_4.4.0+dfsg-2_amd64.deb	90be8e6610a83f8fa9e8d37b202e066ca668c5060f65c8d6839dc97c526b6561
+python3-matplotlib	3.10.1+dfsg1-4	matplotlib	https://deb.debian.org/debian/pool/main/m/matplotlib/python3-matplotlib_3.10.1+dfsg1-4_amd64.deb	dcba2cb59e263f1be6e23293cc3016f526e9b4551e92e9b43067031b21f51d7c
+python3-meep	1.29.0-2	meep	https://deb.debian.org/debian/pool/main/m/meep/python3-meep_1.29.0-2_amd64.deb	2fe7b1029f9cf8c5e14f41c0b3ce8e4feda2bda056395cc00ba6d5c14d87ec06
+python3-minimal	3.13.5-1	python3-defaults	https://deb.debian.org/debian/pool/main/p/python3-defaults/python3-minimal_3.13.5-1_amd64.deb	a5d2371bebf3689f676e3f3bae800371bcc4392a8a51269e23d528249b399615
+python3-mpmath	1.3.0-1	mpmath	https://deb.debian.org/debian/pool/main/m/mpmath/python3-mpmath_1.3.0-1_all.deb	36596f8992df86d1acada0b5d3e64307449ca13326090fb8d6423e8f8d6d9e60
+python3-numpy	1:2.2.4+ds-1	numpy	https://deb.debian.org/debian/pool/main/n/numpy/python3-numpy_2.2.4+ds-1_amd64.deb	eacb51b412e4621e4b6d631a479f6f0589522416e494d8da0e680f1863b5cb44
+python3-numpy-dev	1:2.2.4+ds-1	numpy	https://deb.debian.org/debian/pool/main/n/numpy/python3-numpy-dev_2.2.4+ds-1_amd64.deb	c051209f015056a27580a73a14301a64ce9577186e1367732e759349b6e0384d
+python3-packaging	25.0-1	python-packaging	https://deb.debian.org/debian/pool/main/p/python-packaging/python3-packaging_25.0-1_all.deb	d70c8469f6e9c6105e1ebcd3ebdc963f11dadbeddd89d2d1a2a3cb1c97d2ecbc
+python3-pil	11.1.0-5+deb13u4	pillow	https://deb.debian.org/debian/pool/main/p/pillow/python3-pil_11.1.0-5+deb13u4_amd64.deb	df0b2a77d6e4486a656dfadc89ab9d0a8a77bc4cc7242b26fba7217dc9b02870
+python3-pil.imagetk	11.1.0-5+deb13u4	pillow	https://deb.debian.org/debian/pool/main/p/pillow/python3-pil.imagetk_11.1.0-5+deb13u4_amd64.deb	dd7559938e505581424188c795322b2ba8ac360ac1137c70e9b89cf9529a9245
+python3-platformdirs	4.3.7-1	platformdirs	https://deb.debian.org/debian/pool/main/p/platformdirs/python3-platformdirs_4.3.7-1_all.deb	53e10f9029f195496f26f224f7166e9a5dceb58cc0242a9b167485bfc16a4b97
+python3-pyparsing	3.1.2-1	pyparsing	https://deb.debian.org/debian/pool/main/p/pyparsing/python3-pyparsing_3.1.2-1_all.deb	f784864f3835bc7e62391350418f28958cc004f1d46690a5c03300ec0a9bcc54
+python3-scipy	1.15.3-1	scipy	https://deb.debian.org/debian/pool/main/s/scipy/python3-scipy_1.15.3-1_amd64.deb	a13e6ad1afcaaee1d67aaba9fb6151acee2fa0879f9b698360fb1c75520297ad
+python3-sympy	1.13.3-5	sympy	https://deb.debian.org/debian/pool/main/s/sympy/python3-sympy_1.13.3-5_all.deb	62fef103cd6b536e1c49808f0a6ac2aeb2c951e355cec3d461425ae1551d5f8b
+python3-tk	3.13.5-1	python3-stdlib-extensions	https://deb.debian.org/debian/pool/main/p/python3-stdlib-extensions/python3-tk_3.13.5-1_amd64.deb	559d0156f41370d7306001cee2a6e9278ccc1562a4ca2ff5fc27392f863bfd24
+python3-ufolib2	0.17.1+dfsg1-1	ufolib2	https://deb.debian.org/debian/pool/main/u/ufolib2/python3-ufolib2_0.17.1+dfsg1-1_all.deb	de5fdd51d77d379998172e525d93834318e90b8d395ca0c0476c08723cfb760d
+python3-unicodedata2	15.1.0+ds-1+b4	python-unicodedata2 (15.1.0+ds-1)	https://deb.debian.org/debian/pool/main/p/python-unicodedata2/python3-unicodedata2_15.1.0+ds-1+b4_amd64.deb	5bedfa9491fe279b9b253daf9302cba8fab2918e5ddf8ef950cf8d1cdf5aa37f
+python3-yaml	6.0.2-1+b2	pyyaml (6.0.2-1)	https://deb.debian.org/debian/pool/main/p/pyyaml/python3-yaml_6.0.2-1+b2_amd64.deb	0019c4e7848c83a0d6bcb78cca902b5cdb1714aa6370ba01955b1fed6f667056
+python3-zopfli	0.2.3.post1-1+b1	python-zopfli (0.2.3.post1-1)	https://deb.debian.org/debian/pool/main/p/python-zopfli/python3-zopfli_0.2.3.post1-1+b1_amd64.deb	e46e2f93488653cfe804cc3f4682e59fdbc8421040d1c542e35667886ee28361
+python3.13	3.13.5-2+deb13u5	python3.13	https://deb.debian.org/debian/pool/main/p/python3.13/python3.13_3.13.5-2+deb13u5_amd64.deb	460c1fd72845516ac3ce9d1686916f3ab2e4c86f8a9746e14d26243a47e2b98d
+python3.13-minimal	3.13.5-2+deb13u5	python3.13	https://deb.debian.org/debian/pool/main/p/python3.13/python3.13-minimal_3.13.5-2+deb13u5_amd64.deb	c1fda9e7b1bf15b2fa75a238d8a8710e142fe14c722fc650c5fc614f078c9073
+python3.13-tk	3.13.5-2+deb13u5	python3.13	https://deb.debian.org/debian/pool/main/p/python3.13/python3.13-tk_3.13.5-2+deb13u5_amd64.deb	dca652349aad36d6579aaad84f70f4778454fef4f8fec34f6c753866e1adbb77
+readline-common	8.2-6	readline	https://deb.debian.org/debian/pool/main/r/readline/readline-common_8.2-6_all.deb	f77e8aa0bf0de618f11cb0b21658a4ed60f177d63b3cf26d7fc3706b6d0eaaa9
+sed	4.9-2+deb13u1	sed	https://deb.debian.org/debian/pool/main/s/sed/sed_4.9-2+deb13u1_amd64.deb	7071270ed4f6adda55bc4f926347fb847bacaffbdee3dff917bc6006ed7e3775
+sysvinit-utils	3.14-4	sysvinit	https://deb.debian.org/debian/pool/main/s/sysvinit/sysvinit-utils_3.14-4_amd64.deb	c7e957360dff89675b491e501b00047cf750695178cabab167c92fc260d358ec
+tar	1.35+dfsg-3.1	tar	https://deb.debian.org/debian/pool/main/t/tar/tar_1.35+dfsg-3.1_amd64.deb	214c02e1aa291076a3147b8a4c4cae02fadf4c67df629186e3e313726faef1de
+tk8.6-blt2.5	2.5.3+dfsg-8	blt	https://deb.debian.org/debian/pool/main/b/blt/tk8.6-blt2.5_2.5.3+dfsg-8_amd64.deb	9f9ba386406c21e14b706ba137f1fe09d025636e2099b3f8eaee1948681fd58a
+tzdata	2026f-0+deb13u1	tzdata	https://deb.debian.org/debian/pool/main/t/tzdata/tzdata_2026f-0+deb13u1_all.deb	2c1c561091402883430d0d47c57a3c0aa00b44afc8a6239265065a87211a5c11
+unicode-data	15.1.0-1	unicode-data	https://deb.debian.org/debian/pool/main/u/unicode-data/unicode-data_15.1.0-1_all.deb	44d03e773a178dc46478b7b8348cd22ee856636138793cee26ff4d5050860995
+x11-common	1:7.7+24+deb13u1	xorg	https://deb.debian.org/debian/pool/main/x/xorg/x11-common_7.7+24+deb13u1_all.deb	57a981938506b26dc552f19cafeaa8c04e9b59dc7508509151f8507a9d4e5f24
+zlib1g	1:1.3.dfsg+really1.3.1-1+deb13u1	zlib	https://deb.debian.org/debian/pool/main/z/zlib/zlib1g_1.3.dfsg+really1.3.1-1+deb13u1_amd64.deb	8c27c342230503b73dfde629642c3b352e87b554e06d60cf58772f236a305ceb
