@@ -5,18 +5,29 @@ import {$,esc,num,dialog,download,table,chart} from './common.js'
 export function laserReferences(){
  dialog('Библиотека моделей · лазерное воздействие',`
   <article class="ls-doc">
+   <h3>Адаптивная сетка факела</h3>
+   <p>После первого появления пара и далее через заданное число активных шагов грани перемещаются по x, y и z. Сгущение происходит у больших градиентов плотности и давления. Пересечения старых и новых объёмов задают доли переноса масс, импульса и энергии. Число ячеек и размеры области постоянны. При нулевом сгущении остаётся равномерная сетка.</p>
+   <a target="_blank" rel="noopener" href="https://doi.org/10.1137/0731038">Huang, Ren, Russell · подвижные сетки и равнораспределение</a>
+   <h3>Трёхмерный обмен излучением</h3>
+   <p>Шесть потоков через общие грани вдоль ±x, ±y, ±z. Каждая ячейка поглощает и испускает свет, передавая выходной поток соседу. На нижней границе учитывается диффузное отражение. На остальных гранях свет уходит из расчётной области. Угловое разрешение ограничено осями. Косые лучи и рассеяние не разрешаются.</p>
+   <a target="_blank" rel="noopener" href="https://doi.org/10.2514/3.105">Fiveland · дискретные ординаты в трёхмерном переносе</a>
+   <h3>Спектральные линии · профиль Фойгта</h3>
+   <p>Профиль Фойгта объединяет доплеровское уширение по температуре тяжёлых частиц и массе атома с заданной полной лоренцевой шириной на половине высоты. Добавка к поглощению пропорциональна доле выбранного заряда. Источник тепловой. В примере нейтрального Si только длины волн взяты из таблицы NIST для воздуха. Силы и ширины условны, уровни возбуждения не рассчитываются.</p>
+   <a target="_blank" rel="noopener" href="https://physics.nist.gov/PhysRefData/Handbook/Tables/silicontable2.htm">NIST · линии кремния</a>
+   <a target="_blank" rel="noopener" href="https://www.sciencedirect.com/science/article/pii/S0030401800005642">Форма и эквивалентные ширины профиля Фойгта</a>
+   <a target="_blank" rel="noopener" href="https://doi.org/10.1007/11758549_34">Численное решение уравнений Эйлера на GPU</a>
    <h3>Объёмная плазма · газовая динамика</h3>
    <p>В «Связанном 3D» отметка объёмной плазмы включает сетку x, y, z. Через грани переносятся массы состояний 0…+3, три компоненты импульса и энергия. Поток Русанова, шаг по условию Куранта. Испарение питает нижний ряд, боковые и верхняя грани открыты. Скорость газа общая, температуры электронов и тяжёлых частиц различны. Сетка привязана к исходной плоскости мишени. Магнитных сил и раздельного дрейфа зарядов нет.</p>
    <a target="_blank" rel="noopener" href="https://www.mathnet.ru/eng/zvmmf7987">В. В. Русанов · расчёт взаимодействия ударных волн с препятствиями</a>
    <a target="_blank" rel="noopener" href="https://www.sciencedirect.com/science/article/pii/0169433295003738">Трёхмерное расширение лазерного факела</a>
    <h3>Спектральный перенос</h3>
-   <p>Задайте 2–8 полос от нуля до бесконечности. Доля энергии в каждой вычисляется интегрированием закона Планка. Для полосы задаются массовый коэффициент поглощения газа и ε поверхности. Прямой и обратный проход через ячейки по высоте учитывают собственное излучение, поглощение и диффузное отражение. Источник определяется температурой тяжёлых частиц. Бокового переноса света, рассеяния и отдельных спектральных линий нет.</p>
+   <p>Задайте 2–8 полос от нуля до бесконечности. Доля энергии в каждой вычисляется интегрированием закона Планка. Для полосы задаются массовый коэффициент поглощения газа и ε поверхности. Прямой и обратный проход через ячейки по высоте учитывают собственное излучение, поглощение и диффузное отражение. Источник определяется температурой тяжёлых частиц. При выключенном пространственном переносе нет бокового обмена светом и отдельных линий.</p>
    <a target="_blank" rel="noopener" href="https://ojs.cvut.cz/ojs/index.php/PPT/article/view/9046">Многополосное описание излучения плазмы</a>
    <h3>Вязкий нагрев расплава</h3>
    <p>Тепло от молекулярной и вихревой вязкости LES равно потере кинетической энергии при парном вязком обмене. В расчёте учитывается поправка конечного шага. Давление, капиллярные силы и торможение при затвердевании считаются отдельно и в этот источник не входят.</p>
    <a target="_blank" rel="noopener" href="https://planets.utsc.utoronto.ca/~pawel/PHYD57/monaghan-sph2005.pdf">Monaghan · SPH, вязкое нагревание и уравнение энергии</a>
    <h3>Оптика и кинетика на GPU</h3>
-   <p>В объёмном режиме OpenCL FP64 рассчитывает экранирование Друде, отражение и нелинейные потери в мишени, перенос по полосам, обмен энергией и переходы между четырьмя зарядами. CPU готовит свойства материала и источники Планка, интегрирует движение газа и частиц.</p>
+   <p>В объёмном режиме OpenCL FP64 рассчитывает экранирование Друде, отражение и нелинейные потери в мишени, перенос по полосам, обмен энергией и переходы между четырьмя зарядами. GPU обновляет массы, импульс и энергию газа методом Русанова. CPU выбирает шаг, адаптирует сетку, готовит свойства вещества и источники Планка, интегрирует движение частиц.</p>
    <a target="_blank" rel="noopener" href="https://www.sciencedirect.com/science/article/pii/S0010465514002616">Дискретные ординаты на CPU и GPU</a>
    <a target="_blank" rel="noopener" href="https://doi.org/10.1088/0953-4075/25/11/026">Нестационарная ионизация в лазерной плазме</a>
    <h3>Связанный 3D · теплоперенос и затвердевание</h3>
@@ -191,6 +202,10 @@ export function experiment(env,cfg,physics){
  if(saved.generator)rng.value=saved.generator
  if(['pulse_train','ttm','processing','coupled','convergence'].includes(saved.kind))select.value=saved.kind
  if(saved.thermal)$('ls-heat').value=saved.thermal
+ $('ls-si-lines').onclick=()=>{
+  if(!$('ls-lines').value.trim())$('ls-lines').value='288.15771 0.08 800 0\n390.5523 0.07 900 0'
+  reset()
+ }
  $('ls-synthetic').onclick=()=>{fillProcess(layers);reset()}
  $('ls-demo').onclick=()=>{
   layers.forEach((l,i)=>Object.entries({ce:30000,cl:2000000,ke:30,kl:2,exchange:3e16}).forEach(([k,v])=>{
@@ -214,12 +229,13 @@ export function experiment(env,cfg,physics){
   $('ls-ttm').hidden=$('ls-ttm').disabled=!two
   if(two)layers.forEach((_,i)=>{$('ls-ce'+i).required=!$('ls-table'+i).value.trim()})
   $('ls-replay').hidden=$('ls-seed').disabled=rng.value==='system'
+  $('pl-line-chart')?._observer?.disconnect()
   $('ls-history')?._observer?.disconnect()
   box.replaceChildren();status.textContent='';$('ls-save').disabled=true
  }
  reset();form.oninput=reset
  $('ls-stop').onclick=()=>env.stopStudy()
- $('dialog').addEventListener('close',()=>{if(busy)env.stopStudy();$('ls-history')?._observer?.disconnect()},{once:true})
+ $('dialog').addEventListener('close',()=>{if(busy)env.stopStudy();$('pl-line-chart')?._observer?.disconnect();$('ls-history')?._observer?.disconnect()},{once:true})
  form.onsubmit=async e=>{
   e.preventDefault()
   if(busy)return
@@ -238,6 +254,10 @@ export function experiment(env,cfg,physics){
   if(linked&&$('ls-volume').checked){
    const bands=$('ls-bands').value.trim().split(/\r?\n/).filter(r=>r.trim()).map(r=>r.trim().split(/\s+/).map(Number))
    options.coupled.volume={nz:read('nzgas'),bands}
+   if($('ls-spatial').checked){
+    const lines=$('ls-lines').value.trim().split(/\r?\n/).filter(r=>r.trim()).map(r=>r.trim().split(/\s+/).map(Number))
+    options.coupled.volume.spatial={strength:read('strength'),interval:read('interval'),lines}
+   }
   }
   if(kind==='convergence')Object.assign(options,{batches,tolerance,mapRadius})
   if(['photons','ttm'].includes(kind))Object.assign(options,{thermal,mapRadius,...(thermal==='two'?{ttm}:thermal==='single'?{physics}:{})})

@@ -91,6 +91,7 @@ export function toggleEffects(){
  block.disabled=block.hidden=!linked
  $('ls-adapter').disabled=$('ls-device').value!=='GPU'
  const volume=linked&&$('ls-volume').checked
+ $('ls-spatial-params').disabled=$('ls-spatial-params').hidden=!volume||!$('ls-spatial').checked
  $('ls-bands-panel').hidden=$('ls-bands-panel').disabled=!volume
  for(const id of ['epsilon','grey']){
   const el=$('ls-'+id)
@@ -139,7 +140,7 @@ export function processingInputs(layers,saved,wavelength,val){
  return `<fieldset id="ls-material">
  <fieldset id="ls-linked">
  <h3>Объёмный расчёт от начала импульса</h3>
- <p>В объёмном режиме GPU рассчитывает SPH, поглощение лазера, спектральное излучение и кинетику. Движение газа рассчитывается на CPU. В режиме отдельных столбцов GPU ускоряет только SPH и теплопроводность. Для GPU нужен системный драйвер OpenCL с FP64. Номер с нуля среди совместимых GPU.</p>
+ <p>В объёмном режиме GPU рассчитывает SPH, поглощение лазера, спектральное излучение и кинетику. Потоки газа и обновление ячеек также выполняются на GPU. Адаптация и выбор шага остаются на CPU. В режиме отдельных столбцов GPU ускоряет только SPH и теплопроводность. Для GPU нужен системный драйвер OpenCL с FP64. Номер с нуля среди совместимых GPU.</p>
  <div class="ls-params">
  <label>Устройство<select id="ls-device"><option>CPU</option><option value="GPU" ${c.device==='GPU'?'selected':''}>GPU · OpenCL FP64</option></select></label>
  ${val('adapter','Номер GPU',c.adapter??0,0,31,1)}
@@ -153,6 +154,16 @@ export function processingInputs(layers,saved,wavelength,val){
  <label>Полосы · верхняя граница в нм, поглощение газа в м²/кг, излучательная способность тела
  <textarea rows="5" id="ls-bands" required>${esc((c.volume?.bands||[[400,3000,.4],[900,2000,.5],[3000,1000,.6],[0,500,.7]]).map(r=>r.join(' ')).join('\n'))}</textarea></label>
  <small>От 2 до 8 строк по возрастанию границ. Последняя граница 0 означает бесконечность. Коэффициенты для примера условные. До 16 384 ячеек. Высота ячейки задаётся в разделе плазмы.</small>
+ <label class="ls-effect"><input type="checkbox" id="ls-spatial" ${c.volume?.spatial?'checked':''}>Адаптивная сетка, перенос света по x, y, z и линии</label>
+ <fieldset id="ls-spatial-params">
+ <div class="ls-params">${val('strength','Сгущение · 0 без адаптации',c.volume?.spatial?.strength??2,0,4)}
+ ${val('interval','Период перестроения, шагов газа',c.volume?.spatial?.interval??12,4,200,1)}</div>
+ <label>Центр линии, нм · ширина Лоренца, нм · интеграл поглощения, м²·нм/кг · заряд 0…3
+ <textarea rows="3" id="ls-lines" placeholder="Пусто для расчёта без линий">${esc((c.volume?.spatial?.lines||[]).map(r=>r.join(' ')).join('\n'))}</textarea></label>
+ <div class="row"><button id="ls-si-lines" type="button" style="flex:none">Пример Si I</button>
+ <small>До четырёх строк. Длины волн Si I из NIST в воздухе, ширины и силы условные. Пример заполняет только пустое поле.</small></div>
+ <small>Шесть направлений вдоль координатных осей. Меняются размеры ячеек газа, число ячеек сохраняется. До 450 000 пар «ячейка и спектральный интервал».</small>
+ </fieldset>
  </fieldset>
  <small>До 4096 частиц. Шаг задаётся ниже, в гидродинамике. Смещение по x относится к пучку. Без отметки рассчитываются независимые столбцы с серым излучением. Акустический откол доступен отдельно в методе «Нелинейная оптика, плавление и кратер». Параметры по умолчанию условные.</small>
  </fieldset>

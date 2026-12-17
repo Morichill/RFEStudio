@@ -1,4 +1,4 @@
-import {$,num,table,csv} from './common.js'
+import {$,num,table,csv,chart} from './common.js'
 
 const names=['Плотность, кг/м³','Электроны, м⁻³','Электронная температура, К','Тяжёлые частицы, К','Средний заряд','Давление, МПа','Скорость x, м/с','Скорость y, м/с','Скорость z, м/с']
 const fmt=x=>Math.abs(x)>1e4||Math.abs(x)<.01&&x?x.toExponential(3):num(x,4)
@@ -17,6 +17,14 @@ export function plumePanel(data){
  <div id="pl-inspect" class="ls-stats"></div>
  <small>Сечение последнего кадра. Стрелки показывают проекцию скорости. Координаты в мкм от центра поверхности. Наведите указатель на ячейку для просмотра значений.</small>
  <p>В газе ${fmt(v.remaining_pg)} пг · ушло ${fmt(v.escaped_pg)} пг · ${v.steps} шагов переноса · невязка массы ${fmt(100*v.mass_error)} %</p>
+ ${v.grid?`<p>Перестроений сетки · ${v.grid.history.length}. Уход излучения в пДж по осям x, y, z · ${s.leakage_uJ.map(x=>fmt(x*1e6)).join(' / ')}. Интервалов спектра · ${s.bins}.</p>
+ <button type="button" id="pl-grid-csv">Сетка CSV</button>`:''}
+ ${s.lines?.length?`<h3>Линии · энергия за опыт, пДж/нм</h3>
+ <div class="row"><select id="pl-line" aria-label="Линия">${s.lines.map(l=>'<option>'+num(l.center_nm,6)+' нм · заряд '+l.charge+'</option>').join('')}</select>
+ <select id="pl-channel" aria-label="Поток"><option>Наружу</option><option>К телу</option><option>От тела</option><option>В газе, нетто</option></select>
+ <button type="button" id="pl-lines-csv" style="flex:none">Линии CSV</button></div>
+ <div id="pl-line-chart" style="height:230px"></div><div class="ls-stats" id="pl-value"></div>
+ <small>Показана спектральная плотность вместе с фоном. Отрицательный обмен означает охлаждение газа. Наведите указатель для чтения значений.</small>`:''}
  <h3>Тепловое излучение за опыт · пДж</h3>
  ${table(['Полоса, нм','От тела','К телу','В газе, нетто','Наружу'],s.bands.map((r,i)=>[
   (s.bands[i-1]?.[0]||0)+' – '+(r[0]||'∞'),...r.slice(3,6).map(x=>fmt(x*1e6)),
@@ -34,7 +42,22 @@ export function showPlume({volume:v,spectrum:s}){
  if(!v)return
  const canvas=$('pl-map'),ctx=canvas.getContext('2d'),plane=$('pl-plane'),field=$('pl-field'),slice=$('pl-slice')
  const [nx,ny,nz]=[...v.shape].reverse(),dims=[nx,ny,nz],spacing=v.spacing_um
- const coord=(j,i)=>(i+.5-(j===2?0:dims[j]/2))*spacing[j]
+ const edges=v.grid?.edges_um||dims.map((n,j)=>Array.from({length:n+1},(_,i)=>(i-(j===2?0:n/2))*spacing[j]))
+ const coord=(j,i)=>(edges[j][i]+edges[j][i+1])/2
+ if(v.grid)$('pl-grid-csv').onclick=()=>csv('grid',['active_step','min_dx_um','min_dy_um','min_dz_um'],v.grid.history)
+ if(s.lines?.length){
+  const select=$('pl-line'),channel=$('pl-channel')
+  select.onchange=channel.onchange=()=>{
+   const l=s.lines[select.selectedIndex],col=[5,3,2,4][channel.selectedIndex]
+   const rows=l.samples.map(r=>[r[0],r[col]])
+   chart($('pl-line-chart'),rows,['Плотность'],false,r=>{
+    $('pl-value').textContent=num(r[0],7)+' нм · '+fmt(r[1])+' пДж/нм'
+   },'нм')
+  }
+  select.onchange()
+  $('pl-lines-csv').onclick=()=>csv('lines',['center_nm','charge','wavelength_nm','bin_nm','emitted_pJ_nm','returned_pJ_nm','gas_net_pJ_nm','escape_pJ_nm'],
+   s.lines.flatMap(l=>l.samples.map(row=>[l.center_nm,l.charge,...row])))
+ }
  const at=p=>v.fields[p[0]+nx*(p[1]+ny*p[2])]
  function paint(){
   const [a,b,c]=[[0,2,1],[1,2,0],[0,1,2]][plane.selectedIndex]
@@ -56,8 +79,11 @@ export function showPlume({volume:v,spectrum:s}){
   ctx.fillText(num(h*spacing[b]*(b===2?1:.5),2),left-38,base-h*dy+12)
   ctx.fillText(num(b===2?0:-h*spacing[b]/2,2),left-38,base)
   for(let i=0;i<w;i++)for(let j=0;j<h;j++){
-   const row=at(point(i,j)),x=left+dx*i,y=base-dy*(j+1)
+   const x=left+scale*(edges[a][i]-edges[a][0]),y=base-scale*(edges[b][j+1]-edges[b][0])
+   const dx=scale*(edges[a][i+1]-edges[a][i]),dy=scale*(edges[b][j+1]-edges[b][j])
+   const row=at(point(i,j))
    ctx.fillStyle=color(row[k]/high);ctx.fillRect(x,y,dx+.1,dy+.1)
+   if(v.grid){ctx.strokeStyle='#e7f5ff40';ctx.lineWidth=.5;ctx.strokeRect(x,y,dx,dy);ctx.lineWidth=1}
    const ax=row[6+a]/vmax,ay=-row[6+b]/vmax
    if(Math.hypot(ax,ay)<.02||Math.min(dx,dy)<5)continue
    const length=.43*Math.min(dx,dy)*Math.hypot(ax,ay)
@@ -75,7 +101,8 @@ export function showPlume({volume:v,spectrum:s}){
    $('pl-inspect').textContent='(x, y, z) = ('+p.map((x,l)=>num(coord(l,x),3)).join(' · ')+') мкм   |   '+names[k]+' = '+fmt(row[k])+'   |   |v| = '+fmt(Math.hypot(...row.slice(6)))+' м/с'
   }
   inspect(w>>1,h>>1)
-  canvas.onpointermove=e=>inspect(Math.floor((e.offsetX*720/canvas.clientWidth-left)/dx),Math.floor((base-e.offsetY*340/canvas.clientHeight)/dy))
+  const find=(j,x)=>edges[j].findIndex(edge=>edge>edges[j][0]+x/scale)-1
+  canvas.onpointermove=e=>inspect(find(a,e.offsetX*720/canvas.clientWidth-left),find(b,base-e.offsetY*340/canvas.clientHeight))
  }
  plane.onchange=()=>{
   const n=[ny,nx,nz][plane.selectedIndex]
@@ -83,7 +110,10 @@ export function showPlume({volume:v,spectrum:s}){
  }
  field.onchange=slice.oninput=paint
  plane.onchange()
- $('pl-csv').onclick=()=>csv('plasma-volume',['x_um','y_um','z_um','rho_kg_m3','ne_m3','Te_K','Th_K','charge','pressure_MPa','vx_m_s','vy_m_s','vz_m_s'],
-  v.fields.map((r,i)=>[coord(0,i%nx),coord(1,Math.floor(i/nx)%ny),coord(2,Math.floor(i/(nx*ny))),...r]))
+ $('pl-csv').onclick=()=>csv('plasma-volume',['x_um','y_um','z_um','rho_kg_m3','ne_m3','Te_K','Th_K','charge','pressure_MPa','vx_m_s','vy_m_s','vz_m_s',...(v.grid?['dx_um','dy_um','dz_um']:[])],
+  v.fields.map((r,i)=>{
+   const index=[i%nx,Math.floor(i/nx)%ny,Math.floor(i/(nx*ny))]
+   return [...index.map((x,j)=>coord(j,x)),...r,...(v.grid?index.map((x,j)=>edges[j][x+1]-edges[j][x]):[])]
+  }))
  $('pl-spectrum').onclick=()=>csv('spectrum',['upper_nm_zero_infinite','opacity_m2_kg','epsilon','emitted_uJ','returned_uJ','gas_net_uJ','escape_uJ'],s.bands)
 }
