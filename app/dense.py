@@ -2,7 +2,6 @@
 from functools import lru_cache
 import numpy as np
 from scipy.constants import k, hbar, m_e, epsilon_0, e, h, c
-from scipy.special import expit
 
 COULOMB = e/(4*np.pi*epsilon_0)
 FERMI = hbar**2*(3*np.pi**2)**(2/3)/(2*m_e*k)
@@ -47,10 +46,15 @@ def eos():
     weights = np.array([x**2, x**4]).T*(2*x[1])
     values = []
     for eta in np.array_split(np.linspace(80., -20., 4097), 65):
-        values.append(expit(eta[:, None]-x**2)@weights)
+        # Explicit reductions keep the two moments independent of the
+        # platform's small-matrix BLAS kernel. Exponents are in [-80, 141].
+        occupation = 1./(1.+np.exp(x**2-eta[:, None]))
+        values.append(np.column_stack([np.sum(occupation*w, axis=1) for w in weights.T]))
     a, b = np.vstack(values).T
     theta = (2/(3*a))**(2/3)
     u = theta*b/a-.6
+    if not np.all(np.diff(u) > 0.) or not np.all(np.diff(theta) > 0.):
+        raise ArithmeticError('Нарушена монотонность таблицы Ферми — Дирака.')
     return np.log(u), theta
 
 
