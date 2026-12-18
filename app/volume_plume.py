@@ -1,6 +1,7 @@
 """Three-dimensional, two-temperature Euler plume. Inventories per m² of cell."""
 import numpy as np
-from scipy.constants import epsilon_0, e, m_e, c
+from scipy.constants import epsilon_0, e, m_e, c, k
+import dense
 
 from kinetics import KineticPlume, Z
 from plume import drude, ratio
@@ -116,6 +117,8 @@ class VolumePlume(KineticPlume):
         super().state()
         if self.cr is not None:
             self.u += self.cr.stored()
+            if self.cr.continuum.fermi:
+                self.temp = dense.temperature(self.temp, self.ne)
 
     def react(self, dt):
         self.charge_step(dt)
@@ -125,18 +128,25 @@ class VolumePlume(KineticPlume):
 
     def charge_step(self, dt):
         thresholds = None
-        if self.cr is not None and self.cr.continuum.ipd:
-            self.state()
-            thresholds = self.threshold-self.cr.continuum.shift(self)
+        if self.cr is not None:
+            model = self.cr.continuum
+            if model.fermi or model.ipd:
+                self.state()
+            if model.ipd:
+                thresholds = self.threshold-model.shift(self)
         if not self.gpu:
             return super().react(dt, thresholds)
         if thresholds is None:
             thresholds = np.broadcast_to(self.threshold, (len(self.mass), 3))
         cfg = self.cfg
+        from dense_gpu import table
+        logs, theta = table(self.cr is not None and self.cr.continuum.fermi)
+        tf = dense.FERMI*self.ne**(2/3) if len(logs) else np.zeros_like(self.ee)
         result = self.gpu.run('react', len(self.mass),
                               [dt, self.dz, cfg['exchange_ps']*1e-12, cfg['impact'],
-                               cfg['recombine'], e, *self.threshold],
-                              [np.column_stack((self.pop, self.ee, self.eh, self.length, thresholds))], 8*len(self.mass))
+                               cfg['recombine'], e, *self.threshold, len(logs), k],
+                              [logs, theta, np.column_stack((self.pop, self.ee, self.eh, self.length,
+                                                             thresholds, tf))], 8*len(self.mass))
         y = result.reshape(-1, 8)
         self.pop, self.ee, self.eh = y[:, :4].copy(), y[:, 4].copy(), y[:, 5].copy()
         self.limited += int(y[:, 6].sum())

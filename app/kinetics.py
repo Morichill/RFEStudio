@@ -58,10 +58,21 @@ class KineticPlume(Plume):
         electrons = self.pop@Z
         # Exact two-reservoir exchange for frozen particle numbers.
         equil = (self.ee+self.eh)*ratio(electrons, electrons+nuclei)
+        fd = getattr(self, 'cr', None) is not None and self.cr.continuum.fermi
+        if fd:
+            from dense import temperature
+            lo, hi = np.zeros_like(equil), self.ee+self.eh
+            for _ in range(44):
+                trial = .5*(lo+hi)
+                hot = temperature(ratio(trial, 1.5*k*electrons), self.ne) > ratio(self.ee+self.eh-trial, 1.5*k*nuclei)
+                hi, lo = np.where(hot, trial, hi), np.where(hot, lo, trial)
+            equil = np.where(electrons > 0, trial, 0.)
         delta = (equil-self.ee)*(-np.expm1(-dt/(cfg['exchange_ps']*1e-12)))
         self.ee += delta
         self.eh -= delta
         t = np.maximum(ratio(self.ee, 1.5*e*electrons), 1e-6)[:, None]
+        if fd:
+            t = np.maximum(temperature(ratio(self.ee, 1.5*k*electrons), self.ne)*k/e, 1e-6)[:, None]
         chi = self.threshold if thresholds is None else thresholds
         up = cfg['impact']*self.ne[:, None]*np.sqrt(t)*np.exp(-chi/t)
         down = cfg['recombine']*self.ne[:, None]*np.arange(1., 4.)**2/np.sqrt(t)

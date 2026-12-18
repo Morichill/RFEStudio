@@ -283,7 +283,7 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
                 if 'upsilon' in opts['angular']:
                     from excitation import Excitation
                     gas.cr = Excitation(opts['angular'], gas.grid.n)
-                    if gas.cr.continuum.table.size:
+                    if gas.cr.continuum.recombines:
                         gas.cfg = dict(gas.cfg, recombine=0.)
                 spectrum = AngularSpectrum(config, gas.grid, ambient, gpu, gas.threshold)
             else:
@@ -298,7 +298,7 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
     device = gpu.name if gpu else 'CPU · NumPy'
     if extended and gas.local:
         if gpu:
-            device += ' · угловой перенос на GPU, лазер в газе на CPU'
+            device += ' · угловой перенос и лазер в газе на GPU'
     reflected = transmitted = absorbed = removed = surplus = sink = 0.
     returned = emitted = escaped = vaporized = compression = eddy = speed = 0.
     max_temp = ambient
@@ -456,8 +456,12 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
         if gas.cr is not None:
             continuum = gas.cr.continuum
             if continuum.outside:
-                warnings.append('Температура вне таблицы рекомбинации. Использованы крайние значения.')
-            if continuum.strong:
+                warnings.append('Температура или плотность вне таблицы рекомбинации. Использованы крайние значения.')
+            if continuum.cooling_limit:
+                warnings.append('Тормозное излучение ограничено 25 % энергии электронов. Уменьшите шаг.')
+            if continuum.branch_limit:
+                warnings.append('Для сателлита недоступна энергия резонанса. Часть DR переведена в прямой захват.')
+            if continuum.strong and not continuum.model:
                 warnings.append('Экранирование сравнимо с kTₑ. Дебаевская оценка понижения порога за пределами слабой связи.')
             if continuum.limited:
                 warnings.append('Понижение порога ограничено энергией газа или зазором до верхнего уровня.')

@@ -13,6 +13,9 @@ MAX_SAMPLES = 450000
 def spectral_rows(cfg):
     for row in cfg['lines']:
         yield row
+    for z, _, _, dr, lam, width in cfg.get('angular', {}).get('dense', {}).get('branches', []):
+        if dr:
+            yield [lam, width, 0., z]
     for lower, upper, gl, gu, rate, charge, width in cfg.get('angular', {}).get('transitions', []):
         yield [1e7/(upper-lower), width, 0., charge]
 
@@ -63,6 +66,8 @@ def angular_limit(cfg, cells):
             raise ValueError('Для каждого перехода укажите одну эффективную силу столкновений от 0 до 10 000.')
         from continuum import validate
         validate(opt, weights)
+        if len(list(spectral_rows(cfg))) > 4:
+            raise ValueError('До четырёх линий вместе с сателлитами и переходами.')
         photo = opt.get('photo', [0., 0., 0.])
         if (type(opt.get('pump', False)) is not bool or not isinstance(photo, list) or len(photo) != 3 or
                 any(type(x) not in (int, float) or not 0 <= x <= 1e-14 for x in photo)):
@@ -80,7 +85,7 @@ def angular_limit(cfg, cells):
                         any(not 0 <= x <= 1e3 for x in row[1+len(values):])):
                     raise ValueError('Таблица CR требует возрастания T (1–10⁹ К), всех Υ (0–10⁴), затем ширин Штарка (0–1000 нм).')
                 previous = row[0]
-    elif any(key in opt for key in ('rates', 'photo', 'pump', 'ipd', 'capture', 'excited')):
+    elif any(key in opt for key in ('rates', 'photo', 'pump', 'ipd', 'capture', 'excited', 'dense')):
         raise ValueError('Для фотопроцессов и таблицы коэффициентов включите неравновесные уровни.')
     return cells+7*min(opt['parents'], cells*((8**depth-1)//7))
 

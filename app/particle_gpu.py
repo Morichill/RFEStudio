@@ -179,7 +179,8 @@ class GPU:
             if extended:
                 from optical_gpu import KERNELS
                 from gas_gpu import KERNELS as GAS
-                code += KERNELS+GAS
+                from dense_gpu import KERNELS as DENSE
+                code += DENSE+KERNELS+GAS
                 if spatial:
                     from profile_gpu import KERNELS as PROFILES
                     code += PROFILES
@@ -201,7 +202,8 @@ class GPU:
                 if spatial:
                     self.kernels['profile_w'] = new('Kernel', prog, b'profile_w')
                 if angular:
-                    for name in ('collide', 'gather_faces', 'levels', 'photons'):
+                    for name in ('collide', 'gather_faces', 'levels', 'photons', 'screening', 'capture',
+                                 'gas_optics', 'gas_rays'):
                         self.kernels[name] = new('Kernel', prog, name.encode())
                 self.scratch = [new('MemObject', self.context, 1, size, None, method='Buffer') for size in extra]
                 self.sizes = extra

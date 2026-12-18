@@ -5,16 +5,18 @@ from scipy.constants import k
 KERNELS = r"""
 // Tables store T, U[lines], electron-impact FWHM[lines] in each row.
 __kernel void levels(__global const double *src, __global double *dst,
-                     double nlev, double nline, double ntab, double dt, double kb){
+                     double nlev, double nline, double ntab, double dt, double kb, double num){
     int n=(int)nlev, m=(int)nline, nt=(int)ntab, s=1+2*m, cell=get_global_id(0);
+    __global const double *fd=src; src+=2*(int)num;
     __global const double *edge=src+2*n, *table=edge+6*m;
-    __global const double *in=table+nt*s+cell*(n+3);
+    __global const double *in=table+nt*s+cell*(n+4);
     __global double *out=dst+cell*(n+1);
     double ne=in[n], ee=in[n+1], capacity=in[n+2], low=0., high=ee;
     for(int i=0;i<n;i++) high+=in[i]*src[i];
     double a[64], x[8];
     for(int it=0;it<(capacity>0.?44:1);it++){
         double trial=.5*(low+high), t=capacity>0.?fmax(1.,trial/capacity):1.;
+        if(num && capacity>0.) t=fmax(1.,fd_temp(fd,(int)num,in[n+3],trial/capacity));
         double common=8.629e-12*ne/sqrt(t);
         int l=0;
         while(l+1<nt && table[(l+1)*s]<=t) l++;
@@ -91,9 +93,13 @@ __kernel void photons(__global const double *src, __global double *dst, double n
 
 def solve(gpu, cr, plume, capacity, dt):
     cells, n = cr.values.shape
-    inputs = np.column_stack((cr.values, plume.ne, plume.ee, capacity))
-    result = gpu.run('levels', cells, [n, len(cr.edges), len(cr.table), dt, k],
-                     [cr.energy, [z for z, _ in cr.index], cr.edges, cr.table, inputs],
+    from dense_gpu import table
+    from dense import FERMI
+    logs, theta = table(cr.continuum.fermi)
+    tf = FERMI*plume.ne**(2/3) if len(logs) else np.zeros_like(capacity)
+    inputs = np.column_stack((cr.values, plume.ne, plume.ee, capacity, tf))
+    result = gpu.run('levels', cells, [n, len(cr.edges), len(cr.table), dt, k, len(logs)],
+                     [logs, theta, cr.energy, [z for z, _ in cr.index], cr.edges, cr.table, inputs],
                      cells*(n+1)).reshape(cells, n+1)
     if np.any(result[:, :n] < 0):
         raise ArithmeticError('Отрицательные населённости OpenCL. Уменьшите шаг кинетики.')

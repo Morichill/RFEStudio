@@ -52,11 +52,29 @@ def profiles(gpu):
         np.testing.assert_allclose(np.sum(normalized*widths[:, None], axis=0), 1., rtol=1e-13)
 
 
+def acd_case(gpu):
+    from tests.test_dense import gas_with_adas
+    gas = gas_with_adas()
+    gas.gpu = gpu
+    gas.pop[:] = np.geomspace(1e14, 1e22, len(gas.ne))[:, None]
+    gas.ee = 1.5*k*(gas.pop@np.arange(4.))*np.geomspace(100., 1e6, len(gas.ne))
+    gas.cr.reconcile(gas.pop)
+    gas.state()
+    model = gas.cr.continuum
+    shift = model.shift(gas)
+    before = gas.u.copy()
+    model.capture(gas, 1.e-11, np.array([200., 0.]))
+    np.testing.assert_allclose(gas.u, before, rtol=1e-12)
+    return np.r_[shift.ravel(), gas.pop.ravel(), gas.ee, gas.eh, model.extra]
+
+
 def compare(adapter):
     gpu = GPU(adapter, 256, True, True, True)
     print(gpu.name)
     try:
         profiles(gpu)
+        np.testing.assert_allclose(acd_case(gpu), acd_case(None), rtol=1e-10, atol=1e-25)
+        print('ADAS ACD, Ecker-Kroll, charge and energy passed')
         cascade = [[0, 9000, 1, 3, 1e7, 0, .05], [9000, 22000, 3, 5, 4e7, 0, .05],
                    [0, 17000, 3, 2, 3e7, 1, .05], [0, 24000, 1, 5, 3e8, 2, .05]]
         separate = [[0, 9000+z*4000, 1, 3, 1e7, z, .05] for z in range(4)]

@@ -176,7 +176,8 @@ class AngularSpectrum(SpatialSpectrum):
         self.centers[-1] = np.inf
         self.settings = cfg['spatial']['angular']
         self.rows = self.settings['transitions']
-        self.fixed = len(cfg['spatial']['lines'])
+        self.manual = len(cfg['spatial']['lines'])
+        self.fixed = len(self.lines)-len(self.rows)
         self.stats = np.zeros((len(self.rows), 4))
         self.operator = None
         self.progress = None
@@ -194,8 +195,8 @@ class AngularSpectrum(SpatialSpectrum):
         surface = actual.T[op.ray]*op.area[:, None]
         cr = plume.cr
         capture = None
-        if cr is not None and cr.continuum.table.size:
-            capture = cr.continuum.capture(plume, dt, self.edge)
+        if cr is not None and (cr.continuum.recombines or cr.continuum.cfg):
+            capture = cr.continuum.capture(plume, dt, self.edge, self.lines[self.manual:self.fixed])
         density = plume.mass/grid.length
         alpha = self.opacity[:, None]*density
         thermal = self.source(plume.heavy, dt)
@@ -210,9 +211,14 @@ class AngularSpectrum(SpatialSpectrum):
             channels = Channels(plume, self.centers)
         powers = []
         for i, (ids, lam, width, strength, charge, offsets, widths) in enumerate(self.lines):
+            if self.manual <= i < self.fixed:
+                continue
             if i >= self.fixed and cr is not None and cr.table.size:
                 from plume import ratio
                 temperature = ratio(plume.ee, 1.5*k*plume.ne*grid.length)
+                if cr.continuum.fermi:
+                    import dense
+                    temperature = dense.temperature(temperature, plume.ne)
                 width = cr.width(i-self.fixed, temperature, plume.ne)
             phi = line_profile(offsets, widths, lam, width, plume.atom, plume.heavy, self.gpu)
             if i < self.fixed:
@@ -271,6 +277,8 @@ class AngularSpectrum(SpatialSpectrum):
                                  max_hops=self.max_hops, g=self.settings.get('g', 0.),
                                  backend='OpenCL FP64' if self.gpu else 'CPU',
                                  populations='CR' if 'upsilon' in self.settings else 'Boltzmann')
+        for line in result['lines'][self.manual:self.fixed]:
+            line['satellite'] = True
         for line, row, stats in zip(result['lines'][self.fixed:], self.rows, self.stats):
             line.pop('strength')
             if 'upsilon' in self.settings:

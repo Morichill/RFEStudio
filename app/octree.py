@@ -194,13 +194,22 @@ class Octree:
     def optics(self, gas, incident, dt):
         f = self.factor
         collision = gas.cfg['collision_Hz']
-        r, alpha = drude(gas.ne, gas.omega, collision)
-        tau = alpha*gas.length+gas.mass*(1-gas.x)*gas.cfg['opacity']
+        if gas.gpu:
+            from scipy.constants import e, epsilon_0, m_e, c
+            w = gas.omega
+            optics = gas.gpu.run('gas_optics', self.n, [e**2/(epsilon_0*m_e)/(w*w+collision**2),
+                                 collision/w, 2*w/c], [np.column_stack((gas.ne, gas.length,
+                                 gas.mass*gas.cfg['opacity'], gas.x))], 3*self.n)
+            r, electron, tau = optics.reshape(-1, 3).T
+        else:
+            r, alpha = drude(gas.ne, gas.omega, collision)
+            electron = alpha*gas.length
+            tau = electron+gas.mass*(1-gas.x)*gas.cfg['opacity']
         ids = self.ids[::-1]
         light = incident.reshape(self.shape[1:]).repeat(f, 0).repeat(f, 1)
-        reflected = light*r[ids].max(axis=0)
-        light -= reflected
-        gas.reflected += dt*reduce_cells(reflected.ravel(), ids[0].ravel(), self.n)/f**2/self.weight
+        if not gas.gpu:
+            reflected = light*r[ids].max(axis=0)
+            light -= reflected
         channels = None
         if gas.cr is not None and gas.cr.optical:
             from photo import laser_channels, FAILURE
@@ -211,12 +220,19 @@ class Octree:
             light = entering.copy()
             if channels:
                 tau = channels.opacity((base/gas.length)[None, :])[0]*gas.length
-            absorbed = np.zeros(self.n)
-            loss = -np.expm1(-tau/(f*self.scale))
-            for layer in ids:
-                q = light*loss[layer]
-                absorbed += reduce_cells(q.ravel(), layer.ravel(), self.n)
-                light -= q
+            if gas.gpu:
+                nr = light.size
+                result = gas.gpu.run('gas_rays', nr, [nr, len(ids), self.n],
+                                     [light, np.column_stack((r, tau, f*self.scale)), ids], 2*nr+ids.size)
+                reflected, light = result[:2*nr].reshape(2, nr)
+                absorbed = reduce_cells(result[2*nr:], ids.ravel(), self.n)
+            else:
+                absorbed = np.zeros(self.n)
+                loss = -np.expm1(-tau/(f*self.scale))
+                for layer in ids:
+                    q = light*loss[layer]
+                    absorbed += reduce_cells(q.ravel(), layer.ravel(), self.n)
+                    light -= q
             raw = dt*absorbed/f**2/self.weight
             if channels:
                 fluence = ratio(raw, tau)
@@ -225,7 +241,8 @@ class Octree:
                 gas.pending = fluence*base
             else:
                 gas.pending = raw
-            gas.light_e = raw*ratio(alpha*gas.length, tau)
+            gas.reflected += dt*reduce_cells(reflected.ravel(), ids[0].ravel(), self.n)/f**2/self.weight
+            gas.light_e = raw*ratio(electron, tau)
             gas.absorbed += raw
             break
         else:

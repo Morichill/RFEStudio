@@ -127,6 +127,9 @@ class Excitation:
                 for _ in range(44 if active.any() else 1):
                     trial = .5*(low+high)
                     t = np.divide(trial, capacity, out=np.zeros_like(trial), where=active)
+                    if self.continuum.fermi:
+                        from dense import temperature
+                        t = temperature(t, plume.ne)
                     values, cost = self.solve(t, plume.ne, dt)
                     above = trial+cost > plume.ee
                     high = np.where(above, trial, high)

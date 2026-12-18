@@ -1,4 +1,4 @@
-"""Offline NIST ASD Lines and CHIANTI 8+ transition import. No path or URL access."""
+"""Offline NIST ASD Lines, CHIANTI 8+ and ADAS ADF11 ACD import. No path or URL access."""
 import csv
 import hashlib
 import io
@@ -141,6 +141,9 @@ def preview(data):
         digests[ext] = hashlib.sha256(item['text'].encode()).hexdigest()
     if len(names) != 1 or len(files) != len(inputs) or sum(map(len, files.values())) > 16*2**20:
         raise ValueError('Нужны разные расширения, одно имя и до 16 МиБ текста.')
+    if set(files) == {'dat'}:
+        from adas import parse
+        return dict(adas=parse(inputs[0]['name'], files['dat'], digests['dat']))
     if len(files) == 1 and set(files) <= {'csv', 'tsv', 'txt'}:
         source = 'NIST ASD'
         raw = nist(next(iter(files.values())), charge)
