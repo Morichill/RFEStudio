@@ -283,7 +283,7 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
                 if 'upsilon' in opts['angular']:
                     from excitation import Excitation
                     gas.cr = Excitation(opts['angular'], gas.grid.n)
-                    if gas.cr.continuum.recombines:
+                    if gas.cr.continuum.recombines or gas.cr.continuum.quantum.rows:
                         gas.cfg = dict(gas.cfg, recombine=0.)
                 spectrum = AngularSpectrum(config, gas.grid, ambient, gpu, gas.threshold)
             else:
@@ -455,6 +455,8 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
         plume['spectrum'] = spectrum.result()
         if gas.cr is not None:
             continuum = gas.cr.continuum
+            if continuum.quantum.limited:
+                warnings.append('Недостаток тепловой энергии ограничил захват в резонанс. Уменьшите шаг.')
             if continuum.outside:
                 warnings.append('Температура или плотность вне таблицы рекомбинации. Использованы крайние значения.')
             if continuum.cooling_limit:

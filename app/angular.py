@@ -212,6 +212,11 @@ class AngularSpectrum(SpatialSpectrum):
         powers = []
         for i, (ids, lam, width, strength, charge, offsets, widths) in enumerate(self.lines):
             if self.manual <= i < self.fixed:
+                if channels and cr.pump and cr.continuum.quantum.rows:
+                    j = len(cr.rows)+i-self.manual
+                    _, extinction = einstein(cr.photo_rows[j], states)
+                    phi = line_profile(offsets, widths, lam, width, plume.atom, plume.heavy, self.gpu)
+                    channels.line(j, ids, phi*extinction)
                 continue
             if i >= self.fixed and cr is not None and cr.table.size:
                 from plume import ratio

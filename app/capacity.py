@@ -82,6 +82,9 @@ def estimate(kind,d,nbytes=0):
                                 if 'dense' in spatial['angular']:
                                     ram += 24*MiB + leaves*(2048+bands*64)
                                     disk += 4*MiB
+                                    if any(spatial['angular']['dense'].get(x) for x in ('auto', 'cold', 'pauli')):
+                                        ram += 16*MiB + leaves*(4096+bands*48)
+                                        disk += 8*MiB
                             fine = voxels*8**spatial['angular'].get('depth', 1)
                             ram += fine*192 + leaves*4096
                             disk += 8*MiB + leaves*2304

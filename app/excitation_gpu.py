@@ -5,7 +5,7 @@ from scipy.constants import k
 KERNELS = r"""
 // Tables store T, U[lines], electron-impact FWHM[lines] in each row.
 __kernel void levels(__global const double *src, __global double *dst,
-                     double nlev, double nline, double ntab, double dt, double kb, double num){
+                     double nlev, double nline, double ntab, double dt, double kb, double num, double pauli){
     int n=(int)nlev, m=(int)nline, nt=(int)ntab, s=1+2*m, cell=get_global_id(0);
     __global const double *fd=src; src+=2*(int)num;
     __global const double *edge=src+2*n, *table=edge+6*m;
@@ -31,6 +31,10 @@ __kernel void levels(__global const double *src, __global double *dst,
             int i=(int)p[0], j=(int)p[1];
             double u=nt?table[l*s+1+r]:p[5];
             if(f>0.) u+=f*(table[(l+1)*s+1+r]-u);
+            if(pauli && in[n+3]>0.){
+                double mu=reduced_mu(fd+(int)num,(int)num,t/in[n+3]);
+                u*=collision_factor(mu,in[n+3]/t,(src[j]-src[i])/(kb*t));
+            }
             double up=dt*(common*u/p[2]*exp(-(src[j]-src[i])/(kb*t)));
             double down=dt*(common*u/p[3]+p[4]);
             a[8*i+i]+=up; a[8*j+i]-=up;
@@ -98,7 +102,7 @@ def solve(gpu, cr, plume, capacity, dt):
     logs, theta = table(cr.continuum.fermi)
     tf = FERMI*plume.ne**(2/3) if len(logs) else np.zeros_like(capacity)
     inputs = np.column_stack((cr.values, plume.ne, plume.ee, capacity, tf))
-    result = gpu.run('levels', cells, [n, len(cr.edges), len(cr.table), dt, k, len(logs)],
+    result = gpu.run('levels', cells, [n, len(cr.edges), len(cr.table), dt, k, len(logs), cr.continuum.quantum.pauli],
                      [logs, theta, cr.energy, [z for z, _ in cr.index], cr.edges, cr.table, inputs],
                      cells*(n+1)).reshape(cells, n+1)
     if np.any(result[:, :n] < 0):
@@ -110,7 +114,7 @@ def absorb(gpu, cr, plume, events):
     cells, n = cr.values.shape
     targets = [(z, 0., 0.) for z in range(3)]+cr.continuum.excited
     channels = [(z, cr.index.get((z, level), -1), cr.index.get((z+1, 0.), -1))
-                for z, level, _ in targets]+[(-1, i, u) for i, u, *_ in cr.edges]
+                for z, level, _ in targets]+[(-1, i, u) for i, u, *_ in cr.photo_edges]
     inputs = np.column_stack((cr.values, plume.pop, events.T))
     result = gpu.run('photons', cells, [n, len(channels)], [channels, inputs],
                      cells*(n+4)).reshape(cells, n+4)

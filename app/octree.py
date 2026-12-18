@@ -168,7 +168,8 @@ class Octree:
     def remap(self, gas, split):
         old = self.ids.ravel()
         names = ('absorbed', 'reflected', 'injected', 'escaped', 'radiation')
-        state = np.column_stack((gas.pop, gas.momentum, gas.ee, gas.eh+.5*gas.mass*gas.speed**2,
+        electronic = gas.ee+gas.sea() if gas.cold_enabled else gas.ee
+        state = np.column_stack((gas.pop, gas.momentum, electronic, gas.eh+.5*gas.mass*gas.speed**2,
                                  *(getattr(gas, key) for key in names)))/self.length[:, None]
         self.build(split)
         new = self.ids.ravel()
@@ -182,6 +183,8 @@ class Octree:
         gas.mass = gas.pop.sum(axis=1)*gas.atom
         gas.speed = ratio(np.linalg.norm(gas.momentum, axis=1), gas.mass)
         gas.ee = u[:, 7].copy()
+        if gas.cold_enabled:
+            gas.ee = np.maximum(0., gas.ee-gas.sea())
         gas.eh = np.maximum(0., u[:, 8]-.5*gas.mass*gas.speed**2)
         for key, column in zip(names, u[:, 9:].T):
             setattr(gas, key, column.copy())

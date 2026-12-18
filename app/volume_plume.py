@@ -2,6 +2,7 @@
 import numpy as np
 from scipy.constants import epsilon_0, e, m_e, c, k
 import dense
+import quantum
 
 from kinetics import KineticPlume, Z
 from plume import drude, ratio
@@ -113,10 +114,21 @@ class VolumePlume(KineticPlume):
             out = original*self.grid.surface(ratio(out, incident), reverse=True)
         return out, None
 
+    @property
+    def cold_enabled(self):
+        return self.cr is not None and self.cr.continuum.quantum.cold
+
+    def sea(self):
+        return quantum.cold(self.pop[:, 1:]@np.arange(1., 4.), self.length, self.gpu)
+
     def state(self):
         super().state()
         if self.cr is not None:
             self.u += self.cr.stored()
+            if self.cold_enabled:
+                energy = self.sea()
+                self.u += energy
+                self.pressure += (2/3)*energy/self.length
             if self.cr.continuum.fermi:
                 self.temp = dense.temperature(self.temp, self.ne)
 
@@ -144,7 +156,9 @@ class VolumePlume(KineticPlume):
         tf = dense.FERMI*self.ne**(2/3) if len(logs) else np.zeros_like(self.ee)
         result = self.gpu.run('react', len(self.mass),
                               [dt, self.dz, cfg['exchange_ps']*1e-12, cfg['impact'],
-                               cfg['recombine'], e, *self.threshold, len(logs), k],
+                               cfg['recombine'], e, *self.threshold, len(logs), k,
+                               quantum.COLD if self.cold_enabled else 0.,
+                               self.cr is not None and self.cr.continuum.quantum.pauli],
                               [logs, theta, np.column_stack((self.pop, self.ee, self.eh, self.length,
                                                              thresholds, tf))], 8*len(self.mass))
         y = result.reshape(-1, 8)
@@ -154,8 +168,11 @@ class VolumePlume(KineticPlume):
         self.state()
 
     def transport(self, dt):
+        # Cold and thermal energies both have gamma=5/3. Carry the sum
+        # through pressure work and open faces, then recover the thermal part.
+        electronic = self.ee+self.sea() if self.cold_enabled else self.ee
         u = np.column_stack((self.pop*self.atom, self.momentum,
-                            self.ee+self.eh+.5*self.mass*self.speed**2, self.ee, self.eh))
+                            electronic+self.eh+.5*self.mass*self.speed**2, electronic, self.eh))
         if self.cr is not None:
             u = np.column_stack((u, self.cr.values))
         widths = self.grid.width if self.grid else [np.full(n, dx) for n, dx in zip(self.shape[::-1], self.spacing)]
@@ -207,7 +224,14 @@ class VolumePlume(KineticPlume):
         # Advect two positive heat tracers. Apportion the new internal energy
         # (including pressure work) in their ratio for equal adiabatic indices.
         self.ee = np.maximum(0., thermal)*ratio(u[:, 8], u[:, 8]+u[:, 9])
-        self.eh = np.maximum(0., thermal)-self.ee
+        if self.cold_enabled:
+            floor = self.sea()
+            if np.any(floor > thermal+1.e-10*np.abs(u[:, 7])):
+                raise ArithmeticError('Перенос опустил энергию ниже основного состояния. Уменьшите шаг.')
+            self.ee = np.maximum(self.ee, floor)
+            thermal -= floor
+            self.ee -= floor
+        self.eh = np.maximum(0., thermal-self.ee)
 
     def step(self, vapor, carried, dt):
         if not (vapor.any() or self.mass.any()):
@@ -226,9 +250,18 @@ class VolumePlume(KineticPlume):
         self.injected[face] += injection
         amount = vapor/self.atom
         seed = np.minimum(amount*self.cfg['seed_pct']*.01, .9*injection/self.chi)
+        cold_cost = 0.
+        if self.cold_enabled:
+            electrons = self.pop[face, 1:]@np.arange(1., 4.)
+            dz = self.length[face]
+            initial = quantum.cold(electrons, dz, self.gpu)
+            full = quantum.cold(electrons+seed, dz, self.gpu)-initial
+            # Convexity bounds the exact energy cost by the secant.
+            seed *= np.minimum(1., ratio(.9*injection, seed*self.chi+full))
+            cold_cost = quantum.cold(electrons+seed, dz, self.gpu)-initial
         self.pop[face, 0] += amount-seed
         self.pop[face, 1] += seed
-        free = injection-seed*self.chi
+        free = injection-seed*self.chi-cold_cost
         hot = free*ratio(seed, amount+seed)
         self.ee[face] += hot
         self.eh[face] += free-hot
@@ -246,8 +279,12 @@ class VolumePlume(KineticPlume):
         self.escaped += (self.u+.5*self.mass*self.speed**2)*(1-keep)
         if self.cr is not None:
             self.cr.values *= keep
+        if self.cold_enabled:
+            old_sea = self.sea()
         for field in (self.pop, self.momentum, self.mass, self.ee, self.eh):
             field *= keep
+        if self.cold_enabled:
+            self.ee += np.maximum(0., keep*old_sea-self.sea())
         self.state()
         if self.grid:
             self.grid.adapt(self)
@@ -258,6 +295,8 @@ class VolumePlume(KineticPlume):
         super().sample(time)
         if self.cr is not None:
             self.cr.sample(time, self.area)
+            if self.cr.continuum.quantum.active:
+                self.cr.continuum.quantum.sample(self, time)
         profile = self.mass*self.area
         if self.local:
             profile = np.bincount(self.grid.parent, weights=profile, minlength=self.grid.parents)

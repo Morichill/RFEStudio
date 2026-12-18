@@ -55,7 +55,7 @@ __kernel void shield(__global const double *src, __global double *dest,
 
 __kernel void react(__global const double *src, __global double *dest,
                     double dt, double dz, double exchange, double impact, double recombine,
-                    double e, double t1, double t2, double t3, double ntab, double kb){
+                    double e, double t1, double t2, double t3, double ntab, double kb, double cold, double pauli){
     int id=get_global_id(0);
     __global const double *a=src+2*(int)ntab+id*11;
     dz=a[6];
@@ -80,6 +80,7 @@ __kernel void react(__global const double *src, __global double *dest,
     double root=sqrt(t), chi[3]={a[7],a[8],a[9]};
     double lower[4]={0.}, upper[4]={0.}, diag[4]={1.,1.,1.,1.}, f[4];
     double potential[4]={0.,t1*e,(t1+t2)*e,(t1+t2+t3)*e};
+    if(pauli && ne>0.) impact*=impact_factor(reduced_mu(src+(int)ntab,(int)ntab,t*e/kb/a[10]));
     double stiff=0.;
     for(int i=0;i<3;i++){
         double up=dt*impact*(ne/dz)*root*exp(-chi[i]/t);
@@ -101,13 +102,21 @@ __kernel void react(__global const double *src, __global double *dest,
     for(int i=0;i<4;i++){f[i]=max(0.,f[i]);sum+=f[i];}
     for(int i=0;i<4;i++){f[i]=f[i]/sum-a[i]/n;cost+=f[i]*potential[i];}
     cost*=n;
+    double initial=0., binding=cost;
+    if(cold){
+        initial=ground_energy(ne,dz,cold);
+        double end=ne+n*(f[1]+2.*f[2]+3.*f[3]);
+        cost+=ground_energy(end,dz,cold)-initial;
+    }
     double limit=cost>0.?min(1.,.95*ee/cost):1.;
     ne=0.;
     for(int i=0;i<4;i++){
         out[i]=n*(a[i]/n+limit*f[i]);
         ne+=out[i]*i;
     }
-    ee-=max(cost,0.)*limit;
+    cost=binding*limit;
+    if(cold) cost+=ground_energy(ne,dz,cold)-initial;
+    ee-=max(cost,0.);
     double release=max(-cost,0.), share=ne/(n+ne);
     ee+=release*share;
     eh+=release*(1.-share);

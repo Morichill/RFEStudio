@@ -28,10 +28,15 @@ def validate(opt, levels):
                     or not 1 <= row[0] <= 1e9 or not row[0] > prev or any(not 0 <= x <= 1e-10 for x in row[1:])):
                 raise ValueError('Нужны возрастающие Tₑ (1–10⁹ К), три RR и три DR от 0 до 10⁻¹⁰ м³/с.')
             prev = row[0]
+    import quantum
+    quantum.validate(opt.get('dense', {}), levels, opt)
 
 
 def edges(opt, thresholds):
     cfg = opt.get('dense', {})
+    for z, w, _, parent, _, aa, *_ in cfg.get('auto', []):
+        if (w-parent)*h*c*100/e <= thresholds[int(z)] and aa:
+            raise ValueError('Энергия автоионизации должна быть выше порога выхода к родителю.')
     for z, level, *_ in cfg.get('branches', []):
         if thresholds[int(z)] <= level*h*c*100/e:
             raise ValueError('Уровень каскада должен лежать ниже порога ионизации.')
@@ -58,7 +63,9 @@ class Continuum:
         self.excited = opt.get('excited', [])
         self.cfg = cfg = opt.get('dense', {})
         self.model = cfg.get('screen')
-        self.fermi = cfg.get('fermi', False)
+        from quantum import Quantum
+        self.quantum = Quantum(cfg)
+        self.fermi = bool(cfg.get('fermi') or self.quantum.cold or self.quantum.pauli)
         self.ipd = bool(opt.get('ipd') or self.model)
         self.adas = None
         if 'adas' in cfg:
@@ -96,6 +103,8 @@ class Continuum:
             extra['dense'] = dict(history=self.log, model=self.model, fermi=self.fermi,
                                   adas=self.adas is not None, cooling_limit=self.cooling_limit,
                                   branch_limit=self.branch_limit)
+        if self.quantum.active:
+            extra['quantum'] = self.quantum.result()
         return dict(**extra, history=self.history, excited=self.excited, limited=self.limited,
                     outside=self.outside, strong=self.strong)
 
@@ -167,6 +176,8 @@ class Continuum:
             self.extra[1] += (ff@gas.area)*1e12
             gas.ee -= ff
             gas.state()
+        if self.quantum.rows:
+            self.quantum.resonances(gas, dt, radiation, iter(satellites))
         if not self.recombines:
             return radiation
         t = np.maximum(gas.temp, 1.)
@@ -174,8 +185,14 @@ class Continuum:
         electrons = gas.pop[:, 1:]@np.arange(1., 4.)
         kinetic = np.divide(gas.ee, electrons, out=np.zeros_like(electrons), where=electrons > 0)
         before = gas.pop.copy()
+        if self.quantum.cold:
+            initial = gas.sea()
         split = self._rates(gas, t, dt)
         count = split.sum(axis=0)
+        if self.quantum.cold:
+            removed = count.sum(axis=0)
+            kinetic += np.divide(np.maximum(0., initial-gas.sea()), removed,
+                                 out=np.zeros_like(removed), where=removed > 0.)
         # Reconcile lost ions before admitting products, including when net dZ=0.
         if any(z > 0 for z in gas.cr.groups):
             before[:, 1:] = np.maximum(0., before[:, 1:]-count.T)

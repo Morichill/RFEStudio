@@ -68,11 +68,36 @@ def acd_case(gpu):
     return np.r_[shift.ravel(), gas.pop.ravel(), gas.ee, gas.eh, model.extra]
 
 
+def quantum_case(gpu):
+    from tests.test_quantum import plasma, radiate, ROW
+    from quantum import photo_vacancy
+    rows = [[0, 80000, 6, 0, 2, 1.e9, 72000, 3.e10, .06], ROW]
+    gas = plasma(cold=True, pauli=True, auto=rows, screen='sp')
+    gas.gpu = gpu
+    n = len(gas.mass)
+    gas.pop[:, 1] = np.geomspace(1.e15, 1.e23, n)
+    gas.mass = gas.pop.sum(axis=1)*gas.atom
+    gas.ee = 1.5*k*gas.pop[:, 1]*np.geomspace(1.e6, 300., n)
+    gas.eh = 1.5*k*gas.pop.sum(axis=1)*1.e4
+    gas.cr.reconcile(gas.pop)
+    gas.state()
+    initial = gas.u.copy()
+    vacancies = photo_vacancy(gas, np.geomspace(.01, 100., 15)[:, None]*k*gas.temp)
+    light = radiate(gas, 1.e-13)
+    gas.cfg['recombine'] = 0.
+    gas.react(1.e-14)
+    np.testing.assert_allclose(gas.u+light, initial, rtol=1.e-10)
+    return np.r_[gas.pop.ravel(), gas.cr.values.ravel(), gas.ee, gas.eh, gas.pressure,
+                 vacancies.ravel(), gas.cr.continuum.quantum.yields.ravel()]
+
+
 def compare(adapter):
     gpu = GPU(adapter, 256, True, True, True)
     print(gpu.name)
     try:
         profiles(gpu)
+        np.testing.assert_allclose(quantum_case(gpu), quantum_case(None), rtol=1e-8, atol=1e-13)
+        print('Fermi pressure, vacancies and multi-resonance cascade passed')
         np.testing.assert_allclose(acd_case(gpu), acd_case(None), rtol=1e-10, atol=1e-25)
         print('ADAS ACD, Ecker-Kroll, charge and energy passed')
         cascade = [[0, 9000, 1, 3, 1e7, 0, .05], [9000, 22000, 3, 5, 4e7, 0, .05],

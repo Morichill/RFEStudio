@@ -16,6 +16,9 @@ def spectral_rows(cfg):
     for z, _, _, dr, lam, width in cfg.get('angular', {}).get('dense', {}).get('branches', []):
         if dr:
             yield [lam, width, 0., z]
+    for z, w, _, _, _, _, final, ar, width, *_ in cfg.get('angular', {}).get('dense', {}).get('auto', []):
+        if ar:
+            yield [1e7/(w-final), width, 0., z]
     for lower, upper, gl, gu, rate, charge, width in cfg.get('angular', {}).get('transitions', []):
         yield [1e7/(upper-lower), width, 0., charge]
 

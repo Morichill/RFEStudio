@@ -29,6 +29,9 @@ class Channels:
             source = cr.values[:, cr.index[key]] if key in cr.index else gas.pop[:, z]
             gap = gas.threshold[z]-level*100*h*c/e-self.shift[:, z]
             cross = cross_section(wavelength[:, None], gap, sigma)
+            if cr.continuum.quantum.pauli:
+                from quantum import photo_vacancy
+                cross *= photo_vacancy(gas, h*c*1e9/wavelength[:, None]-gap*e)
             ids = np.flatnonzero(cross.any(axis=1))
             if len(ids):
                 self.available[key] = source
@@ -36,8 +39,8 @@ class Channels:
                                    h*c*1e9/wavelength[ids, None]))
 
     def line(self, j, ids, alpha):
-        i, u = self.cr.edges[j][:2]
-        row = self.cr.rows[j]
+        i, u = self.cr.photo_edges[j][:2]
+        row = self.cr.photo_rows[j]
         key = (int(row[5]), row[0])
         self.available[key] = self.cr.values[:, i]
         self.parts.append((len(self.targets)+j, key, ids, alpha, self.cr.energy[u]-self.cr.energy[i]))
@@ -52,7 +55,7 @@ class Channels:
         """Fluence J/m² integrated over directions. Retry if absorbers run out."""
         cr, gas = self.cr, self.gas
         n = len(self.targets)
-        events = np.zeros((n+len(cr.edges), len(gas.mass)))
+        events = np.zeros((n+len(cr.photo_edges), len(gas.mass)))
         work = np.zeros_like(gas.mass)
         taken = np.zeros_like(gas.mass)
         electrons = np.zeros_like(gas.mass)
@@ -73,7 +76,7 @@ class Channels:
         for r, key, ids, alpha, energy in self.parts:
             wanted, supply = demand[key], self.available[key]
             if r >= n:
-                i, u, gl, gu = cr.edges[r-n][:4]
+                i, u, gl, gu = cr.photo_edges[r-n][:4]
                 supply = np.maximum(0., supply-cr.values[:, u]*(gl/gu))
                 wanted = wanted+events[r]*(gl/gu)
             excess = (wanted > supply) & (events[r] > 0.)
@@ -81,6 +84,19 @@ class Channels:
                 alpha[:, excess] *= .995*supply[excess]/wanted[excess]
                 cr.saturated += int(excess.sum())
                 retry = True
+        if gas.cold_enabled:
+            from quantum import cold
+            old = gas.pop[:, 1:]@np.arange(1., 4.)
+            sea_cost = cold(old+events[:n].sum(axis=0), gas.length, gas.gpu)-gas.sea()
+            deficit = sea_cost > gas.ee+electrons
+            if deficit.any():
+                # Convexity also bounds the cost on every reduced retry.
+                scale = .995*gas.ee[deficit]/(sea_cost-electrons)[deficit]
+                for r, _, _, alpha, _ in self.parts:
+                    if r < n:
+                        alpha[:, deficit] *= scale
+                retry = True
+                cr.saturated += int(deficit.sum())
         if retry:
             return None
         if not events.any():
@@ -97,10 +113,12 @@ class Channels:
                     cr.values[:, cr.index[z, level]] -= count
                 if (z+1, 0.) in cr.index:
                     cr.values[:, cr.index[z+1, 0.]] += count
-            for count, (i, u, *_) in zip(events[n:], cr.edges):
+            for count, (i, u, *_) in zip(events[n:], cr.photo_edges):
                 cr.values[:, i] -= count
                 cr.values[:, u] += count
         gas.ee += electrons
+        if gas.cold_enabled:
+            gas.ee -= sea_cost
         gas.eh -= work
         totals = np.sum(events*gas.area, axis=1)
         cr.events[:3] += totals[:3]
@@ -117,9 +135,9 @@ def laser_channels(gas):
     channels = Channels(gas, np.array([wavelength]))
     cr = gas.cr
     if cr.pump:
-        for j, (i, u, gl, gu, rate, _) in enumerate(cr.edges):
+        for j, (i, u, gl, gu, rate, _) in enumerate(cr.photo_edges):
             lam = h*c*1e9/(cr.energy[u]-cr.energy[i])
-            if abs(wavelength-lam) > 32*cr.rows[j][-1]:
+            if abs(wavelength-lam) > 32*cr.photo_rows[j][-1]:
                 continue
             width = cr.width(j, gas.temp, gas.ne)
             doppler = lam*np.sqrt(k*np.maximum(gas.heavy, 0.)/gas.atom)/c

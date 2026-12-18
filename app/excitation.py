@@ -27,6 +27,9 @@ class Excitation:
             i = self.index.setdefault((int(z), low), len(self.index))
             j = self.index.setdefault((int(z), high), len(self.index))
             self.edges.append((i, j, gl, gu, rate, upsilon))
+        for z, w, _, parent, *_ in cfg.get('dense', {}).get('auto', []):
+            self.index.setdefault((int(z), w), len(self.index))
+            self.index.setdefault((int(z)+1, parent), len(self.index))
         self.groups = {z: [i for (q, _), i in self.index.items() if q == z] for z, _ in self.index}
         self.energy = np.array([w*100*h*c for _, w in self.index])
         self.values = np.zeros((cells, len(self.index)))
@@ -35,11 +38,20 @@ class Excitation:
         self.sigma = np.array(cfg.get('photo', [0., 0., 0.]))
         from continuum import Continuum
         self.continuum = Continuum(cfg)
+        self.photo_rows = self.rows.copy()
+        self.photo_edges = self.edges.copy()
+        weights = {(r[5], r[i]): r[2+i] for r in self.rows for i in (0, 1)}
+        weights.update({(r[0], r[1]): r[2] for r in self.continuum.quantum.rows})
+        for z, w, ga, _, _, _, final, ar, width, *_ in self.continuum.quantum.rows:
+            if ar:
+                gl = weights[z, final]
+                self.photo_rows.append([final, w, gl, ga, ar, z, width])
+                self.photo_edges.append((self.index[z, final], self.index[z, w], gl, ga, ar, 0.))
         self.optical = self.pump or self.sigma.any() or bool(self.continuum.excited)
-        self.events = np.zeros(3+len(self.edges))
+        self.events = np.zeros(3+len(self.photo_edges))
         self.electron_J = 0.
         self.saturated = 0
-        self.width_peak = np.zeros(len(self.edges))
+        self.width_peak = np.zeros(len(self.photo_edges))
         self.extrapolated = False
         self.history = []
         self.light_history = []
@@ -60,8 +72,8 @@ class Excitation:
         return np.interp(np.log(np.maximum(1., t)), np.log(self.table[:, 0]), self.table[:, column])
 
     def width(self, j, t, ne):
-        width = self.rows[j][-1]
-        if not self.table.size:
+        width = self.photo_rows[j][-1]
+        if j >= len(self.edges) or not self.table.size:
             return width
         self.extrapolated |= bool(np.any((ne > 0) & ((t < self.table[0, 0]) | (t > self.table[-1, 0]))))
         extra = self.coefficient(1+len(self.edges)+j, t)*(ne/1e23)
@@ -85,18 +97,26 @@ class Excitation:
         # Freeze the rates at the trial end-of-step electron temperature.
         t = np.maximum(temperature, 1.)
         common = 8.629e-12*ne/np.sqrt(t)
+        pauli = self.continuum.quantum.pauli
+        if pauli:
+            import quantum
+            tf = quantum.FERMI*ne**(2/3)
+            mu = quantum.eta(tf, t)
         edges = []
         for r, (i, j, gl, gu, rate, upsilon) in enumerate(self.edges):
             if self.table.size:
                 upsilon = self.coefficient(1+r, t)
             jump = self.energy[j]-self.energy[i]
+            if pauli:
+                upsilon = upsilon*quantum.collision(mu, tf/t, jump/(k*t))
             edges.extend(((i, j, common*upsilon/gl*np.exp(-jump/(k*t))),
                           (j, i, common*upsilon/gu+rate)))
         if len(self.edges) == 1:
-            total = self.values.sum(axis=1)
+            total = self.values[:, 0]+self.values[:, 1]
             up, down = dt*edges[0][2], dt*edges[1][2]
             upper = (self.values[:, 1]+total*up)/(1.+up+down)
-            values = np.column_stack((total-upper, upper))
+            values = self.values.copy()
+            values[:, 0], values[:, 1] = total-upper, upper
         else:
             values = advance(self.values, edges, dt)
             for ids in self.groups.values():

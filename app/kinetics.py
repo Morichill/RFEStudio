@@ -75,18 +75,31 @@ class KineticPlume(Plume):
             t = np.maximum(temperature(ratio(self.ee, 1.5*k*electrons), self.ne)*k/e, 1e-6)[:, None]
         chi = self.threshold if thresholds is None else thresholds
         up = cfg['impact']*self.ne[:, None]*np.sqrt(t)*np.exp(-chi/t)
+        quantum = self.cr.continuum.quantum if getattr(self, 'cr', None) is not None else None
+        if quantum and quantum.pauli:
+            from quantum import eta, impact, FERMI
+            up *= impact(eta(FERMI*self.ne**(2/3), t[:, 0]*e/k))[:, None]
         down = cfg['recombine']*self.ne[:, None]*np.arange(1., 4.)**2/np.sqrt(t)
         self.stiff |= bool(np.any(dt*(up+down) > 1.))
         f = self.pop/np.where(nuclei > 0, nuclei, 1.)[:, None]
         change = transitions(f, up, down, dt)-f
         cost = nuclei*(change@self.potential)
+        if quantum and quantum.cold:
+            from quantum import cold
+            initial = self.sea()
+            binding = cost
+            cost = binding+cold(nuclei*((change+f)@Z), self.length)-initial
         # Limit the whole flux, preserving sum and positivity. Recombination
         # deposits its binding energy locally (optically trapped limit).
         scale = np.minimum(1., .95*self.ee/np.where(cost > 0, cost, 1.))
         scale = np.where(cost > 0, scale, 1.)
         self.limited += int(np.count_nonzero(scale < 1.))
         self.pop = nuclei[:, None]*(f+change*scale[:, None])
-        self.ee -= np.maximum(cost, 0.)*scale
+        if quantum and quantum.cold:
+            cost = binding*scale+self.sea()-initial
+        else:
+            cost *= scale
+        self.ee -= np.maximum(cost, 0.)
         released = np.maximum(-cost, 0.)
         electrons = self.pop@Z
         share = ratio(electrons, nuclei+electrons)
