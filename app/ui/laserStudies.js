@@ -1,4 +1,4 @@
-import {setupImport} from './atomicImport.js'
+import {setupImport,setupDense} from './atomicImport.js'
 import {processingInputs,readEffects,toggleEffects,readProcess,fillProcess,results,drawResults} from './processing.js'
 import {fieldSummary,renderFields} from './deposition.js'
 import {$,esc,num,dialog,download,table,chart} from './common.js'
@@ -24,12 +24,23 @@ export function laserReferences(){
    <p>Для каждого связанного уровня задайте заряд 0–2, энергию в см⁻¹ из списка переходов и пороговое сечение в м². Энергия выхода уменьшается на энергию возбуждения. В примере Si I с порогом 8 эВ уровень 50566,414 см⁻¹ ионизируется уже фотоном 532 нм. При поглощении уменьшается населённость выбранного уровня, а ион попадает в основное состояние следующего заряда. Скорости зависят от условных сечений.</p>
    <a target="_blank" rel="noopener" href="https://www.mdpi.com/2218-2004/11/3/54">Фотоионизация из разных состояний</a>
    <h3>Радиационная и диэлектронная рекомбинация</h3>
-   <p>RR — захват электрона с излучением. DR — захват с возбуждением и последующей радиационной стабилизацией. Укажите температуру в К и шесть эффективных коэффициентов в м³/с для исходных зарядов 1, 2, 3, сначала RR, затем DR. Требуется 2–64 строки. Интерполяция по ln Tₑ с постоянными концами. Вероятность за шаг равна 1 − exp[−nₑ(αRR + αDR)Δt]. Доли событий пропорциональны коэффициентам. Вместо прежнего локального возврата тепла в перенос поступает энергия захвата и средняя энергия свободного электрона. Каскад заменён одним эффективным фотоном, отдельные спутники DR не разрешаются.</p>
+   <p>RR — захват электрона с излучением. DR — захват с возбуждением и последующей радиационной стабилизацией. Укажите температуру в К и шесть эффективных коэффициентов в м³/с для исходных зарядов 1, 2, 3, сначала RR, затем DR. Требуется 2–64 строки. Интерполяция по ln Tₑ с постоянными концами. Вероятность за шаг равна 1 − exp[−nₑ(αRR + αDR)Δt]. Доли событий пропорциональны коэффициентам. Вместо прежнего локального возврата тепла в перенос поступает энергия захвата и средняя энергия свободного электрона. Без таблицы каскадов на каждый захват приходится один эффективный фотон.</p>
    <a target="_blank" rel="noopener" href="https://doi.org/10.1086/508465">Badnell · радиационная рекомбинация</a> ·
    <a target="_blank" rel="noopener" href="https://amdpp.phys.strath.ac.uk/tamoc/DATA/DR/">Данные и публикации по DR</a>
    <h3>Понижение потенциала ионизации</h3>
    <p>Электронная длина Дебая λD = √(ε₀ kTₑ / nₑe²). Порог уменьшается на (Z+1)e²/(4πε₀λD) в Дж для фотопроцессов, ударных скоростей и излучения захвата. Сдвиг ограничен половиной зазора от верхнего уровня и запасом тепла тяжёлых частиц. При сильной связи и давлении, разрушающем уровни, эта оценка ненадёжна. Проверяйте предупреждения и сравнивайте с отключённым экранированием.</p>
    <a target="_blank" rel="noopener" href="https://www.aanda.org/articles/aa/pdf/2022/01/aa41550-21.pdf">Сдвиги порогов в плазме</a>
+   <h3>Плотная плазма · понижение порогов и вырождение</h3>
+   <p>Стюарт — Пайетт соединяет пределы Дебая и ионной сферы с учётом среднего заряда. Для модели Эккера — Крёлля задайте порядковый номер элемента. Две ветви согласованы при критической плотности. Модифицированная версия использует только плотную ветвь с коэффициентом 1. Радиус рассчитывается по сумме концентраций электронов и ядер. В обоих случаях действуют ограничения по энергии и связанным уровням.</p>
+   <p>Модель Ферми — Дирака восстанавливает Tₑ из тепловой энергии сверх основного состояния идеального электронного газа. Сравнивайте Tₑ с Tꜰ в той же ячейке. Холодное давление, блокировка Паули и поправки к сечениям при вырождении пока не учитываются.</p>
+   <p><a target="_blank" rel="noopener" href="https://www.mdpi.com/2571-6182/5/4/29">Сравнение моделей понижения порога</a> · <a target="_blank" rel="noopener" href="https://articles.adsabs.harvard.edu/pdf/1993ApJS...84..101A">Antia · интегралы Ферми — Дирака</a></p>
+   <h3>Каскады, сателлиты и непрерывный спектр</h3>
+   <p>Доли захвата задаются для каждого конечного заряда. Возбуждённый продукт распадается по цепочке переходов CR. При DR первичный фотон даёт сателлит с профилем Фойгта. Если энергия резонанса недоступна, остаток идёт в основной уровень. Коэффициенты ветвления и длину волны задаёт пользователь. Полная кинетика автоионизации сюда не входит.</p>
+   <p>Тормозная мощность пропорциональна gᶠᶠ √Tₑ nₑ Σ Z²nᵢ. На шаге она забирает до четверти тепла электронов. Для RR можно распределить энергию по экспоненциальному спектру выше порога захвата. Эти приближения рассчитаны на нерелятивистские максвелловские электроны. Проверьте, что фоновые полосы не дублируют новые источники.</p>
+   <p><a target="_blank" rel="noopener" href="https://arxiv.org/abs/astro-ph/0304273">Badnell и др. · DR</a> · <a target="_blank" rel="noopener" href="https://www.astronomy.ohio-state.edu/nahar.1/papers/des-ast2.pdf">Сателлитные линии</a> · <a target="_blank" rel="noopener" href="https://doi.org/10.1007/s11214-008-9310-y">Kaastra и др. · континуум</a></p>
+   <h3>Импорт ADAS · ADF11 ACD</h3>
+   <p>Локальный файл суммарной рекомбинации заменяет RR и DR. Для первых трёх стадий интерполируются логарифмы коэффициентов по lg nₑ в см⁻³ и lg Tₑ в эВ. Вне сетки используются крайние значения. Энергия остаётся в газе, так как ACD не определяет спектр. GPU выполняет интерполяцию, захват, понижение порогов и трассировку прямых лучей в газе. CPU распределяет излучение захвата и суммирует поглощение по ячейкам.</p>
+   <p><a target="_blank" rel="noopener" href="https://open.adas.ac.uk/adf11">OPEN-ADAS · классы данных ADF11</a> · <a target="_blank" rel="noopener" href="https://open.adas.ac.uk/element/detail/adf11/acd96/acd96_si.dat">ACD для кремния</a></p>
    <h3>Импорт NIST ASD и CHIANTI</h3>
    <p>Загрузите CSV/TSV Lines с Ei, Ek в см⁻¹, Aki в с⁻¹ и весами или J. Для CHIANTI 8+ выберите вместе .elvlc и .wgfa одного иона. Если есть .scups типов 1–4, добавьте его для Υ(Tₑ). Выберите до четырёх связанных переходов с путём к уровню 0. Без таблицы Υ после импорта действует распределение Больцмана. Ширину, сечения, коэффициенты рекомбинации, пороги и массу задайте отдельно. На GPU расчёт профиля Фойгта выполняется методом Вейдемана с асимптотикой в крыльях.</p>
    <a target="_blank" rel="noopener" href="https://physics.nist.gov/PhysRefData/ASD/lines_form.html">NIST ASD Lines</a> ·
@@ -250,12 +261,14 @@ export function experiment(env,cfg,physics){
  if(saved.generator)rng.value=saved.generator
  if(['pulse_train','ttm','processing','coupled','convergence'].includes(saved.kind))select.value=saved.kind
  if(saved.thermal)$('ls-heat').value=saved.thermal
- const atomicSource=setupImport(saved.coupled?.volume?.spatial?.angular?.origin,reset)
+ const dense=setupDense(saved.coupled?.volume?.spatial?.angular?.dense,reset)
+ const atomicSource=setupImport(saved.coupled?.volume?.spatial?.angular?.origin,reset,dense.changeIon)
  $('ls-continuum-demo').onclick=()=>{
   $('ls-photo-demo').click()
   if(!$('ls-excited').value.trim())$('ls-excited').value='0 50566.414 2e-22'
   if(!$('ls-capture').value.trim())$('ls-capture').value='100 3e-18 6e-18 9e-18 0 0 0\n10000 3e-19 6e-19 9e-19 1e-19 2e-19 3e-19\n1000000 3e-20 6e-20 9e-20 1e-18 2e-18 3e-18'
-  $('ls-ipd').checked=true
+  $('ls-ipd').value='debye'
+  $('ls-ipd').dispatchEvent(new Event('change'))
   reset()
  }
  $('ls-atom').onclick=()=>{
@@ -334,7 +347,7 @@ export function experiment(env,cfg,physics){
        const text=$('ls-'+key).value.trim()
        if(text)spatial.angular[key]=text.split(/\r?\n/).filter(r=>r.trim()).map(r=>r.trim().split(/\s+/).map(Number))
       }
-      if($('ls-ipd').checked)spatial.angular.ipd=true
+      dense.read(spatial.angular)
       const a=spatial.angular
       a.upsilon=$('ls-upsilon').value.trim().split(/\s+/).filter(Boolean).map(Number)
       if($('ls-pump').checked)a.pump=true

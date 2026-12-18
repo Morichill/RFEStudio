@@ -1,4 +1,4 @@
-import {importer} from './atomicImport.js'
+import {importer,denseInputs} from './atomicImport.js'
 import {$,esc,num,chart,legend,csv,table} from './common.js'
 import {plumePanel,showPlume} from './plume.js'
 import {sprayPanel,showSpray} from './spray.js'
@@ -200,11 +200,11 @@ export function processingInputs(layers,saved,wavelength,val){
  <label>Рекомбинация · Tₑ в К, три RR, затем три DR в м³/с для зарядов +1, +2, +3
  <textarea id="ls-capture" rows="3" placeholder="Пусто для прежнего коэффициента рекомбинации">${esc((angular?.capture||[]).map(row=>row.join(' ')).join('\n'))}</textarea></label>
  <small>Таблица заменяет локальную рекомбинацию. Энергия фотонов поступает в перенос. RR — радиационная, DR — диэлектронная.</small>
- <label class="ls-effect"><input type="checkbox" id="ls-ipd" ${angular?.ipd?'checked':''}>Понижение порогов · электронное экранирование Дебая</label>
+ ${denseInputs(angular,val)}
  <button id="ls-continuum-demo" type="button">Пример Si I · возбуждение и рекомбинация</button>
  <small>Условные сечения и коэффициенты. Дебаевская оценка применима при слабой связи.</small>
  </fieldset>
- <small>При g &gt; 0 преобладает рассеяние вперёд, при g &lt; 0 — назад. Грани соседей согласуются в пределах 2:1. Для двух уровней начните с 12 делений. При выборе GPU угловой перенос, динамика газа и заряды идут на GPU. GPU также решает кинетику уровней CR. GPU вычисляет профили Фойгта. Лазерные лучи в газе трассирует CPU. Лимит 1,2 млн комбинаций ячейки, интервала и направления.</small>
+ <small>При g &gt; 0 преобладает рассеяние вперёд, при g &lt; 0 — назад. Грани соседей согласуются в пределах 2:1. Для двух уровней начните с 12 делений. При выборе GPU угловой перенос, динамика газа и заряды идут на GPU. GPU также решает кинетику уровней CR. GPU вычисляет профили Фойгта. GPU вычисляет экранирование, рекомбинацию и прохождение лазера через газ. Лимит 1,2 млн комбинаций ячейки, интервала и направления.</small>
  </fieldset>
  <small id="ls-axial-note">Шесть направлений вдоль координатных осей. Меняются размеры ячеек газа, число ячеек сохраняется. До 450 000 пар «ячейка и спектральный интервал».</small>
  </fieldset>

@@ -16,7 +16,7 @@ export function importer(angular){
  <small id="ls-atomic-source">${esc(angular?.origin?.source||'')}</small>`
 }
 
-export function setupImport(origin,reset){
+export function setupImport(origin,reset,onApply){
  let preview
  const note=$('ls-import-note'),pick=$('ls-import-pick'),list=$('ls-import-lines')
  function clear(){pick.hidden=true;preview=null;note.textContent=''}
@@ -58,16 +58,119 @@ export function setupImport(origin,reset){
   }
   $('ls-transitions').value=selected.map(({row})=>[...row,w].join(' ')).join('\n')
   for(const id of ['excited','capture','photo','rates'])$('ls-'+id).value=''
-  $('ls-pump').checked=$('ls-ipd').checked=false
+  $('ls-pump').checked=false
+  $('ls-ipd').value=''
   const table=selected.every(r=>r.ups)
   $('ls-upsilon').value=selected.map(r=>table?r.ups[8]:0).join(' ')
   $('ls-cr').checked=table
   if(table)$('ls-rates').value=preview.temperature.map((t,i)=>[t,...selected.map(r=>r.ups[i]),...selected.map(()=>0)].join(' ')).join('\n')
   origin={source:preview.source,sha256:preview.sha256,theoretical:selected.map(r=>r.theory)}
   $('ls-atomic-source').textContent=origin.source+(table?' · Υ(Tₑ) из .scups, ширины Штарка нулевые':' · без полной таблицы Υ. Для CR введите коэффициенты вручную.')
+  onApply()
   note.textContent='Загружено переходов · '+selected.length
   reset()
  }
  $('ls-transitions').addEventListener('input',()=>{origin=null;$('ls-atomic-source').textContent=''})
  return ()=>origin
+}
+
+export function denseInputs(a,val){
+ const d=a?.dense, model=d?.screen||(a?.ipd?'debye':'')
+ return `<label>Понижение порогов ионизации
+ <select id="ls-ipd">${[['','Отключено'],['debye','Дебай · электроны'],['sp','Стюарт — Пайетт'],['ek','Эккер — Крёлль · две ветви'],['mek','Модифицированная ЭК · плотная ветвь']].map(([v,title])=>`<option value="${v}" ${v===model?'selected':''}>${title}</option>`).join('')}</select></label>
+ <div id="ls-zbox">${val('nuclear','Порядковый номер элемента для ЭК',d?.nuclear??d?.adas?.Z??14,1,118,1)}</div>
+ <label class="ls-effect"><input type="checkbox" id="ls-fermi" ${d?.fermi?'checked':''}>Тепловая энергия электронов Ферми — Дирака</label>
+ ${val('gaunt','Тормозное излучение · фактор Гаунта, 0 отключает',d?.gaunt??0,0,10)}
+ <label class="ls-effect"><input type="checkbox" id="ls-fb" ${d?.free_bound?'checked':''}>Распределить энергию RR по свободно-связанному континууму</label>
+ <label>Каскады · заряд продукта, уровень в см⁻¹, доли RR и DR, λ и ширина сателлита в нм
+ <textarea id="ls-branches" rows="2" placeholder="0 50566.414 0.4 0.6 450 0.06">${esc((d?.branches||[]).map(r=>r.join(' ')).join('\n'))}</textarea></label>
+ <small>Каждая строка с DR занимает одно из четырёх мест для линий. При нулевой доле DR укажите два нуля в конце строки.</small>
+ <button id="ls-dense-demo" type="button">Пример Si I · плотная плазма и сателлит</button>
+ <small>Ветвление, сателлит и фактор Гаунта в примере условные.</small>
+ <details><summary>Суммарная рекомбинация ADAS</summary>
+ <p>Выберите локальный файл acdNN_элемент.dat без разделения по метастабильным состояниям. Проверьте элемент, массу и пороги вручную. ACD заменяет RR и DR с локальным возвратом энергии. Таблица сохраняется в проекте. Соблюдайте условия поставщика данных.</p>
+ <input type="file" id="ls-acd-file" accept=".dat">
+ <button id="ls-acd-read" type="button">Прочитать ADF11</button>
+ <p id="ls-acd-note" role="status"></p>
+ <button type="button" id="ls-acd-apply" hidden>Использовать ACD вместо RR, DR и каскадов</button>
+ </details><small id="ls-acd-active"></small>
+ <button type="button" id="ls-acd-clear" hidden>Отключить ACD</button>`
+}
+
+export function setupDense(saved,reset){
+ let active=saved?.adas, pending
+ const file=$('ls-acd-file'),note=$('ls-acd-note'),apply=$('ls-acd-apply')
+ function invalidate(){pending=null;apply.hidden=true;note.textContent=''}
+ function info(d){
+  const range=x=>x[0]+'…'+x.at(-1)
+  return d.source+' · Z = '+d.Z+' · '+d.density.length+' × '+d.temperature.length+' · lg(nₑ, см⁻³) '+range(d.density)+' · lg(Tₑ, эВ) '+range(d.temperature)
+ }
+ function showNuclear(){
+  $('ls-zbox').hidden=$('ls-nuclear').disabled=$('ls-ipd').value!=='ek'
+ }
+ $('ls-ipd').onchange=showNuclear
+ function refresh(){
+  showNuclear()
+  $('ls-acd-active').textContent=active?'ACD · '+info(active):''
+  $('ls-acd-clear').hidden=!active
+  for(const id of ['capture','fb','branches','dense-demo','continuum-demo'])$('ls-'+id).disabled=!!active
+ }
+ function clear(){active=null;invalidate();refresh();reset()}
+ file.onchange=invalidate
+ $('ls-acd-read').onclick=async()=>{
+  invalidate()
+  const f=file.files[0]
+  if(!f||f.size>16*2**20||!f.name.toLowerCase().endsWith('.dat')){
+   note.textContent='Выберите .dat до 16 МиБ.'
+   return
+  }
+  try{
+   note.textContent='Читаю ADF11…'
+   const data=await api('atomic-import',{charge:0,files:[{name:f.name,text:await f.text()}]})
+   if(!note.isConnected||file.files[0]!==f)return
+   pending=data.adas
+   note.textContent=info(pending)
+   apply.hidden=false
+  }catch(e){note.textContent=e.message}
+ }
+ apply.onclick=()=>{
+  if(!pending)return
+  active=pending
+  $('ls-nuclear').value=active.Z
+  invalidate();refresh();reset()
+ }
+ $('ls-acd-clear').onclick=clear
+ function changeIon(){
+  $('ls-branches').value=''
+  $('ls-fb').checked=false
+  clear()
+ }
+ $('ls-dense-demo').onclick=()=>{
+  $('ls-continuum-demo').click()
+  $('ls-ipd').value='sp'
+  showNuclear()
+  $('ls-fermi').checked=$('ls-fb').checked=true
+  $('ls-gaunt').value='1.2'
+  if(!$('ls-branches').value.trim())$('ls-branches').value='0 50566.414 0.4 0.6 450 0.06'
+  reset()
+ }
+ refresh()
+ function read(a){
+  const d={}, model=$('ls-ipd').value
+  if(model==='debye')a.ipd=true
+  else if(model)d.screen=model
+  if(model==='ek')d.nuclear=$('ls-nuclear').valueAsNumber
+  if($('ls-fermi').checked)d.fermi=true
+  if($('ls-gaunt').valueAsNumber)d.gaunt=$('ls-gaunt').valueAsNumber
+  if(active){
+   delete a.capture
+   d.adas=active
+  }else{
+   if($('ls-fb').checked)d.free_bound=true
+   const text=$('ls-branches').value.trim()
+   if(text)d.branches=text.split(/\r?\n/).filter(r=>r.trim()).map(r=>r.trim().split(/\s+/).map(Number))
+  }
+  if(Object.keys(d).length)a.dense=d
+ }
+ return {read,changeIon}
 }
