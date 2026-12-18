@@ -80,6 +80,9 @@ export function denseInputs(a,val){
  <select id="ls-ipd">${[['','Отключено'],['debye','Дебай · электроны'],['sp','Стюарт — Пайетт'],['ek','Эккер — Крёлль · две ветви'],['mek','Модифицированная ЭК · плотная ветвь']].map(([v,title])=>`<option value="${v}" ${v===model?'selected':''}>${title}</option>`).join('')}</select></label>
  <div id="ls-zbox">${val('nuclear','Порядковый номер элемента для ЭК',d?.nuclear??d?.adas?.Z??14,1,118,1)}</div>
  <label class="ls-effect"><input type="checkbox" id="ls-fermi" ${d?.fermi?'checked':''}>Тепловая энергия электронов Ферми — Дирака</label>
+ <label class="ls-effect"><input type="checkbox" id="ls-cold" ${d?.cold?'checked':''}>Холодное давление и энергия вырождения</label>
+ <label class="ls-effect"><input type="checkbox" id="ls-pauli" ${d?.pauli?'checked':''}>Блокировка Паули для свободных электронов</label>
+ <small>Оба режима используют тепловую модель Ферми — Дирака. Давление влияет на расширение газа и нагрузку на мишень.</small>
  ${val('gaunt','Тормозное излучение · фактор Гаунта, 0 отключает',d?.gaunt??0,0,10)}
  <label class="ls-effect"><input type="checkbox" id="ls-fb" ${d?.free_bound?'checked':''}>Распределить энергию RR по свободно-связанному континууму</label>
  <label>Каскады · заряд продукта, уровень в см⁻¹, доли RR и DR, λ и ширина сателлита в нм
@@ -87,6 +90,11 @@ export function denseInputs(a,val){
  <small>Каждая строка с DR занимает одно из четырёх мест для линий. При нулевой доле DR укажите два нуля в конце строки.</small>
  <button id="ls-dense-demo" type="button">Пример Si I · плотная плазма и сателлит</button>
  <small>Ветвление, сателлит и фактор Гаунта в примере условные.</small>
+ <label>Автоионизация · q, уровень резонанса, gₐ, уровень родителя, gₚ, Aₐ, конечный уровень, Aᵣ, ширина, Υ
+ <textarea id="ls-auto" rows="3" placeholder="0 72000 4 0 2 8e10 50566.414 2e10 0.06 0.001">${esc((d?.auto||[]).map(r=>r.join(' ')).join('\n'))}</textarea></label>
+ <small>Уровни в см⁻¹ от основных состояний своих зарядов, A в с⁻¹, ширина в нм. Υ необязательна. Для явного захвата отключите ACD, очистите ветви каскадов и задайте нулевые DR. Каждая излучательная ветвь занимает одно из четырёх мест. Подробнее в библиотеке моделей.</small>
+ <button type="button" id="ls-quantum-demo">Пример Si I · автоионизация и вырождение</button>
+ <small>Условный резонанс. Пример заменяет таблицу RR/DR, ветви каскадов и резонансы. Нужен переход Si I с уровнем 50566,414 см⁻¹.</small>
  <details><summary>Суммарная рекомбинация ADAS</summary>
  <p>Выберите локальный файл acdNN_элемент.dat без разделения по метастабильным состояниям. Проверьте элемент, массу и пороги вручную. ACD заменяет RR и DR с локальным возвратом энергии. Таблица сохраняется в проекте. Соблюдайте условия поставщика данных.</p>
  <input type="file" id="ls-acd-file" accept=".dat">
@@ -113,7 +121,7 @@ export function setupDense(saved,reset){
   showNuclear()
   $('ls-acd-active').textContent=active?'ACD · '+info(active):''
   $('ls-acd-clear').hidden=!active
-  for(const id of ['capture','fb','branches','dense-demo','continuum-demo'])$('ls-'+id).disabled=!!active
+  for(const id of ['capture','fb','branches','dense-demo','continuum-demo','auto','quantum-demo'])$('ls-'+id).disabled=!!active
  }
  function clear(){active=null;invalidate();refresh();reset()}
  file.onchange=invalidate
@@ -141,6 +149,7 @@ export function setupDense(saved,reset){
  }
  $('ls-acd-clear').onclick=clear
  function changeIon(){
+  $('ls-auto').value=''
   $('ls-branches').value=''
   $('ls-fb').checked=false
   clear()
@@ -154,6 +163,22 @@ export function setupDense(saved,reset){
   if(!$('ls-branches').value.trim())$('ls-branches').value='0 50566.414 0.4 0.6 450 0.06'
   reset()
  }
+ function thermal(){
+  const needed=$('ls-cold').checked||$('ls-pauli').checked
+  if(needed)$('ls-fermi').checked=true
+  $('ls-fermi').disabled=needed
+ }
+ $('ls-cold').onchange=$('ls-pauli').onchange=thermal
+ thermal()
+ $('ls-quantum-demo').onclick=()=>{
+  $('ls-dense-demo').click()
+  $('ls-capture').value='100 3e-18 6e-18 9e-18 0 0 0\n10000 3e-19 6e-19 9e-19 0 0 0\n1000000 3e-20 6e-20 9e-20 0 0 0'
+  $('ls-branches').value=''
+  $('ls-cold').checked=$('ls-pauli').checked=true
+  $('ls-auto').value='0 72000 4 0 2 8e10 50566.414 2e10 0.06 0.001'
+  thermal()
+  reset()
+ }
  refresh()
  function read(a){
   const d={}, model=$('ls-ipd').value
@@ -162,11 +187,15 @@ export function setupDense(saved,reset){
   if(model==='ek')d.nuclear=$('ls-nuclear').valueAsNumber
   if($('ls-fermi').checked)d.fermi=true
   if($('ls-gaunt').valueAsNumber)d.gaunt=$('ls-gaunt').valueAsNumber
+  if($('ls-cold').checked)d.cold=true
+  if($('ls-pauli').checked)d.pauli=true
   if(active){
    delete a.capture
    d.adas=active
   }else{
    if($('ls-fb').checked)d.free_bound=true
+   const auto=$('ls-auto').value.trim()
+   if(auto)d.auto=auto.split(/\r?\n/).filter(r=>r.trim()).map(r=>r.trim().split(/\s+/).map(Number))
    const text=$('ls-branches').value.trim()
    if(text)d.branches=text.split(/\r?\n/).filter(r=>r.trim()).map(r=>r.trim().split(/\s+/).map(Number))
   }

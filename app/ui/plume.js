@@ -9,6 +9,7 @@ export function plumePanel(data){
  const cr=data.plasma.kinetic?.excitation
  const ph=cr?.photons, bf=cr?.continuum,last=bf?.history.at(-1)
  const dense=bf?.dense, end=dense?.history.at(-1)
+ const quantum=bf?.quantum, qend=quantum?.history.at(-1)
  const levels=s.lines?.filter(l=>l.transition)||[]
  const max=Math.max(...s.bands.map(r=>r[6]),1e-99)
  return `<section id="plume-view">
@@ -27,17 +28,21 @@ export function plumePanel(data){
  ${cr?`<h3>Неравновесные уровни · CR · ${cr.backend}</h3>
  <p>Энергия возбуждения в газе · ${fmt(cr.remaining_pJ)} пДж. Случаев расхода свыше 95 % энергии электронов · ${cr.limited}. Случаев инверсии · ${cr.inverted}.</p>
  ${bf?`<h3>Рекомбинация и понижение порогов</h3>
- ${table(['Канал','Радиационная, шт.','Диэлектронная, шт.','Макс. Δχ, эВ'],[0,1,2].map(z=>[(z+1)+' → '+z,fmt(last[1+z]),fmt(last[4+z]),fmt(last[9+z])]))}
+ ${table(['Канал','Радиационная, шт.','Табличная DR, шт.','Макс. Δχ, эВ'],[0,1,2].map(z=>[(z+1)+' → '+z,fmt(last[1+z]),fmt(last[4+z]),fmt(last[9+z])]))}
  <p>Испущено до перепоглощения · RR ${fmt(last[7])} пДж · DR ${fmt(last[8])} пДж.</p>
  ${bf.excited.length?table(['Заряд','Уровень, см⁻¹','Фотоионизации, шт.'],bf.excited.map(([z,v],i)=>[z,v,fmt(last[i+12])])):''}
  <button type="button" id="pl-continuum-csv">Рекомбинация CSV</button>`:''}
  ${dense?`<h3>Плотная плазма</h3>
  <p>${dense.model==='sp'?'Стюарт — Пайетт · ':dense.model==='ek'?'Эккер — Крёлль · ':dense.model==='mek'?'Модифицированная ЭК · ':''}${dense.fermi?'Ферми — Дирак':'Классические электроны'} · максимальная температура Ферми ${fmt(end[1])} К.</p>
- ${dense.adas?`<p>Захваты ADAS из +1, +2 и +3 · ${end.slice(6).map(fmt).join(' / ')} шт. Энергия возвращена газу без разделения на RR и DR.</p>`:`<p>Заселено каскадами · ${fmt(end[5])} шт. Энергия указана до перепоглощения. Сателлиты входят в DR, свободно-связанный континуум входит в RR.</p>`}
- ${table(['Тормозное, пДж','Свободно-связанное, пДж','Сателлиты, пДж'],[end.slice(2,5).map(fmt)])}
+ ${quantum?.auto.length?'<p>Вместо табличной DR используются явные резонансы. Энергии до перепоглощения приведены отдельно по выходам.</p>':dense.adas?`<p>Захваты ADAS из +1, +2 и +3 · ${end.slice(6).map(fmt).join(' / ')} шт. Энергия возвращена газу без разделения на RR и DR.</p>`:`<p>Заселено каскадами · ${fmt(end[5])} шт. Энергия указана до перепоглощения. Сателлиты входят в DR, свободно-связанный континуум входит в RR.</p>`}
+ ${table(['Тормозное, пДж','Свободно-связанное, пДж','Сателлиты табличной DR, пДж'],[end.slice(2,5).map(fmt)])}
  <button type="button" id="pl-dense-csv">Плотная плазма CSV</button>`:''}
+ ${quantum?`<h3>Вырождение и автоионизация</h3>
+ <p>Холодное давление · ${quantum.cold?fmt(quantum.peak_MPa)+' МПа в максимуме':'отключено'}. Энергия вырождения в конце · ${fmt(qend[2])} пДж. Блокировка Паули · ${quantum.pauli?'включена':'отключена'}.</p>
+ ${quantum.auto.length?table(['q','Уровень, см⁻¹','Захват','Автоионизация','Стабилизация','Сателлит, пДж'],quantum.auto.map(([z,w],j)=>[z,w,...qend.slice(3+j*6,6+j*6).map(fmt),fmt(qend[8+j*6])])):''}
+ <button type="button" id="pl-quantum-csv">Вырождение и автоионизация CSV</button>`:''}
  ${ph?`<p>Фотоионизации основных состояний из Z = 0, 1, 2 · ${ph.ionized.map(fmt).join(' / ')} шт. Энергия фотоэлектронов · ${fmt(ph.electron_pJ)} пДж. Ограничений при насыщении · ${ph.limited}.</p>
- ${table(['λ, нм','Накачка, шт.','Макс. добавка Штарка, нм'],levels.map((l,j)=>[num(l.center_nm,6),fmt(ph.pumped[j]),fmt(ph.stark_nm[j])]))}
+ ${table(['λ, нм','Накачка, шт.','Макс. добавка Штарка, нм'],levels.concat(quantum?.auto.length?s.lines.filter(l=>l.satellite):[]).map((l,j)=>[num(l.center_nm,6),fmt(ph.pumped[j]),l.satellite?'—':fmt(ph.stark_nm[j])]))}
  <button type="button" id="pl-photo-csv">Фото CSV</button>`:''}
  <div class="row"><select id="pl-cr-level" aria-label="История возбуждения"><option>Энергия возбуждения, пДж</option>${cr.levels.map(([z,e])=>'<option>Заряд '+z+' · '+e+' см⁻¹, шт.</option>').join('')}</select>
  <button type="button" id="pl-cr-csv" style="flex:none">Кинетика CSV</button></div>
@@ -71,6 +76,7 @@ export function showPlume({volume:v,spectrum:s,kinetic}){
  const cr=kinetic?.excitation
  if(cr){
   const bf=cr.continuum
+  if(bf?.quantum)$('pl-quantum-csv').onclick=()=>csv('quantum',['time_ns','cold_max_MPa','cold_pJ',...bf.quantum.auto.flatMap(([z,w],i)=>['DC','AI','stabilized','excited','deexcited','satellite_pJ'].map(label=>label+'_'+(i+1)+'_Z'+z+'_'+w))],bf.quantum.history)
   if(bf?.dense)$('pl-dense-csv').onclick=()=>csv('dense',['time_ns','peak_TF_K','free_free_pJ','free_bound_pJ','satellites_pJ','cascade_count','ACD_1','ACD_2','ACD_3'],bf.dense.history)
   if(bf)$('pl-continuum-csv').onclick=()=>csv('continuum',['time_ns','RR_1','RR_2','RR_3','DR_1','DR_2','DR_3','RR_pJ','DR_pJ','peak_IPD_0_eV','peak_IPD_1_eV','peak_IPD_2_eV',...bf.excited.map(([z,v])=>'photo_Z'+z+'_'+v+'_cm_inv')],bf.history)
   const ph=cr.photons
