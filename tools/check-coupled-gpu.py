@@ -13,7 +13,8 @@ import processing
 from tests.test_coupled import case
 
 
-def compare(adapter, side, volume=False, spatial=False, angular=False, multilevel=False, stress=False, photo=False, atomic=False):
+def compare(adapter, side, volume=False, spatial=False, angular=False, multilevel=False, stress=False, photo=False, atomic=False, dense=False):
+    atomic = atomic or dense
     photo = photo or atomic
     multilevel = multilevel or stress or photo
     angular = angular or multilevel
@@ -25,7 +26,7 @@ def compare(adapter, side, volume=False, spatial=False, angular=False, multileve
         controls.update(depth=3, parents=28, directions=24, g=-.6)
     elif volume:
         import optics
-        name = 'atomic' if atomic else 'photo' if photo else 'multilevel' if multilevel else 'angular' if angular else 'spatial' if spatial else 'volume'
+        name = 'dense' if dense else 'atomic' if atomic else 'photo' if photo else 'multilevel' if multilevel else 'angular' if angular else 'spatial' if spatial else 'volume'
         path = Path(__file__).resolve().parents[1]/'media'/f'{name}-inputs.json'
         record = json.loads(path.read_text(encoding='utf8'))
         options = record['options']
@@ -84,6 +85,10 @@ def compare(adapter, side, volume=False, spatial=False, angular=False, multileve
                 cr = [p['kinetic']['excitation'] for p in (a, b)]
                 if [v['backend'] for v in cr] != ['OpenCL FP64', 'CPU']:
                     raise AssertionError('Unexpected CR backend')
+                if dense:
+                    np.testing.assert_allclose(*(v['continuum']['dense']['history'] for v in cr),
+                                               rtol=1e-8, atol=1e-12)
+                    assert all(x > 0 for x in cr[0]['continuum']['dense']['history'][-1][1:6])
                 if atomic:
                     np.testing.assert_allclose(*(v['continuum']['history'] for v in cr), rtol=1e-8, atol=1e-12)
                 if photo:
@@ -92,7 +97,7 @@ def compare(adapter, side, volume=False, spatial=False, angular=False, multileve
                                            b['kinetic']['excitation']['history'], rtol=1e-8, atol=1e-10)
             np.testing.assert_equal(a['volume']['grid']['amr'], b['volume']['grid']['amr'])
             for key in ('lower_count', 'upper_count', 'peak_W', 'spontaneous_pJ'):
-                np.testing.assert_allclose(a['spectrum']['lines'][0][key], b['spectrum']['lines'][0][key], rtol=1e-8)
+                np.testing.assert_allclose(a['spectrum']['lines'][-1 if dense else 0][key], b['spectrum']['lines'][-1 if dense else 0][key], rtol=1e-8)
         for d in range(3):
             np.testing.assert_allclose(*(r['plasma']['volume']['grid']['edges_um'][d] for r in runs),
                                        rtol=1e-8, atol=1e-10)
@@ -110,7 +115,8 @@ if __name__ == '__main__':
     parser.add_argument('--stress', action='store_true', help='Three levels, 24 ordinates, g=-0.6 and CR')
     parser.add_argument('--photo', action='store_true', help='Pumping, photoionization, Stark widths and CR tables')
     parser.add_argument('--atomic', action='store_true', help='Excited states, RR, DR, IPD and Voigt on GPU')
+    parser.add_argument('--dense', action='store_true', help='Dense plasma, FD, SP, cascades, gas rays and continuum')
     args = parser.parse_args()
-    if sum((args.photo, args.stress, args.atomic)) > 1:
-        parser.error('Select --photo, --atomic or --stress separately')
-    compare(args.adapter, args.side, args.volume, args.spatial, args.angular, args.multilevel, args.stress, args.photo, args.atomic)
+    if sum((args.photo, args.stress, args.atomic, args.dense)) > 1:
+        parser.error('Select --photo, --atomic, --dense or --stress separately')
+    compare(args.adapter, args.side, args.volume, args.spatial, args.angular, args.multilevel, args.stress, args.photo, args.atomic, args.dense)

@@ -23,35 +23,39 @@ def reproduce(name, key):
         next(data)
         reference = np.array(list(data), dtype=float)
     values = result[key]
-    if name in ('coupled', 'volume', 'spatial', 'angular', 'multilevel', 'photo', 'atomic'):
+    if name in ('coupled', 'volume', 'spatial', 'angular', 'multilevel', 'photo', 'atomic', 'dense'):
         gas = result['plasma']
         values = np.column_stack((values, np.array(gas['history'])[:, 2:],
                                   np.array(gas['kinetic']['history'])[:, 2:]))
-        if name in ('volume', 'spatial', 'angular', 'multilevel', 'photo', 'atomic'):
+        if name in ('volume', 'spatial', 'angular', 'multilevel', 'photo', 'atomic', 'dense'):
             with (base/f'{name}-spectrum.csv').open(encoding='utf-8-sig', newline='') as handle:
                 spectrum = np.loadtxt(handle, delimiter=';', skiprows=1)
             np.testing.assert_allclose(gas['spectrum']['bands'], spectrum, rtol=1e-7, atol=1e-15)
             assert gas['volume']['mass_error'] < 1e-9 and gas['energy_error'] < 1e-9
-        if name in ('spatial', 'angular', 'multilevel', 'photo', 'atomic'):
+        if name in ('spatial', 'angular', 'multilevel', 'photo', 'atomic', 'dense'):
             lines = [[l['center_nm'], l['charge'], *row] for l in gas['spectrum']['lines'] for row in l['samples']]
             for key, data in [('lines', lines), ('grid', gas['volume']['grid']['history'])]:
                 sample = np.loadtxt(base/f'{name}-{key}.csv', delimiter=';', skiprows=1)
                 np.testing.assert_allclose(data, sample, rtol=1e-7, atol=1e-14)
             assert gas['spectrum']['error'] < 1e-9
-            if name == 'atomic':
-                continuum = np.loadtxt(base/'atomic-continuum.csv', delimiter=';', skiprows=1)
+            if name == 'dense':
+                expected = np.loadtxt(base/'dense-results.csv', delimiter=';', skiprows=1)
+                np.testing.assert_allclose(gas['kinetic']['excitation']['continuum']['dense']['history'],
+                                           expected, rtol=1e-7, atol=1e-12)
+            if name in ('atomic', 'dense'):
+                continuum = np.loadtxt(base/f'{name}-continuum.csv', delimiter=';', skiprows=1)
                 np.testing.assert_allclose(gas['kinetic']['excitation']['continuum']['history'], continuum,
                                            rtol=1e-7, atol=1e-12)
-            if name in ('photo', 'atomic'):
+            if name in ('photo', 'atomic', 'dense'):
                 events = np.loadtxt(base/f'{name}-events.csv', delimiter=';', skiprows=1)
                 np.testing.assert_allclose(gas['kinetic']['excitation']['photons']['history'], events,
                                            rtol=1e-7, atol=1e-12)
-            if name in ('multilevel', 'photo', 'atomic'):
+            if name in ('multilevel', 'photo', 'atomic', 'dense'):
                 history = np.loadtxt(base/f'{name}-history.csv', delimiter=';', skiprows=1)
                 np.testing.assert_allclose(gas['kinetic']['excitation']['history'], history,
                                            rtol=1e-7, atol=1e-12)
-            if name in ('angular', 'multilevel', 'photo', 'atomic'):
-                line = gas['spectrum']['lines'][0]
+            if name in ('angular', 'multilevel', 'photo', 'atomic', 'dense'):
+                line = next(item for item in gas['spectrum']['lines'] if 'transition' in item)
                 ref = np.loadtxt(base/f'{name}-levels.csv', delimiter=';', skiprows=1)
                 np.testing.assert_allclose([line['center_nm'], *line['transition'], line['lower_count'],
                                             line['upper_count'], line['peak_W'], line['spontaneous_pJ']],
@@ -254,3 +258,4 @@ if __name__ == '__main__':
     reproduce('multilevel', 'history')
     reproduce('photo', 'history')
     reproduce('atomic', 'history')
+    reproduce('dense', 'history')
