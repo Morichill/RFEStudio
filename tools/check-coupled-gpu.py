@@ -50,8 +50,13 @@ def compare(adapter, side, volume=False, spatial=False, angular=False, multileve
     gpu = particle_gpu.GPU(adapter, len(p))
     try:
         print(gpu.name)
-        np.testing.assert_allclose(gpu.evaluate(p, flow, 1.), particle_cpu.evaluate(p, flow, 1.),
-                                   rtol=1e-10, atol=1e-11)
+        for stage in ('initial', 'same bins', 'changed bins'):
+            if stage == 'same bins':
+                p[:, 4:7] *= .8
+            elif stage == 'changed bins':
+                p[[0, -1]] = p[[-1, 0]]
+            np.testing.assert_allclose(gpu.evaluate(p, flow, 1.), particle_cpu.evaluate(p, flow, 1.),
+                                       rtol=1e-10, atol=1e-11, err_msg=stage)
     finally:
         gpu.close()
     runs = []

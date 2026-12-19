@@ -113,6 +113,48 @@ class CoupledTests(unittest.TestCase):
         self.assertGreater(history[:, 2].max(), history[-1, 2])
         self.assertGreater(history[-1, 3], 0.)
 
+    def test_resident_buffer_lifetime(self):
+        from unittest.mock import Mock
+        gpu = object.__new__(particle_gpu.GPU)
+        gpu.cl, gpu.queue, gpu.cleanup = Mock(), 1, []
+        gpu.cl.clEnqueueWriteBuffer.return_value = 0
+        gpu.cl.clEnqueueReadBuffer.return_value = 0
+        gpu.pending, gpu.owners = [], {}
+        gpu.static, gpu.static_sizes = {'mesh': 2}, {'mesh': 16}
+        first, remapped = np.arange(2), np.arange(2)[::-1].copy()
+        gpu.resident('mesh', first, first.copy)
+        gpu.resident('mesh', first, lambda: self.fail('duplicate upload'))
+        self.assertEqual(len(gpu.pending), 1)
+        self.assertEqual(gpu.cl.clEnqueueWriteBuffer.call_args.args[2], 0)
+        gpu.read(2, 0, first.copy(), 'sync')
+        self.assertFalse(gpu.pending)
+        with self.assertRaises(ValueError):
+            gpu.resident('mesh', remapped, lambda: np.arange(3, dtype=float))
+        gpu.resident('mesh', remapped, remapped.copy)
+        self.assertEqual(gpu.cl.clEnqueueWriteBuffer.call_count, 2)
+        gpu.close()
+        gpu.cl.clFinish.assert_called_once_with(1)
+        self.assertFalse(gpu.pending or gpu.owners)
+
+    def test_particle_neighbour_reuse(self):
+        from unittest.mock import Mock
+        gpu = object.__new__(particle_gpu.GPU)
+        gpu.cl, gpu.queue, gpu.kernel = Mock(), 1, 2
+        gpu.buffers, gpu.binning, gpu.limit = list(range(3, 8)), None, 192
+        gpu.cl.clSetKernelArg.return_value = gpu.cl.clEnqueueNDRangeKernel.return_value = 0
+        gpu.upload, gpu.read = Mock(), Mock()
+        cfg = dict(cs=1., gamma=1., eta=1.)
+        p = np.ones((3, 16))
+        p[:, 0] = [0., 1., 4.]
+        gpu.evaluate(p, cfg, 1.)
+        p[1, 0] = 2.
+        gpu.evaluate(p, cfg, 1.)
+        self.assertEqual(gpu.upload.call_count, 4)
+        p[1, 0] = 3.
+        gpu.evaluate(p, cfg, 1.)
+        self.assertEqual(gpu.upload.call_count, 7)
+        np.testing.assert_array_equal(gpu.upload.call_args_list[-2].args[1], [0, 1, 3])
+
     def test_resource_admission(self):
         spec, opt = case()
         request = dict(project=spec, options=opt)

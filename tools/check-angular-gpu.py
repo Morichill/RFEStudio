@@ -47,7 +47,16 @@ def check(adapter, repeats=0):
                           rng.random((mesh.n, 5)), rng.random((len(mesh.bottom), 5)),
                           np.linspace(0, 1, 5), rng.random(len(mesh.bottom)) > .3)
                 cpu, reference = measure(Ordinates(mesh, count, phase), inputs, repeats)
-                gpu, actual = measure(Ordinates(mesh, count, phase, card), inputs, repeats)
+                op = Ordinates(mesh, count, phase, card)
+                gpu, actual = measure(op, inputs, repeats)
+                # Change only the sources. The geometry must survive and
+                # neither path lengths nor wall fluxes may leak across calls.
+                scaled = (*inputs[:2], .5*inputs[2], .5*inputs[3], *inputs[4:])
+                second = op.solve(*scaled)
+                np.testing.assert_allclose(op.path_sum, .5*reference, rtol=1e-10, atol=1e-18)
+                for x, y in zip(cpu[:3], second[:3], strict=True):
+                    np.testing.assert_allclose(.5*x, y, rtol=1e-10, atol=1e-12)
+                assert second[-1] == cpu[-1]
                 np.testing.assert_allclose(reference, actual, rtol=1e-10, atol=1e-18, equal_nan=False)
                 for x, y in zip(cpu, gpu, strict=True):
                     np.testing.assert_allclose(x, y, rtol=1e-10, atol=1e-12, equal_nan=False)
