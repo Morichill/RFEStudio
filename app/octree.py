@@ -226,7 +226,8 @@ class Octree:
             if gas.gpu:
                 nr = light.size
                 result = gas.gpu.run('gas_rays', nr, [nr, len(ids), self.n],
-                                     [light, np.column_stack((r, tau, f*self.scale)), ids], 2*nr+ids.size)
+                                     [light, np.column_stack((r, tau, f*self.scale))], 2*nr+ids.size,
+                                     gas.gpu.resident('gas_rays', self.ids, lambda: np.ascontiguousarray(ids)))
                 reflected, light = result[:2*nr].reshape(2, nr)
                 absorbed = reduce_cells(result[2*nr:], ids.ravel(), self.n)
             else:
@@ -255,8 +256,10 @@ class Octree:
     def transport(self, u, v, pressure, sound, dt, gpu):
         density = u/self.length[:, None]
         if gpu:
-            flux = gpu.run('subfaces', len(self.a), [self.n, u.shape[1]], [density, self.links[:, :4]],
-                           u.shape[1]*len(self.a)).reshape(-1, u.shape[1])
+            faces = gpu.resident('subfaces', self.links,
+                                 lambda: np.ascontiguousarray(self.links[:, :4], dtype=np.int32))
+            flux = gpu.run('subfaces', len(self.a), [self.n, u.shape[1]], [density],
+                           u.shape[1]*len(self.a), faces).reshape(-1, u.shape[1])
         else:
             p = pressure/self.length
             def physical(index):

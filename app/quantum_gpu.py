@@ -29,17 +29,18 @@ inline double collision_factor(double mu, double ratio, double jump){
     return diff/((4./(3.*sqrt(PI)))*pow(ratio,1.5)*(-expm1(-jump)));
 }
 __kernel void vacancy(__global const double *src,__global double *out,
-                      double cells, double ntab, double kb){
+                      double cells, double ntab, double kb, __global const double *fd){
     int id=get_global_id(0), n=(int)cells, m=(int)ntab, i=id%n;
-    double tf=src[m+i], t=src[m+n+i];
-    out[id]=tf>0.?availability(src[m+2*n+id]/(kb*t)-reduced_mu(src,m,t/tf)):1.;
+    double tf=src[i], t=src[n+i];
+    out[id]=tf>0.?availability(src[2*n+id]/(kb*t)-reduced_mu(fd+m,m,t/tf)):1.;
 }
 __kernel void resonances(__global const double *src, __global double *dst,
-                         double levels, double rows, double ntab, double dt, double kb, double fugacity){
+                         double levels, double rows, double ntab, double dt, double kb, double fugacity,
+                         __global const double *fd){
     int id=get_global_id(0), n=(int)levels, r=(int)rows, nt=(int)ntab;
-    __global const double *spec=src+nt, *in=spec+12*r+(n+6)*id;
+    __global const double *spec=src, *in=spec+12*r+(n+6)*id;
     __global double *out=dst+(n+5*r)*id;
-    double t=in[n], tf=in[n+1], mu=tf>0. && nt?reduced_mu(src,nt,t/tf):-1.e20;
+    double t=in[n], tf=in[n+1], mu=tf>0. && nt?reduced_mu(fd+nt,nt,t/tf):-1.e20;
     double a[64], x[8], rates[40], total=0.;
     int from[40];
     for(int i=0;i<n;i++){

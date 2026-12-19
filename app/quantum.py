@@ -52,9 +52,9 @@ def photo_vacancy(gas, excess):
     temp = np.maximum(temperature(classical, gas.ne), 1.)
     tf = FERMI*gas.ne**(2/3)
     if gas.gpu:
-        logs, theta = eos()
+        logs, _ = eos()
         return gas.gpu.run('vacancy', excess.size, [len(temp), len(logs), k],
-                           [theta, tf, temp, excess], excess.size).reshape(excess.shape)
+                           [tf, temp, excess], excess.size, gas.gpu.fermi_table(True)).reshape(excess.shape)
     return expit(excess/(k*temp)-eta(tf, temp))
 
 
@@ -142,7 +142,8 @@ class Quantum:
             theta = eos()[1] if self.pauli else []
             stride = m+5*len(specs)
             y = gas.gpu.run('resonances', n, [m, len(specs), len(theta), dt, k, FUGACITY],
-                            [theta, specs, np.column_stack((cr.values, t, tf, gas.ne, delta))], stride*n).reshape(n, stride)
+                            [specs, np.column_stack((cr.values, t, tf, gas.ne, delta))],
+                            stride*n, gas.gpu.fermi_table(self.pauli)).reshape(n, stride)
             after = y[:, :m]
             counts = y[:, m:].reshape(n, -1, 5)
         else:

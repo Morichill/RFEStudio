@@ -29,10 +29,13 @@ class Channels:
             source = cr.values[:, cr.index[key]] if key in cr.index else gas.pop[:, z]
             gap = gas.threshold[z]-level*100*h*c/e-self.shift[:, z]
             cross = cross_section(wavelength[:, None], gap, sigma)
-            if cr.continuum.quantum.pauli:
-                from quantum import photo_vacancy
-                cross *= photo_vacancy(gas, h*c*1e9/wavelength[:, None]-gap*e)
             ids = np.flatnonzero(cross.any(axis=1))
+            if cr.continuum.quantum.pauli and len(ids):
+                # Discard subthreshold bands before sending the excess
+                # energies to OpenCL. They have identically zero opacity.
+                from quantum import photo_vacancy
+                cross[ids] *= photo_vacancy(gas, h*c*1e9/wavelength[ids, None]-gap*e)
+                ids = np.flatnonzero(cross.any(axis=1))
             if len(ids):
                 self.available[key] = source
                 self.parts.append((j, key, ids, cross[ids]*(source/gas.length),

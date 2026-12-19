@@ -163,15 +163,16 @@ class VolumePlume(KineticPlume):
             thresholds = np.broadcast_to(self.threshold, (len(self.mass), 3))
         cfg = self.cfg
         from dense_gpu import table
-        logs, theta = table(self.cr is not None and self.cr.continuum.fermi)
+        logs, _ = table(self.cr is not None and self.cr.continuum.fermi)
         tf = dense.FERMI*self.ne**(2/3) if len(logs) else np.zeros_like(self.ee)
         result = self.gpu.run('react', len(self.mass),
                               [dt, self.dz, cfg['exchange_ps']*1e-12, cfg['impact'],
                                cfg['recombine'], e, *self.threshold, len(logs), k,
                                quantum.COLD if self.cold_enabled else 0.,
                                self.cr is not None and self.cr.continuum.quantum.pauli],
-                              [logs, theta, np.column_stack((self.pop, self.ee, self.eh, self.length,
-                                                             thresholds, tf))], 8*len(self.mass))
+                              [np.column_stack((self.pop, self.ee, self.eh, self.length,
+                                                    thresholds, tf))], 8*len(self.mass),
+                              self.gpu.fermi_table(len(logs)))
         y = result.reshape(-1, 8)
         self.pop, self.ee, self.eh = y[:, :4].copy(), y[:, 4].copy(), y[:, 5].copy()
         self.limited += int(y[:, 6].sum())

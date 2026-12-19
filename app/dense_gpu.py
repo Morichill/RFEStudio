@@ -121,9 +121,9 @@ __kernel void gas_optics(__global const double *src, __global double *dest,
 }
 
 __kernel void gas_rays(__global const double *src, __global double *dest,
-                       double nr, double nz, double cells){
+                       double nr, double nz, double cells, __global const int *ids){
     int i=get_global_id(0), rays=(int)nr;
-    __global const double *s=src+rays, *ids=s+3*(int)cells;
+    __global const double *s=src+rays;
     double peak=0.;
     for(int z=0;z<(int)nz;z++) peak=fmax(peak,s[3*(int)ids[z*rays+i]]);
     double flux=src[i]*(1.-peak);

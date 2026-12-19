@@ -55,9 +55,10 @@ __kernel void shield(__global const double *src, __global double *dest,
 
 __kernel void react(__global const double *src, __global double *dest,
                     double dt, double dz, double exchange, double impact, double recombine,
-                    double e, double t1, double t2, double t3, double ntab, double kb, double cold, double pauli){
+                    double e, double t1, double t2, double t3, double ntab, double kb, double cold, double pauli,
+                    __global const double *fd){
     int id=get_global_id(0);
-    __global const double *a=src+2*(int)ntab+id*11;
+    __global const double *a=src+id*11;
     dz=a[6];
     __global double *out=dest+id*8;
     double n=a[0]+a[1]+a[2]+a[3], ne=a[1]+2*a[2]+3*a[3];
@@ -68,7 +69,7 @@ __kernel void react(__global const double *src, __global double *dest,
         double lo=0., hi=ee+eh;
         for(int j=0;j<44;j++){
             equil=.5*(lo+hi);
-            if(fd_temp(src,(int)ntab,a[10],equil/(1.5*kb*ne))>(ee+eh-equil)/(1.5*kb*n))
+            if(fd_temp(fd,(int)ntab,a[10],equil/(1.5*kb*ne))>(ee+eh-equil)/(1.5*kb*n))
                 hi=equil;
             else lo=equil;
         }
@@ -76,11 +77,11 @@ __kernel void react(__global const double *src, __global double *dest,
     double delta=(equil-ee)*(-expm1(-dt/exchange));
     ee+=delta;eh-=delta;
     double t=ne>0.?max(ee/(1.5*e*ne),1.e-6):1.e-6;
-    if(ntab && ne>0.) t=fmax(1.e-6,fd_temp(src,(int)ntab,a[10],ee/(1.5*kb*ne))*kb/e);
+    if(ntab && ne>0.) t=fmax(1.e-6,fd_temp(fd,(int)ntab,a[10],ee/(1.5*kb*ne))*kb/e);
     double root=sqrt(t), chi[3]={a[7],a[8],a[9]};
     double lower[4]={0.}, upper[4]={0.}, diag[4]={1.,1.,1.,1.}, f[4];
     double potential[4]={0.,t1*e,(t1+t2)*e,(t1+t2+t3)*e};
-    if(pauli && ne>0.) impact*=impact_factor(reduced_mu(src+(int)ntab,(int)ntab,t*e/kb/a[10]));
+    if(pauli && ne>0.) impact*=impact_factor(reduced_mu(fd+(int)ntab,(int)ntab,t*e/kb/a[10]));
     double stiff=0.;
     for(int i=0;i<3;i++){
         double up=dt*impact*(ne/dz)*root*exp(-chi[i]/t);

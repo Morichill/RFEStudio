@@ -116,25 +116,28 @@ class Ordinates:
                                      shape=(count*grid.n, count*grid.n))
         self.down = np.maximum(0., -self.mu[:, 2, None])/grid.length[self.bottom]
         self.exits = []
+        self.boundaries = []
         for axis in range(3):
             face = grid.open & ~grid.wall & (grid.axis == axis)
             cells = grid.a[face]
             rate = np.maximum(0., self.mu[:, axis, None]*grid.sign[face])/grid.width[axis][cells]
             self.exits.append((cells, rate))
+            if gpu:
+                self.boundaries.append(np.column_stack((cells, grid.sign[face]/grid.width[axis][cells])))
 
     def solve(self, alpha, scatter, emitted, surface, eps, cover, progress=None):
         """Band-integrated joules. March positive packets one face per iteration."""
         bottom = self.bottom
         if self.gpu:
             from angular_gpu import march
-            path, step = march(self, alpha, scatter, emitted, surface, eps, cover, progress)
+            self.path_sum, down, leaks, step = march(self, alpha, scatter, emitted, surface, eps, cover, progress)
         else:
             path, step = self.cpu_path(alpha, scatter, emitted, surface, eps, cover, progress)
-        down = np.einsum('ij,ijk->jk', self.down, path[:, bottom])
-        leaks = np.array([np.einsum('ij,ijk->k', rate, path[:, cells])
-                          for cells, rate in self.exits])
+            down = np.einsum('ij,ijk->jk', self.down, path[:, bottom])
+            leaks = np.array([np.einsum('ij,ijk->k', rate, path[:, cells])
+                              for cells, rate in self.exits])
+            self.path_sum = path.sum(axis=0)
         leaks[2] += (down*(1-cover[:, None])).sum(axis=0)
-        self.path_sum = path.sum(axis=0)
         heat = alpha*self.path_sum-emitted
         return heat, down*eps*cover[:, None], leaks, step
 

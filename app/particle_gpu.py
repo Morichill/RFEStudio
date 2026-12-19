@@ -1,6 +1,7 @@
 """OpenCL 1.2 FP64 particle kernels. Uses only the OS driver, no Python bindings."""
 import ctypes as ct
 import sys
+import weakref
 
 import numpy as np
 
@@ -112,6 +113,7 @@ def library():
     bind('GetProgramBuildInfo', P, P, U, S, P, P)
     bind('CreateKernel', P, ct.c_char_p, P, ptr=True)
     bind('CreateBuffer', P, B, S, P, P, ptr=True)
+    bind('Finish', P)
     bind('SetKernelArg', P, U, S, P)
     bind('EnqueueNDRangeKernel', P, P, U, P, P, P, U, P, P)
     for op in ('Read', 'Write'):
@@ -162,7 +164,12 @@ class GPU:
             extra = (10*2**20, 20*2**20)
         if angular:
             extra += (12*2**20,)
-        self.bytes = sum(sizes+extra)
+        # One AMR generation per device. No allocation per time step.
+        self.static_sizes = dict(ordinates=7<<20, gas_rays=4<<20, subfaces=1<<20, eos=128<<10) if angular else {}
+        self.pending = []
+        self.binning = None
+        self.owners = {}
+        self.bytes = sum(sizes+extra)+sum(self.static_sizes.values())
         if max(sizes+extra) > largest or self.bytes > RESERVE or RESERVE > total:
             raise ValueError('Недостаточно памяти выбранного GPU.')
         err = I()
@@ -203,7 +210,9 @@ class GPU:
                 if spatial:
                     self.kernels['profile_w'] = new('Kernel', prog, b'profile_w')
                 if angular:
-                    for name in ('collide_8', 'gather_faces_8', 'collide_24', 'gather_faces_24',
+                    self.static = {name: new('MemObject', self.context, 1, size, None, method='Buffer')
+                                   for name, size in self.static_sizes.items()}
+                    for name in ('residual_sum', 'summarize', 'collide_8', 'gather_faces_8', 'collide_24', 'gather_faces_24',
                                  'levels', 'photons', 'screening', 'capture',
                                  'gas_optics', 'gas_rays', 'sea', 'vacancy', 'resonances'):
                         self.kernels[name] = new('Kernel', prog, name.encode())
@@ -213,26 +222,64 @@ class GPU:
             self.close()
             raise
 
+    def upload(self, buf, data, where):
+        # In-order queue. Keep host storage alive through the next blocking
+        # read, including exceptions or cancellation between queue operations.
+        self.pending.append(data)
+        check(self.cl.clEnqueueWriteBuffer(self.queue, buf, 0, 0, data.nbytes,
+                                           data.ctypes.data, 0, None, None), where)
+
+    def read(self, buf, offset, data, where):
+        check(self.cl.clEnqueueReadBuffer(self.queue, buf, 1, offset, data.nbytes,
+                                          data.ctypes.data, 0, None, None), where)
+        self.pending.clear()
+
+    def resident(self, name, owner, pack):
+        # Identity, not dimensions: AMR may move a split without changing n.
+        previous = self.owners.get(name)
+        if previous is None or previous() is not owner:
+            data = pack()
+            if not data.flags.c_contiguous or not 0 < data.nbytes <= self.static_sizes[name]:
+                raise ValueError('Превышен размер постоянного буфера OpenCL: '+name)
+            self.owners.pop(name, None)
+            self.upload(self.static[name], data, name)
+            self.owners[name] = weakref.ref(owner)
+        return P(self.static[name])
+
+    def fermi_table(self, enabled):
+        # The disabled branch never dereferences the table, including runs
+        # without AMR that allocate only the shared scratch buffers.
+        if not enabled:
+            return P(self.scratch[0])
+        from dense import eos
+        logs, theta = eos()
+        return self.resident('eos', logs, lambda: np.concatenate((logs, theta)))
+
     def close(self):
+        if self.pending:
+            self.cl.clFinish(self.queue)
+            self.pending.clear()
+        self.owners.clear()
+        self.binning = None
         while self.cleanup:
             release, obj = self.cleanup.pop()
             release(obj)
 
-    def run(self, name, count, params, arrays, length):
+    def run(self, name, count, params, arrays, length, resident=None):
         src = np.concatenate([np.asarray(a, dtype='float64').ravel() for a in arrays])
         if not 0 < src.nbytes <= self.sizes[0] or not 0 < length*8 <= self.sizes[1]:
             raise ValueError('Недостаточно места для расчёта оптики или кинетики на GPU.')
         dest = np.empty(length)
         cl, kernel = self.cl, self.kernels[name]
-        check(cl.clEnqueueWriteBuffer(self.queue, self.scratch[0], 1, 0, src.nbytes, src.ctypes.data,
-                                      0, None, None), name)
+        self.upload(self.scratch[0], src, name)
         args = [P(x) for x in self.scratch[:2]]+[ct.c_double(x) for x in params]
+        if resident is not None:
+            args.append(resident)
         for i, arg in enumerate(args):
             check(cl.clSetKernelArg(kernel, i, ct.sizeof(arg), ct.byref(arg)), name)
         check(cl.clEnqueueNDRangeKernel(self.queue, kernel, 1, None, ct.byref(S(count)),
                                         None, 0, None, None), name)
-        check(cl.clEnqueueReadBuffer(self.queue, self.scratch[1], 1, 0, dest.nbytes, dest.ctypes.data,
-                                     0, None, None), name)
+        self.read(self.scratch[1], 0, dest, name)
         if not np.isfinite(dest).all():
             raise ArithmeticError('Ошибка вычислений OpenCL в ядре '+name)
         return dest
@@ -255,12 +302,19 @@ class GPU:
             raise ValueError('Область разлёта превышает размер сетки OpenCL.')
         keys = bins[:, 0]+nx*(bins[:, 1]+ny*bins[:, 2])
         particles[:, 14] = keys
-        order = keys.argsort(kind='stable').astype(np.int32)
-        offsets = np.r_[0, np.bincount(keys, minlength=nx*ny*nz).cumsum()].astype(np.int32)
-        out = np.empty((size, 12))
+        # The pair kernels only read offsets and order. Reuse both across
+        # steps until a particle changes bin or the bin lattice changes.
+        layout = (nx, ny, nz)
         cl = self.cl
-        for buf, data in zip(self.buffers, (particles, offsets, order)):
-            check(cl.clEnqueueWriteBuffer(self.queue, buf, 1, 0, data.nbytes, data.ctypes.data, 0, None, None), 'запись')
+        self.upload(self.buffers[0], particles, 'particles')
+        if self.binning is None or self.binning[0] != layout or not np.array_equal(self.binning[1], keys):
+            order = keys.argsort(kind='stable').astype(np.int32)
+            offsets = np.r_[0, np.bincount(keys, minlength=nx*ny*nz).cumsum()].astype(np.int32)
+            self.binning = None
+            self.upload(self.buffers[1], offsets, 'offsets')
+            self.upload(self.buffers[2], order, 'order')
+            self.binning = layout, keys
+        out = np.empty((size, 12))
         args = [P(x) for x in self.buffers]+[I(nx), I(ny), I(nz)]+[
             ct.c_double(x) for x in (radius, cfg['cs'], cfg['gamma'], cfg['eta'])]
         for phase in range(2):
@@ -268,6 +322,5 @@ class GPU:
                 check(cl.clSetKernelArg(self.kernel, i, ct.sizeof(arg), ct.byref(arg)), 'параметр ядра')
             check(cl.clEnqueueNDRangeKernel(self.queue, self.kernel, 1, None, ct.byref(S(size)),
                                             None, 0, None, None), 'запуск')
-        check(cl.clEnqueueReadBuffer(self.queue, self.buffers[-1], 1, 0, out.nbytes,
-                                      out.ctypes.data, 0, None, None), 'чтение')
+        self.read(self.buffers[-1], 0, out, 'чтение')
         return out

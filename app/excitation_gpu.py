@@ -5,9 +5,9 @@ from scipy.constants import k
 KERNELS = r"""
 // Tables store T, U[lines], electron-impact FWHM[lines] in each row.
 __kernel void levels(__global const double *src, __global double *dst,
-                     double nlev, double nline, double ntab, double dt, double kb, double num, double pauli){
+                     double nlev, double nline, double ntab, double dt, double kb, double num, double pauli,
+                     __global const double *fd){
     int n=(int)nlev, m=(int)nline, nt=(int)ntab, s=1+2*m, cell=get_global_id(0);
-    __global const double *fd=src; src+=2*(int)num;
     __global const double *edge=src+2*n, *table=edge+6*m;
     __global const double *in=table+nt*s+cell*(n+4);
     __global double *out=dst+cell*(n+1);
@@ -99,12 +99,12 @@ def solve(gpu, cr, plume, capacity, dt):
     cells, n = cr.values.shape
     from dense_gpu import table
     from dense import FERMI
-    logs, theta = table(cr.continuum.fermi)
+    logs, _ = table(cr.continuum.fermi)
     tf = FERMI*plume.ne**(2/3) if len(logs) else np.zeros_like(capacity)
     inputs = np.column_stack((cr.values, plume.ne, plume.ee, capacity, tf))
     result = gpu.run('levels', cells, [n, len(cr.edges), len(cr.table), dt, k, len(logs), cr.continuum.quantum.pauli],
-                     [logs, theta, cr.energy, [z for z, _ in cr.index], cr.edges, cr.table, inputs],
-                     cells*(n+1)).reshape(cells, n+1)
+                     [cr.energy, [z for z, _ in cr.index], cr.edges, cr.table, inputs],
+                     cells*(n+1), gpu.fermi_table(len(logs))).reshape(cells, n+1)
     if np.any(result[:, :n] < 0):
         raise ArithmeticError('Отрицательные населённости OpenCL. Уменьшите шаг кинетики.')
     return result[:, :n].copy(), result[:, n]
