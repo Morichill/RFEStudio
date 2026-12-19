@@ -69,6 +69,25 @@ class MultilevelTests(unittest.TestCase):
         np.testing.assert_allclose(out, np.exp(-1e-4*g.cfg['opacity']))
         np.testing.assert_allclose(g.area@g.absorbed, (1-out).sum()*m.area)
 
+    def test_angular_band_independence(self):
+        from tests.test_angular import tree
+        rng = np.random.default_rng(181)
+        grid = tree(3, 1.)
+        grid.build(np.arange(27) == 4)
+        for count in (8, 24):
+            op = Ordinates(grid, count, -.4)
+            alpha = rng.random((grid.n, 5))
+            scatter = rng.random(grid.n)
+            emitted = rng.random(alpha.shape)
+            surface = rng.random((len(op.bottom), 5))
+            eps, cover = rng.random(5), rng.random(len(op.bottom))
+            result = op.solve(alpha, scatter, emitted, surface, eps, cover)
+            for b in range(5):
+                ids = slice(b, b+1)
+                one = op.solve(alpha[:, ids], scatter, emitted[:, ids], surface[:, ids], eps[ids], cover)
+                for batch, single in zip(result[:3], one[:3]):
+                    np.testing.assert_allclose(batch[:, ids], single, atol=1.e-10, rtol=1.e-10)
+
     def test_anisotropy(self):
         for m in (8, 24):
             mu = directions(m)

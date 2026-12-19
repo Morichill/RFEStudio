@@ -143,10 +143,13 @@ class Ordinates:
         # In the isotropic limit sum repeat scatterings in a cell analytically.
         free = self.rate[:, :, None]+alpha
         inv = 1/(free+sigma)
-        escape = (free*inv).mean(axis=0)
+        scattering = scatter.any()
+        if scattering and not self.g:
+            escape = (free*inv).mean(axis=0)
+        elif scattering:
+            mixed = np.empty_like(power)
         path = np.zeros_like(power)
         reflect = (1-eps)*cover[:, None]
-        scattering = scatter.any()
         for step in range(257):
             if step % 8 == 0:
                 if progress and step:
@@ -164,7 +167,10 @@ class Ordinates:
             local = power
             power = (self.stream @ local.reshape(-1, bands)).reshape(path.shape)
             if self.g and scattering:
-                power += sigma*np.einsum('ij,jkb->ikb', self.phase, local)
+                # Mix all cell-band pairs in one dense product, reusing storage.
+                np.matmul(self.phase, local.reshape(self.count, -1), out=mixed.reshape(self.count, -1))
+                mixed *= sigma
+                power += mixed
             power[:, bottom] += self.up[:, None, None]*(down*reflect)
         return path, step
 

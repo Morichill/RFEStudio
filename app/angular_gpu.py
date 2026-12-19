@@ -5,16 +5,17 @@ import numpy as np
 
 from particle_gpu import P, S, check
 
-KERNELS = r"""
+_TRANSPORT = r"""
 // Packed constants: mu, upward weights, phase, D, sigma, bottom inverse
 // depth, alpha, emission, surface, reflectance, face offsets and links.
 // Each queue barrier between kernels makes the complete previous hop visible.
-__kernel void collide(__global const double *src, __global double *state,
-                      __global double *flight, int n, int b, int m, int hg, int init){
+__kernel void collide_COUNT(__global const double *src, __global double *state,
+                      __global double *flight, int n, int b, int hg, int init){
+    const int m=COUNT;
     int t=get_global_id(0), cell=t/b, nb=n*b, count=nb*m;
     __global const double *up=src+3*m, *phase=up+m, *rate=phase+m*m;
     __global const double *sigma=rate+m*n, *bottom=sigma+n, *alpha=bottom+n;
-    double lengths[24], inv[24], sum=0., escape=0., down=0., s=sigma[cell];
+    double lengths[COUNT], inv[COUNT], sum=0., escape=0., down=0., s=sigma[cell];
     for(int j=0;j<m;j++){
         int id=t+j*nb;
         double f=rate[j*n+cell]+alpha[t];
@@ -39,25 +40,40 @@ __kernel void collide(__global const double *src, __global double *state,
     }
 }
 
-__kernel void gather_faces(__global const double *src, __global double *state,
-                           __global double *flight, int n, int b, int m){
+__kernel void gather_faces_COUNT(__global const double *src, __global double *state,
+                           __global double *flight, int n, int b){
+    const int m=COUNT;
     int t=get_global_id(0), cell=t/b, nb=n*b;
     __global const double *ptr=src+4*m+m*m+m*n+2*n+4*nb, *links=ptr+n+1;
     double residual=0.;
-    for(int j=0;j<m;j++){
-        int id=t+j*nb;
-        double p=state[id];
+    // Each octant occurs once per group of eight ordinates. Load each
+    // face only once per group and keep the partial sums in registers.
+    for(int start=0;start<m;start+=8){
+        double p[8];
+        #pragma unroll
+        for(int j=0;j<8;j++)p[j]=state[t+(start+j)*nb];
         for(int a=(int)ptr[cell];a<(int)ptr[cell+1];a++){
             int other=(int)links[3*a], axis=(int)links[3*a+1];
-            double mu=src[3*j+abs(axis)-1]*(axis>0?1.:-1.);
-            if(mu>0.)p+=mu*links[3*a+2]*flight[id+(other-cell)*b];
+            double area=links[3*a+2];
+            #pragma unroll
+            for(int j=0;j<8;j++){
+                double mu=src[3*(start+j)+abs(axis)-1]*(axis>0?1.:-1.);
+                if(mu>0.)p[j]+=mu*area*flight[t+(start+j)*nb+(other-cell)*b];
+            }
         }
-        state[id]=p;
-        residual+=p;
+        #pragma unroll
+        for(int j=0;j<8;j++){
+            state[t+(start+j)*nb]=p[j];
+            residual+=p[j];
+        }
     }
     flight[m*nb+t]=residual;
 }
 """
+
+
+# Fixed loop bounds let OpenCL scalarize the per-direction private arrays.
+KERNELS = ''.join(_TRANSPORT.replace('COUNT', str(m)) for m in (8, 24))
 
 
 def march(op, alpha, scatter, emitted, surface, eps, cover, progress):
@@ -84,18 +100,18 @@ def march(op, alpha, scatter, emitted, surface, eps, cover, progress):
     buffers = [P(x) for x in gpu.scratch]
     check(cl.clEnqueueWriteBuffer(queue, buffers[0], 1, 0, src.nbytes, src.ctypes.data,
                                   0, None, None), 'angular input')
-    collide, gather = (gpu.kernels[key] for key in ('collide', 'gather_faces'))
+    collide, gather = (gpu.kernels[f'{key}_{m}'] for key in ('collide', 'gather_faces'))
     def bind(kernel, i, arg):
         check(cl.clSetKernelArg(kernel, i, ct.sizeof(arg), ct.byref(arg)), 'angular args')
     for kernel in (collide, gather):
-        for i, arg in enumerate(buffers+[ct.c_int(x) for x in (n, bands, m)]):
+        for i, arg in enumerate(buffers+[ct.c_int(x) for x in (n, bands)]):
             bind(kernel, i, arg)
-    bind(collide, 6, ct.c_int(int(bool(op.g))))
-    bind(collide, 7, ct.c_int(1))
+    bind(collide, 5, ct.c_int(int(bool(op.g))))
+    bind(collide, 6, ct.c_int(1))
     work = S(size)
     for step in range(1, 257):
         if step == 2:
-            bind(collide, 7, ct.c_int(0))
+            bind(collide, 6, ct.c_int(0))
         for kernel in (collide, gather):
             check(cl.clEnqueueNDRangeKernel(queue, kernel, 1, None, ct.byref(work),
                                             None, 0, None, None), 'angular hop')

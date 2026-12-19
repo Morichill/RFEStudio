@@ -2,6 +2,7 @@
 import argparse
 from pathlib import Path
 import sys
+from time import perf_counter
 
 import numpy as np
 
@@ -13,7 +14,19 @@ from tests.test_multilevel import case
 from tests.test_volume_plume import gas
 
 
-def check(adapter):
+def measure(op, inputs, repeats):
+    result = op.solve(*inputs)
+    if repeats:
+        elapsed = []
+        for _ in range(repeats):
+            start = perf_counter()
+            result = op.solve(*inputs)
+            elapsed.append(1000*(perf_counter()-start))
+        print('GPU' if op.gpu else 'CPU', 'median (ms)', round(np.median(elapsed), 3))
+    return result, op.path_sum
+
+
+def check(adapter, repeats=0):
     plume = gas()
     _, _, cfg = case()
     cfg.update(parents=32, depth=3)
@@ -33,8 +46,9 @@ def check(adapter):
                 inputs = (rng.random((mesh.n, 5))*2e5, rng.random(mesh.n)*3e5,
                           rng.random((mesh.n, 5)), rng.random((len(mesh.bottom), 5)),
                           np.linspace(0, 1, 5), rng.random(len(mesh.bottom)) > .3)
-                cpu = Ordinates(mesh, count, phase).solve(*inputs)
-                gpu = Ordinates(mesh, count, phase, card).solve(*inputs)
+                cpu, reference = measure(Ordinates(mesh, count, phase), inputs, repeats)
+                gpu, actual = measure(Ordinates(mesh, count, phase, card), inputs, repeats)
+                np.testing.assert_allclose(reference, actual, rtol=1e-10, atol=1e-18, equal_nan=False)
                 for x, y in zip(cpu, gpu, strict=True):
                     np.testing.assert_allclose(x, y, rtol=1e-10, atol=1e-12, equal_nan=False)
                 error = max(np.max(abs(x-y)) for x, y in zip(cpu[:3], gpu[:3]))
@@ -46,4 +60,8 @@ def check(adapter):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--adapter', type=int, required=True)
-    check(parser.parse_args().adapter)
+    parser.add_argument('--repeat', type=int, default=0, help='Timed solves after a warm-up per case')
+    args = parser.parse_args()
+    if args.repeat < 0:
+        parser.error('--repeat must be nonnegative')
+    check(args.adapter, args.repeat)

@@ -203,7 +203,8 @@ class GPU:
                 if spatial:
                     self.kernels['profile_w'] = new('Kernel', prog, b'profile_w')
                 if angular:
-                    for name in ('collide', 'gather_faces', 'levels', 'photons', 'screening', 'capture',
+                    for name in ('collide_8', 'gather_faces_8', 'collide_24', 'gather_faces_24',
+                                 'levels', 'photons', 'screening', 'capture',
                                  'gas_optics', 'gas_rays', 'sea', 'vacancy', 'resonances'):
                         self.kernels[name] = new('Kernel', prog, name.encode())
                 self.scratch = [new('MemObject', self.context, 1, size, None, method='Buffer') for size in extra]
