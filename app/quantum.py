@@ -173,7 +173,8 @@ class Quantum:
         old = gas.pop[:, 1:]@np.arange(1., 4.)
         shift = -net.sum(axis=1)
         if self.cold:
-            cost += cold(np.maximum(0., old+shift), gas.length, gas.gpu)-gas.sea()
+            initial_sea = gas.sea()
+            cost += cold(np.maximum(0., old+shift), gas.length, gas.gpu)-initial_sea
         scale = np.minimum(1., np.divide(.99*gas.ee, cost, out=np.ones(n), where=cost > 0.))
         scale = np.minimum(scale, np.divide(.99*gas.eh, -shifts, out=np.ones(n), where=shifts < 0.))
         self.limited += int(np.count_nonzero(scale < 1.))
@@ -193,7 +194,7 @@ class Quantum:
                 self.yields[j, 5] += (power@gas.area)*1e12
         if self.cold:
             gas.ee -= work*scale
-            gas.ee -= gas.sea()-cold(old, gas.length, gas.gpu)
+            gas.ee -= gas.sea()-initial_sea
         else:
             gas.ee -= cost*scale
         if np.any(gas.ee < -1e-10*np.maximum(gas.u, 1e-30)):

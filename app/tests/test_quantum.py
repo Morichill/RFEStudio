@@ -35,6 +35,22 @@ def radiate(g, dt):
 
 
 class QuantumTests(unittest.TestCase):
+    def test_sea_cache_tracks_charge_and_depth(self):
+        from unittest.mock import Mock
+        gas = plasma(cold=True)
+        gas.gpu = Mock()
+        gas.gpu.run.side_effect = lambda name, n, params, arrays, length: cold(*arrays)
+        initial = gas.sea()
+        self.assertFalse(initial.flags.writeable)
+        gas.ee *= 2
+        np.testing.assert_array_equal(gas.sea(), initial)
+        self.assertEqual(gas.gpu.run.call_count, 1)
+        gas.pop[:, 1] *= 2.
+        np.testing.assert_allclose(gas.sea(), 2.**(5/3)*initial)
+        gas.length[:] *= 2.
+        np.testing.assert_allclose(gas.sea(), 2.*initial)
+        self.assertEqual(gas.gpu.run.call_count, 3)
+
     def test_pressure_and_compression(self):
         g = plasma(cold=True)
         g.ee.fill(0.)

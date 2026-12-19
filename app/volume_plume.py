@@ -119,7 +119,18 @@ class VolumePlume(KineticPlume):
         return self.cr is not None and self.cr.continuum.quantum.cold
 
     def sea(self):
-        return quantum.cold(self.pop[:, 1:]@np.arange(1., 4.), self.length, self.gpu)
+        column = self.pop[:, 1:]@np.arange(1., 4.)
+        if not self.gpu:
+            return quantum.cold(column, self.length)
+        # Several energy and pressure checks share one charge state.
+        # Compare values since both populations and AMR depths can change in place.
+        last = getattr(self, '_sea_cache', None)
+        if last is not None and np.array_equal(column, last[0]) and np.array_equal(self.length, last[1]):
+            return last[2]
+        energy = quantum.cold(column, self.length, self.gpu)
+        energy.flags.writeable = False
+        self._sea_cache = column, self.length.copy(), energy
+        return energy
 
     def state(self):
         super().state()
@@ -251,14 +262,17 @@ class VolumePlume(KineticPlume):
         amount = vapor/self.atom
         seed = np.minimum(amount*self.cfg['seed_pct']*.01, .9*injection/self.chi)
         cold_cost = 0.
-        if self.cold_enabled:
+        if self.cold_enabled and seed.any():
             electrons = self.pop[face, 1:]@np.arange(1., 4.)
             dz = self.length[face]
             initial = quantum.cold(electrons, dz, self.gpu)
             full = quantum.cold(electrons+seed, dz, self.gpu)-initial
             # Convexity bounds the exact energy cost by the secant.
-            seed *= np.minimum(1., ratio(.9*injection, seed*self.chi+full))
-            cold_cost = quantum.cold(electrons+seed, dz, self.gpu)-initial
+            scale = np.minimum(1., ratio(.9*injection, seed*self.chi+full))
+            cold_cost = full
+            if np.any((scale < 1.) & (seed > 0.)):
+                seed *= scale
+                cold_cost = quantum.cold(electrons+seed, dz, self.gpu)-initial
         self.pop[face, 0] += amount-seed
         self.pop[face, 1] += seed
         free = injection-seed*self.chi-cold_cost

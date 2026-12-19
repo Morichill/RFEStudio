@@ -84,6 +84,8 @@ def estimate(kind,d,nbytes=0):
                                     disk += 4*MiB
                                     if any(spatial['angular']['dense'].get(x) for x in ('auto', 'cold', 'pauli')):
                                         ram += 16*MiB + leaves*(4096+bands*48)
+                                        if spatial['angular']['dense'].get('cold'):
+                                            ram += leaves*3*8  # Cached electron column, depth, energy
                                         disk += 8*MiB
                             fine = voxels*8**spatial['angular'].get('depth', 1)
                             ram += fine*192 + leaves*4096
