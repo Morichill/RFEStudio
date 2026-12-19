@@ -1,11 +1,16 @@
 """Finite-volume ordinates with coherent anisotropic scattering on AMR leaves."""
 import itertools
+import platform
 
 import numpy as np
 from scipy.constants import h, c, k
 from scipy.sparse import csr_matrix
 
 from spatial import SpatialSpectrum, line_profile
+
+# The bundled Linux AArch64 BLAS can produce incorrect small GEMMs
+# under emulation. Use NumPy's direct contraction on that platform.
+_DIRECT_MIX = platform.system() == 'Linux' and platform.machine().lower() in ('aarch64', 'arm64')
 
 FAILURE = 'Рассеяние не сошлось за 256 проходов. Проверьте оптическую толщину и разрешение.'
 
@@ -168,7 +173,10 @@ class Ordinates:
             power = (self.stream @ local.reshape(-1, bands)).reshape(path.shape)
             if self.g and scattering:
                 # Mix all cell-band pairs in one dense product, reusing storage.
-                np.matmul(self.phase, local.reshape(self.count, -1), out=mixed.reshape(self.count, -1))
+                if _DIRECT_MIX:
+                    np.einsum('ij,jkb->ikb', self.phase, local, out=mixed)
+                else:
+                    np.matmul(self.phase, local.reshape(self.count, -1), out=mixed.reshape(self.count, -1))
                 mixed *= sigma
                 power += mixed
             power[:, bottom] += self.up[:, None, None]*(down*reflect)
