@@ -7,20 +7,24 @@ KERNELS = r"""
 __kernel void hist_expand(__global const double *src,__global double *dst,
                           __global const double *ratio,int N,int M,int dirs,int L){
     int i=get_global_id(0),start=i*M,mid=N/2;
-    double r=ratio[(i/dirs)%L]*(M-1)/(N-1);
+    int j=(i/dirs)%L,step=(int)ratio[L+j],last=(M-1)/step;
+    double r=ratio[j]*last/(N-1);
     for(int j=0;j<M;j++)dst[start+j]=0.;
     for(int j=0;j<N;j++){
-        double x=clamp(M/2+(j-mid)*r,0.,(double)(M-1));
-        int a=min((int)x,M-2);
+        double x=clamp(last/2+(j-mid)*r,0.,(double)last);
+        int a=min((int)x,last-1);
         double y=src[i*N+j],t=x-a;
-        dst[start+a]+=y*(1.-t);
-        dst[start+a+1]+=y*t;
+        dst[start+a*step]+=y*(1.-t);
+        dst[start+(a+1)*step]+=y*t;
     }
 }
 """
 
 
 def validate(s):
+    independent = s.get('gas_independent',False)
+    if type(independent)!=bool or independent and not s.get('gas_max_nodes'):
+        raise ValueError('Для независимых сеток задайте верхний предел автоподбора узлов.')
     adaptive = s.get('gas_adaptive',False)
     tables = s.get('gas_stark',[])
     temp = s.get('gas_te_K',0.)
@@ -69,7 +73,8 @@ def isolation(rows):
     return {i:np.array(sorted(values),dtype=float).T for i,values in groups.items()}
 
 
-def update_stark(spec,p,local=None):
+def update_stark(spec,p,local=None,card=None):
+    spec.stark_limits = None
     spec.electric = None
     if not spec.stark:
         return
@@ -85,6 +90,13 @@ def update_stark(spec,p,local=None):
         temperatures = T[active]
     spec.temperatures = [min(temperatures.min(),spec.temperatures[0]),
                          max(temperatures.max(),spec.temperatures[1])]
+    if card:
+        import stark_device
+        for i,(temps,_) in spec.stark.items():
+            if temperatures.min()<temps[0] or temperatures.max()>temps[-1]:
+                spec.clamped[i] += 1
+        stark_device.evaluate(spec,card,p.electrons/p.grid.volume,T)
+        return
     coeff = spec.params[:,5].copy()
     if local is not None or spec.isolation:
         density = p.electrons/p.grid.volume
@@ -108,18 +120,20 @@ def update_stark(spec,p,local=None):
         spec.params[:,5] = coeff
 
 
-def redistribute(data,ratio,nodes=None):
+def redistribute(data,ratio,nodes=None,strides=None):
     # Linear deposition conserves both mass and first frequency moment.
     N = data.shape[-1]
     mid = N//2
     nodes = nodes or N
     result = np.zeros((*data.shape[:-1],nodes))
     for j,r in enumerate(ratio):
+        stride = int(strides[j]) if strides is not None else 1
+        last = (nodes-1)//stride
         for t in range(N):
-            x = nodes//2+(t-mid)*r*(nodes-1)/(N-1)
-            a = min(int(x),nodes-2)
-            result[:,j,:,a] += data[:,j,:,t]*(1.-(x-a))
-            result[:,j,:,a+1] += data[:,j,:,t]*(x-a)
+            x = np.clip(last//2+(t-mid)*r*last/(N-1),0,last)
+            a = min(int(x),last-1)
+            result[:,j,:,a*stride] += data[:,j,:,t]*(1.-(x-a))
+            result[:,j,:,(a+1)*stride] += data[:,j,:,t]*(x-a)
     return result
 
 
@@ -128,7 +142,9 @@ def adjust(spec,g,card,fields,velocity):
     from local_lines import evaluate
     # A bound from gas maxima avoids a profile readback and is exact
     # for uniform fields. Only expand: shrinking would clip stored wings.
-    _,_,limits = evaluate(spec,fields.max(axis=0,keepdims=True))
+    limits_gpu = spec.stark_limits
+    _,_,limits = evaluate(spec,fields.max(axis=0,keepdims=True),
+                          None if limits_gpu is None else limits_gpu[:,1])
     sigma,gamma = limits[:,1],limits[:,3]
     needed = np.hypot(sigma,gamma)
     if spec.doppler:
@@ -139,40 +155,48 @@ def adjust(spec,g,card,fields,velocity):
     scale = np.where(change,needed*1.125,spec.scale)
     if np.any(4*scale>=spec.centres):
         raise ValueError('Адаптивное окно пересекает нулевую частоту.')
-    nodes = spec.nodes
+    counts = spec.counts.copy()
     if spec.maximum:
-        _,_,low = evaluate(spec,fields.min(axis=0,keepdims=True))
-        # Two intervals per characteristic half-width; use the most
-        # demanding line on the common tensor grid. Hysteresis on removal.
-        required = 16*np.max(scale/np.hypot(low[:,0],low[:,2]))
-        if required>(spec.maximum-1)*(1+1.e-10):
-            spec.limited += 1
-        while nodes<spec.maximum and required>(nodes-1)*(1+1.e-10):
-            nodes = 2*nodes-1
-        while nodes>spec.minimum and required<.4*(nodes-1):
-            nodes = (nodes+1)//2
-    if not change.any() and nodes==spec.nodes:
+        _,_,low = evaluate(spec,fields.min(axis=0,keepdims=True),
+                           None if limits_gpu is None else limits_gpu[:,0])
+        required = 16*scale/np.hypot(low[:,0],low[:,2])
+        limited = required>(spec.maximum-1)*(1+1.e-10)
+        spec.line_limited += limited
+        spec.limited += int(limited.any())
+        if not spec.independent:
+            required.fill(required.max())
+        for j,need in enumerate(required):
+            while counts[j]<spec.maximum and need>(counts[j]-1)*(1+1.e-10):
+                counts[j] = 2*counts[j]-1
+            while counts[j]>spec.minimum and need<.4*(counts[j]-1):
+                counts[j] = (counts[j]+1)//2
+    resized = counts!=spec.counts
+    if not change.any() and not resized.any():
         return
+    nodes = int(counts.max())
+    strides = ((nodes-1)//(counts-1)).astype(np.int32)
     factor = scale/np.hypot(sigma,gamma)
     widths = np.where(change[:,None],np.column_stack((sigma*factor,gamma*factor)),spec.widths)
     window = dict(gas_widths=widths[:,0],gas_gamma=widths[:,1].tolist())
     new,bands,table = profiles(window,spec.centres,nodes)
     ratio = np.minimum(1.,spec.scale/new)
     L = len(new)
-    spec.escaped = redistribute(spec.escaped.reshape(1,L,1,-1),ratio,nodes).ravel()
+    spec.escaped = redistribute(spec.escaped.reshape(1,L,1,-1),ratio,nodes,strides).ravel()
     if spec.previous is not None:
         if card:
             from kinetic_gpu import launch,I,P
             from photon_memory import buffers
             buf = P(card.static['line_ratio'])
-            card.upload(buf,ratio,'hist_expand')
+            card.upload(buf,np.concatenate((ratio,strides)),'hist_expand')
             launch(card,'hist_expand',g.n*L*spec.directions,*buffers(spec,card),buf,
                    I(spec.nodes),I(nodes),I(spec.directions),I(L))
             spec.slot = 1-spec.slot
         else:
-            spec.history = redistribute(spec.history,ratio,nodes)
+            spec.history = redistribute(spec.history,ratio,nodes,strides)
             spec.previous = spec.history.sum(axis=(2,3))
-    if nodes!=spec.nodes:
+    if resized.any():
+        spec.line_resizes += resized
+        spec.counts,spec.strides = counts,strides
         spec.resizes += 1
         spec.nodes,spec.bins = nodes,nodes*spec.directions
     spec.params = spec.params.copy()

@@ -59,12 +59,14 @@ def gas_fields(f):
     return np.column_stack(result)
 
 
-def evaluate(spec,fields):
+def evaluate(spec,fields,device_extreme=None):
     j,base,thermal,natural,impact,stark,scale = spec.params.T
     col = 1+2*j.astype(int)
     sigma = np.sqrt(base+thermal*fields[:,col])
     coll = impact*fields[:,col+1]
     electric = fields[:,-len(j):] if spec.electric is not None else stark*fields[:,:1]
+    if device_extreme is not None:
+        electric = device_extreme[None,:]
     gamma = natural+coll+electric
     bounds = np.column_stack((sigma.min(0),sigma.max(0),gamma.min(0),gamma.max(0),
                               coll.max(0),electric.max(0)))
@@ -82,19 +84,21 @@ def device(spec,card,g,fields,result):
     if fields.nbytes>card.sizes[2]:
         raise ValueError('Недостаточно места для локальных ширин.')
     card.upload(gas,fields,'line_local')
-    launch(card,'line_local',n*L,param,gas,data,I(fields.shape[1]),I(L),I(int(spec.electric is not None)))
+    resolved = spec.stark_limits is not None
+    electric = P(card.static['stark_field']) if resolved else gas
+    launch(card,'line_local',n*L,param,gas,data,I(fields.shape[1]),I(L),I(int(resolved)),electric)
     launch(card,'line_bounds',L,data,result,I(n),I(L))
     return table,data
 
 
 KERNELS = r"""
 __kernel void line_local(__global const double *constants,__global const double *gas,
-                         __global double *dst,int width,int L,int resolved){
+                         __global double *dst,int width,int L,int resolved,__global const double *stark){
     int i=get_global_id(0);
     __global const double *p=constants+7*(i%L);
     __global const double *q=gas+width*(i/L);
     int j=1+2*(int)p[0];
-    double sigma=sqrt(p[1]+p[2]*q[j]),coll=p[4]*q[j+1],electric=resolved?q[width-L+i%L]:p[5]*q[0];
+    double sigma=sqrt(p[1]+p[2]*q[j]),coll=p[4]*q[j+1],electric=resolved?stark[2*i]:p[5]*q[0];
     double gamma=p[3]+coll+electric;
     dst[6*i]=p[6]/hypot(sigma,gamma);
     dst[6*i+1]=gamma/(sigma+gamma);

@@ -160,16 +160,25 @@ def pic_buffers(cfg):
     if s.get('gas_photo'):
         from photo_pairs import capacity as scan_capacity
         topology['photo_blocks'] = scan_capacity(pairs)
+    if s.get('gas_rates') or s.get('gas_tensor'):
+        gases = len(s['neutral_gases'])
+        channels = (3*gases+2*len(s.get('gas_lines',[]))) if s.get('gas_rates') else 0
+        topology['kinetic_stats'] = 8*leaves*(8+2*channels)
+        topology['rate_input'] = 8*(5*channels+3*gases*leaves if channels else 1)
     if s.get('gas_local_te') or s.get('gas_eedf'):
         edges = len(s.get('gas_eedf',[]))
         topology['electron_fields'] = 8*leaves*(5+(2*(edges+1) if edges else 0))
         if edges:
             topology['electron_edges'] = 8*edges
     if s.get('gas_adaptive'):
-        topology['line_ratio'] = 8*len(s['gas_lines'])
+        topology['line_ratio'] = 16*len(s['gas_lines'])
+        if s.get('gas_independent'):
+            topology['line_stride'] = 4*len(s['gas_lines'])
     if s.get('gas_lines') or s.get('gas_velocity'):
         if s.get('gas_widths') or s.get('gas_auto'):
             L = len(s['gas_lines'])
+            if s.get('gas_stark'):
+                topology.update(stark_rows=8*(3*L+4*len(s['gas_stark'])),stark_field=16*L*leaves)
             if s.get('gas_local'):
                 from local_lines import TABLE_BYTES
                 topology.update(line_voigt=TABLE_BYTES,line_params=8*L*7,line_fields=8*leaves*L*6)

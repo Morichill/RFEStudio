@@ -99,8 +99,9 @@ def directional(spec,g,source,opacity,shift,factor,values,matrix,out,progress):
             for j in range(L):
                 if not source[:,j].any():
                     continue
+                step = int(spec.strides[j])
                 if spec.local:
-                    rate = local_lines.shape(x-off[:,j,None],spec.ratio[:,j,None],spec.mix[:,j,None])
+                    rate = local_lines.shape(x[::step]-off[:,j,None],spec.ratio[:,j,None],spec.mix[:,j,None])
                 else:
                     rate = lookup(spec.tables[j,2:],x-off[:,j,None])
                 rate[:,[0,-1]] *= .5
@@ -109,17 +110,17 @@ def directional(spec,g,source,opacity,shift,factor,values,matrix,out,progress):
                     rate[:] = spec.bands[j*N:j*N+N,1]
                 if history is not None:
                     rate *= 1-factor[:,j,None]*spec.previous[:,j,None]
-                    profile = history[:,j].sum(axis=1)
+                    profile = history[:,j,:,::step].sum(axis=1)
                     if spec.angle:
                         ray = 2*d+(side if spec.angle>0 else 1-side)
-                        profile += abs(spec.angle)*(6*history[:,j,ray]-profile)
+                        profile += abs(spec.angle)*(6*history[:,j,ray,::step]-profile)
                     rate += factor[:,j,None]*profile
-                for k in range(N):
+                for k in range(0,N,step):
                     if progress and k%8==0:
                         progress()
                     index = j*N+k
                     nu = spec.bands[index,0]
-                    emitted = source[:,j]*rate[:,k]
+                    emitted = source[:,j]*rate[:,k//step]
                     values[:,2,j] += emitted*((nu-spec.centres[j])*UNIT/6)
                     z = (nu-spec.centres)/spec.scale-off
                     if spec.local:
@@ -147,13 +148,13 @@ def directional(spec,g,source,opacity,shift,factor,values,matrix,out,progress):
                     matrix[j] += count.sum(axis=0)
                     if fresh is not None:
                         # Retain the laboratory frequency for the next interval.
-                        u = np.clip(((nu-spec.centres)/spec.scale+4)*(N-1)/8,0,N-1)
-                        lo = np.minimum(u.astype(int),N-2)
+                        u = np.clip(((nu-spec.centres)/spec.scale+4)*(spec.counts-1)/8,0,spec.counts-1)
+                        lo = np.minimum(u.astype(int),spec.counts-2)
                         for m in range(L):
                             t = u[m]-lo[m]
                             ray = 2*d+side if spec.angle else 0
-                            fresh[:,m,ray,lo[m]] += count[:,m]*(1-t)
-                            fresh[:,m,ray,lo[m]+1] += count[:,m]*t
+                            fresh[:,m,ray,lo[m]*spec.strides[m]] += count[:,m]*(1-t)
+                            fresh[:,m,ray,(lo[m]+1)*spec.strides[m]] += count[:,m]*t
     spec.history = fresh
 
 
@@ -170,11 +171,11 @@ inline double profile_at(__global const double *t,double x){
 // Normalise both propagation directions independently on the finite grid.
 __kernel void gas_norm(__global const double *src,__global const double *tab,
                        __global double *norm,int L,int N,int variable,
-                       __global const double *v,__global const double *field){
+                       __global const double *v,__global const double *field,__global const int *strides,int independent){
     int id=get_global_id(0),i=id/6,d=id%6;
     double shift=src[6*i+2+d/2]*(d%2?-1.:1.),sum=0.;
     __global const double *t=tab+4099*(i%L)+2;
-    for(int k=0;k<N;k++){
+    for(int k=0;k<N;k+=(independent?strides[i%L]:1)){
         double x=k*8./(N-1)-4.-shift;
         sum+=(k==0||k==N-1?.5:1.)*(variable?variable_voigt(v,field+6*i,x):profile_at(t,x));
     }

@@ -358,7 +358,7 @@ class Fluids:
         if self.spectrum and (source.any() or self.spectrum.lifetime or self.spectrum.local):
             from local_lines import gas_fields
             from spectral_window import update_stark
-            update_stark(self.spectrum,self.p,local_te)
+            update_stark(self.spectrum,self.p,local_te,card)
             kappa = np.column_stack([b[:,20+l]/g.volume*opacity[i] for i,(_,l,*_) in enumerate(self.edges)])
             velocity = [q[:,1:4]/q[:,:1] for q in self.q]
             received,thermal,escaped = self.spectrum.solve(g,source,kappa,card,progress,

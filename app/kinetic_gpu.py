@@ -6,7 +6,7 @@ from particle_gpu import I,P,S,U,check
 
 from photo_pairs import KERNELS as PHOTO_KERNELS
 
-NAMES = ('electron_mean','electron_variance','photo_add','hist_expand','photo_count','photo_scan','line_local','line_bounds','pic_photo','pic_bath_init','hist_move','hist_flux','hist_mix','gas_zero','gas_norm','pic_sources','pic_reduce','gas_spectrum','gas_photons','pic_attenuate','pic_moments','pic_stokes','pic_reconstruct','pic_group','pic_pairs_step','pic_clear','pic_bin','pic_push','pic_kick','pic_residual','pic_correct')
+NAMES = ('kinetic_stats','stark_eval','stark_bounds','electron_mean','electron_variance','photo_add','hist_expand','photo_count','photo_scan','line_local','line_bounds','pic_photo','pic_bath_init','hist_move','hist_flux','hist_mix','gas_zero','gas_norm','pic_sources','pic_reduce','gas_spectrum','gas_photons','pic_attenuate','pic_moments','pic_stokes','pic_reconstruct','pic_group','pic_pairs_step','pic_clear','pic_bin','pic_push','pic_kick','pic_residual','pic_correct')
 KERNELS = PHOTO_KERNELS + r"""
 // Upload only densities, level populations and the neutral velocity moments.
 // Collision counters and reservation slots always start at zero after prepare().
@@ -749,7 +749,8 @@ __kernel void pic_correct(__global const double *A,__global const double *mesh,_
 
 
 import electron_spectra
-KERNELS += electron_spectra.KERNELS
+import electron_statistics
+KERNELS += electron_spectra.KERNELS + electron_statistics.KERNELS
 
 
 def launch(card,name,count,*args):

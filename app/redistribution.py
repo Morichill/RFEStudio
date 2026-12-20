@@ -5,17 +5,19 @@ from line_transfer import UNIT,profiles,directional,prepare,KERNELS
 import photon_memory
 import local_lines
 import spectral_window
+import stark_device
 
-KERNELS += photon_memory.KERNELS + spectral_window.KERNELS
+KERNELS += stark_device.KERNELS + photon_memory.KERNELS + spectral_window.KERNELS
 KERNELS += r"""
 __kernel void gas_spectrum(__global const double *ids,__global const double *box,
         __global const double *src,__global const double *bands,__global double *out,
         int nx,int ny,int nz,double dx,double dy,double dz,int cells,int lines,
         int rays,int nodes,int first,__global const double *tab,__global const double *norm,
         __global const double *old,__global double *next,int moving,int prd,int remember,double angle,
-        int variable,__global const double *voigt,__global const double *field){
+        int variable,__global const double *voigt,__global const double *field,__global const int *strides,int independent){
     int dirs=angle==0.?1:6;
     int id=get_global_id(0),t=id%rays,b=first+id/rays,j=b/nodes,k=b%nodes;
+    if(independent&&k%strides[j])return;
     __global const double *r=bands+b*(2+2*lines);
     int3 n=(int3)(nx,ny,nz);
     for(int d=0;d<3;d++){
@@ -74,11 +76,12 @@ __kernel void gas_spectrum(__global const double *ids,__global const double *box
                     accumulate(out+3*cells*lines+j*lines+m,amount);
                     if(prd){
                         __global const double *line=tab+4099*m;
-                        double ix=clamp(((r[0]-line[0])/line[1]+4.)*(nodes-1)/8.,0.,(double)(nodes-1));
-                        int lo=min((int)ix,nodes-2);
-                        __global double *dst=next+((i*lines+m)*dirs+(dirs==6?2*d+side:0))*nodes+lo;
+                        int step=independent?strides[m]:1,last=(nodes-1)/step;
+                        double ix=clamp(((r[0]-line[0])/line[1]+4.)*last/8.,0.,(double)last);
+                        int lo=min((int)ix,last-1);
+                        __global double *dst=next+((i*lines+m)*dirs+(dirs==6?2*d+side:0))*nodes+lo*step;
                         accumulate(dst,amount*(1.-(ix-lo)));
-                        if(ix>lo)accumulate(dst+1,amount*(ix-lo));
+                        if(ix>lo)accumulate(dst+step,amount*(ix-lo));
                     }
                 }
             }
@@ -112,7 +115,11 @@ class Spectrum:
         self.adaptive = s.get('gas_adaptive',False)
         self.stark = spectral_window.tables(s.get('gas_stark',[]))
         self.isolation = spectral_window.isolation(s.get('gas_stark',[]))
+        self.stark_limits = None
         self.electric = None
+        self.independent = s.get('gas_independent',False)
+        self.counts = np.full(len(edges),self.nodes,dtype=int)
+        self.strides = np.ones(len(edges),dtype=np.int32)
         self.minimum = self.nodes
         self.maximum = s.get('gas_max_nodes',0)
         self.te = s.get('gas_te_K',0.)
@@ -136,6 +143,8 @@ class Spectrum:
         self.clamped = np.zeros_like(self.expansions)
         self.max_ratio = np.zeros(len(self.centres))
         self.violations = np.zeros_like(self.expansions)
+        self.line_limited = np.zeros_like(self.expansions)
+        self.line_resizes = np.zeros_like(self.expansions)
         self.resizes = self.limited = 0
         self.temperatures = [np.inf,0.]
         self.escaped = np.zeros(len(self.bands))
@@ -144,8 +153,11 @@ class Spectrum:
         self.coherent = np.zeros_like(self.heat)
 
     def summary(self):
+        active = (np.arange(self.nodes)%self.strides[:,None]==0).ravel()
         return dict(transfer=self.transfer.tolist(),heat_J=self.heat.tolist(),
-                    spectrum=np.column_stack((self.bands[:,0],self.escaped)).tolist(),
+                    line_nodes=self.counts.tolist(),line_node_changes=self.line_resizes.tolist(),
+                    line_limit_steps=self.line_limited.tolist(),
+                    spectrum=np.column_stack((self.bands[:,0],self.escaped))[active].tolist(),
                     nodes=self.nodes,widths_cm=self.widths,memory_remaps=self.remaps,
                     node_changes=self.resizes,node_limit_steps=self.limited,
                     isolation=[dict(line=i+1,max_ratio=self.max_ratio[i],violations=int(self.violations[i]))
@@ -207,8 +219,9 @@ class Spectrum:
             card.upload(src,data,'gas_spectrum')
             launch(card,'gas_zero',output.size,dst)
             v,field = local_lines.device(self,card,g,fields,dst) if self.local else (tab,tab)
+            stride = card.resident('line_stride',self.strides,lambda:self.strides) if self.independent else tab
             if variable:
-                launch(card,'gas_norm',6*g.n*L,src,tab,norm,I(L),I(self.nodes),I(int(self.local)),v,field)
+                launch(card,'gas_norm',6*g.n*L,src,tab,norm,I(L),I(self.nodes),I(int(self.local)),v,field,stride,I(int(self.independent)))
             old = new = norm
             if self.prd:
                 old,new = photon_memory.buffers(self,card)
@@ -225,7 +238,7 @@ class Spectrum:
                        P(card.static['amr_cells']),src,coeff,dst,*map(I,g.ids.shape[::-1]),
                        *map(ct.c_double,g.spacing/g.factor),I(g.n),I(L),I(rays),I(self.nodes),I(first),
                        tab,norm,old,new,I(int(variable)),I(int(bool(self.prd))),I(int(self.previous is not None)),ct.c_double(self.angle),
-                       I(int(self.local)),v,field)
+                       I(int(self.local)),v,field,stride,I(int(self.independent)))
             card.read(dst,0,output,'gas_spectrum')
             offset = 3*g.n*L+L*L
             self.coherent += output[offset:offset+L]

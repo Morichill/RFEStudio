@@ -34,6 +34,12 @@ def validate(s):
     edges = s.get('gas_eedf',[])
     interval = s.get('gas_sample',1)
     local = s.get('gas_local_te',False)
+    if any(type(s.get(name,False))!=bool for name in ('gas_tensor','gas_rates','gas_independent')):
+        raise ValueError('Проверьте параметры диагностики электронов и сетки.')
+    if (s.get('gas_tensor') or s.get('gas_rates')) and not (edges or local):
+        raise ValueError('Для тензора и скоростей укажите границы ФРЭЭ или включите локальную Tₑ.')
+    if s.get('gas_independent') and not s.get('gas_max_nodes'):
+        raise ValueError('Укажите предел числа узлов для независимых сеток.')
     cap = s.get('gas_max_nodes',0)
     if (type(local)!=bool or local and s.get('gas_te_K')
             or type(interval)!=int or not 1<=interval<=10**9
@@ -46,7 +52,8 @@ def validate(s):
         raise ValueError('Для автоузлов включите адаптивные окна и выберите предел выше начального числа узлов.')
 
 
-def sample(p,edges):
+def sample(p,edges,extra=None):
+    cpu_state = None
     n = p.grid.n
     bins = len(edges)+1 if len(edges) else 0
     data = np.zeros(n*(5+2*bins))
@@ -71,6 +78,7 @@ def sample(p,edges):
         for d in range(3):
             moments[:,1+d] = np.bincount(cell,w*v[:,d],minlength=n)
         dv = v-moments[cell,1:4]/moments[cell,:1]
+        cpu_state = cell,v,w,dv
         moments[:,4] = np.bincount(cell,w*np.sum(dv*dv,axis=1),minlength=n)
         if bins:
             energy = (.5*m_e/e)*np.sum(v*v,axis=1)
@@ -79,6 +87,9 @@ def sample(p,edges):
             np.add.at(hist[:,:,1],(cell,idx),w*energy)
     if not np.isfinite(data).all():
         raise ArithmeticError('Недопустимый момент распределения электронов.')
+    if extra is not None:
+        from electron_statistics import measure
+        extra.update(measure(p,moments,p.s.get('gas_rates',False),cpu_state))
     moments[:,4] *= m_e/(3*k)
     np.divide(moments[:,1:],moments[:,:1],out=moments[:,1:],where=moments[:,:1]>0)
     hist[:,:,1] *= e
@@ -99,13 +110,16 @@ class Diagnostics:
         save = final or self.step%self.interval==0
         if not save and not self.local:
             return
-        moments,hist = sample(p,self.edges if save else ())
+        extra = {} if save and (p.s.get('gas_tensor') or p.s.get('gas_rates')) else None
+        moments,hist = sample(p,self.edges if save else (),extra)
         if save:
             g = p.grid
             size = g.cells[:,3,None]*g.spacing/g.factor
             centre = g.cells[:,:3]*g.spacing/g.factor+.5*size
             cells = np.column_stack((centre,size,moments,hist.reshape(g.n,-1)))
             frame = dict(step=self.step,time_s=self.time,cells=cells.tolist(),bins=hist.sum(0).tolist())
+            if extra:
+                frame.update(extra)
             if self.frames and self.frames[-1]['step']==self.step:
                 self.frames[-1] = frame
             else:
