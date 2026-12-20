@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="396" viewBox="0 0 960 396" role="img" aria-labelledby="title description">
+<title id="title">Эволюция распределения электронов за 76 фс</title>
+<desc id="description">Средняя по электронам локальная температура упала с 194589 до 38974 К. Доля весов электронов с энергией от 20 эВ снизилась с 47,4 до 9,13 процента.</desc>
+<rect width="960" height="396" rx="18" fill="#10233e"/>
+<g font-family="Segoe UI,Arial,sans-serif" fill="#f3f8ff">
+<text x="34" y="46" font-size="26" font-weight="600">Как меняются электроны в плазме</text>
+<text x="34" y="78" fill="#b9cce3" font-size="17">Синтетическая смесь · все электроны PIC · 13 перестроений AMR</text>
+<g font-size="18"><text x="34" y="124">Средняя локальная Tₑ, тыс. К</text><text x="508" y="124">Доля электронов с энергией ≥ 20 эВ</text></g>
+<path d="M56 162H436M56 234H436M56 306H436M530 162H910M530 234H910M530 306H910" stroke="#35516f" fill="none"/>
+<g fill="none" stroke-width="3">
+<path stroke="#50d5c1" d="M56 165.9L181.7 236L310.3 264.8L436 277.9"/>
+<path stroke="#ffbd62" d="M530 169.5L655.7 234.4L784.3 265.4L910 279.7"/>
+</g>
+<g font-size="16" text-anchor="middle">
+<g fill="#50d5c1">
+<circle cx="56" cy="165.9" r="5"/><circle cx="181.7" cy="236" r="5"/><circle cx="310.3" cy="264.8" r="5"/><circle cx="436" cy="277.9" r="5"/>
+<text x="56" y="151">194,6</text><text x="181.7" y="218">97,3</text><text x="310.3" y="246">57,3</text><text x="436" y="261">39,0</text>
+</g>
+<g fill="#ffbd62">
+<circle cx="530" cy="169.5" r="5"/><circle cx="655.7" cy="234.4" r="5"/><circle cx="784.3" cy="265.4" r="5"/><circle cx="910" cy="279.7" r="5"/>
+<text x="530" y="151">47,40 %</text><text x="655.7" y="217">24,87 %</text><text x="784.3" y="246">14,11 %</text><text x="910" y="262">9,13 %</text>
+</g>
+<g fill="#b9cce3"><text x="56" y="334">0</text><text x="181.7" y="334">25,1</text><text x="310.3" y="334">50,9</text><text x="436" y="334">76 фс</text>
+<text x="530" y="334">0</text><text x="655.7" y="334">25,1</text><text x="784.3" y="334">50,9</text><text x="910" y="334">76 фс</text></g></g>
+<text x="34" y="375" fill="#b9cce3" font-size="15">Для Tₑ вычтен местный дрейф. Энергетические интервалы заданы в лабораторной системе.</text>
+</g></svg>

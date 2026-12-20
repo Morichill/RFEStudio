@@ -1,0 +1,721 @@
+{
+  "laser": {
+    "wavelength": 532,
+    "mode": "energy",
+    "power": 32,
+    "duration": 1e-05,
+    "rate": 1000,
+    "temporal": "gaussian",
+    "profile": "gaussian",
+    "radius": 1000,
+    "f": 100,
+    "m2": 1,
+    "defocus": 0,
+    "ambient": 300,
+    "rear": "fixed",
+    "cool": 0,
+    "mesh": 1
+  },
+  "process": [
+    {
+      "name": "Кремний",
+      "material": "\"main/Si/Franta-300K\"",
+      "rho": 2000,
+      "cp": 1000,
+      "ks": 6,
+      "kl": 4,
+      "tm": 1200,
+      "tb": 2400,
+      "fusion": 400000,
+      "vapor": 3000000,
+      "crystal_ns": 5,
+      "beta": 1e-08,
+      "sigma": 1e-22,
+      "isat": 100000000000000,
+      "carrier_ns": 1,
+      "stored": 0.25,
+      "dn": 0.0001,
+      "dk": 1e-05,
+      "table": ""
+    },
+    {
+      "name": "Кремний",
+      "material": "\"main/Si/Franta-300K\"",
+      "rho": 2000,
+      "cp": 1000,
+      "ks": 6,
+      "kl": 4,
+      "tm": 1200,
+      "tb": 2400,
+      "fusion": 400000,
+      "vapor": 3000000,
+      "crystal_ns": 5,
+      "beta": 1e-08,
+      "sigma": 1e-22,
+      "isat": 100000000000000,
+      "carrier_ns": 1,
+      "stored": 0.25,
+      "dn": 0.0001,
+      "dk": 1e-05,
+      "table": ""
+    }
+  ],
+  "shield": 0,
+  "effects": {
+    "flow": {
+      "eta": 0.005,
+      "gamma": 0.5,
+      "slope": -0.0002,
+      "model": "sph",
+      "recoil": 0,
+      "spacing_nm": 2000,
+      "sph_sound": 5500,
+      "cs": 0.15,
+      "offset_um": 1.5
+    },
+    "plasma": {
+      "opacity": 2000,
+      "lifetime_ns": 5,
+      "model": "kinetic",
+      "mass_u": 28,
+      "ion_eV": 8,
+      "collision_Hz": 100000000000000,
+      "length_nm": 2000,
+      "heat_fraction": 0.1,
+      "second_eV": 16,
+      "third_eV": 32,
+      "impact": 1e-15,
+      "recombine": 1e-19,
+      "exchange_ps": 100,
+      "seed_pct": 0.1
+    }
+  },
+  "coupled": {
+    "side": 5,
+    "epsilon": 0.6,
+    "grey": 2000,
+    "device": "GPU",
+    "adapter": 0,
+    "acoustic": {
+      "gamma": 0.2,
+      "sound": 5000,
+      "receiver": 12,
+      "medium": 1.5,
+      "speed": 1500,
+      "range_mm": 1
+    },
+    "aerosol": {
+      "height_um": 100,
+      "span_ns": 500,
+      "cooling_ns": 100,
+      "expansion": 100,
+      "sigma": 0.5,
+      "sticking": 0.5,
+      "deposit": 20,
+      "fill": 0.15,
+      "substrate": 1.5,
+      "eps": 5,
+      "plasma": 9,
+      "damping": 0.08,
+      "surface": 1000000,
+      "steps": 256
+    },
+    "wave3d": {
+      "speeds": [
+        5000,
+        5000
+      ],
+      "rear": 1.5,
+      "echo_ns": 10
+    },
+    "shear": [
+      2600,
+      2600
+    ],
+    "nano": {
+      "charge": true,
+      "viscosity": 1.8e-05,
+      "slip": 1,
+      "collision": 1,
+      "Ex": 500,
+      "Ey": 0,
+      "Ez": 0,
+      "Bz": 0
+    },
+    "series": {
+      "shots": 3,
+      "gap_ns": 0.05,
+      "gap_step_ns": 0.01,
+      "period_ns": 8e-06,
+      "regrid_ns": 0.01,
+      "probe_Vm": 1000,
+      "em_steps": 2,
+      "pml": 1,
+      "ppc": 8,
+      "pic_K": 200000,
+      "seed_ne": 100000000000000000000,
+      "ion_u": 40,
+      "ion_K": 300,
+      "z_max": 4,
+      "excited_fraction": 0.4,
+      "cr_transition": 0,
+      "g_ratio": 1,
+      "opal_eV": 8,
+      "ln_lambda": 8,
+      "gauss_steps": 0,
+      "pic_slots": 8,
+      "pic_seed": 271828,
+      "neutral_m3": 1e+26,
+      "elastic_m2": 1e-20,
+      "cx_m2": 1e-19,
+      "impact_m2": 1e-20,
+      "threshold_eV": 5,
+      "alpha_m3s": 1e-08,
+      "relax_ns": 100,
+      "bins": 8,
+      "tracers": 24,
+      "screen_nm": 1,
+      "sinter_Hz": 100000000000,
+      "activation_eV": 0.4,
+      "fracture_Jkg": 3000000,
+      "continue_plume": true,
+      "feedback": true,
+      "burst": true,
+      "backheat": false,
+      "recycle": true,
+      "separate": true,
+      "em": true,
+      "gpu_field": false,
+      "coherent": true,
+      "maxwell": true,
+      "leaf_wave": true,
+      "pic": true,
+      "wall_diffusion": true,
+      "ions": true,
+      "mcc": true,
+      "coulomb": true,
+      "local_pairs": true,
+      "pic_heat": true,
+      "gas_feedback": true,
+      "gas_motion": true,
+      "gas_doppler": true,
+      "gas_auto": true,
+      "gas_local": true,
+      "gas_adaptive": true,
+      "gas_local_te": true,
+      "closed_energy": true,
+      "dense_pairs": true,
+      "face_ampere": true,
+      "energy_projection": true,
+      "field_amr": true,
+      "wall_fitted": true,
+      "species": [
+        [
+          "A",
+          4,
+          3,
+          1
+        ],
+        [
+          "B",
+          40,
+          1,
+          2
+        ]
+      ],
+      "gas_velocity": [
+        [
+          300,
+          0,
+          0
+        ],
+        [
+          -100,
+          0,
+          20
+        ]
+      ],
+      "gas_lines": [
+        [
+          1,
+          0,
+          8000,
+          1,
+          3,
+          100000000,
+          200
+        ],
+        [
+          1,
+          0,
+          12000,
+          1,
+          5,
+          200000000,
+          250
+        ],
+        [
+          2,
+          0,
+          10000,
+          1,
+          3,
+          100000000,
+          210
+        ],
+        [
+          2,
+          10000,
+          15000,
+          3,
+          5,
+          100000000,
+          400
+        ]
+      ],
+      "gas_cascade": [
+        [
+          1,
+          12000,
+          0.4
+        ],
+        [
+          1,
+          8000,
+          0.2
+        ],
+        [
+          2,
+          15000,
+          0.6
+        ]
+      ],
+      "gas_opacity": [
+        1e-20,
+        1e-19,
+        2e-20,
+        3e-19
+      ],
+      "gas_nodes": 9,
+      "gas_prd": 0.6,
+      "gas_angle": 0.55,
+      "neutral_gases": [
+        [
+          5e+25,
+          0,
+          0,
+          5,
+          1e-16,
+          4e-16,
+          2e-16,
+          0.005,
+          0.4,
+          0.5,
+          600,
+          2e-19,
+          1e-20,
+          0.05
+        ],
+        [
+          6e+25,
+          2e-20,
+          2e-20,
+          3,
+          1e-16,
+          3e-16,
+          4e-16,
+          0.008,
+          0.1,
+          0.7,
+          300,
+          2e-19,
+          1e-20,
+          0.05
+        ]
+      ],
+      "neutral_tables": [
+        {
+          "elastic": {
+            "kind": "ELASTIC",
+            "target": "X",
+            "threshold": 0,
+            "source": "pic-synthetic-lxcat.txt · DATABASE: RFE Studio synthetic numerical test only. No experimental data.",
+            "notes": "COLUMNS: Energy (eV) | Cross section (m2)",
+            "data": [
+              [
+                0,
+                1e-20
+              ],
+              [
+                10,
+                3e-20
+              ],
+              [
+                1000,
+                1e-20
+              ]
+            ]
+          },
+          "excitation": {
+            "kind": "EXCITATION",
+            "target": "X -> X*",
+            "threshold": 2.5,
+            "source": "pic-synthetic-lxcat.txt · DATABASE: RFE Studio synthetic numerical test only. No experimental data.",
+            "notes": "",
+            "data": [
+              [
+                2.5,
+                0
+              ],
+              [
+                10,
+                1.5e-20
+              ],
+              [
+                1000,
+                1e-20
+              ]
+            ]
+          },
+          "impact": {
+            "kind": "IONIZATION",
+            "target": "X -> X+",
+            "threshold": 5,
+            "source": "pic-synthetic-lxcat.txt · DATABASE: RFE Studio synthetic numerical test only. No experimental data.",
+            "notes": "",
+            "data": [
+              [
+                5,
+                0
+              ],
+              [
+                12,
+                2e-20
+              ],
+              [
+                1000,
+                1e-20
+              ]
+            ]
+          }
+        },
+        {}
+      ],
+      "gas_max_nodes": 33,
+      "gas_eedf": [
+        0.5,
+        1.5,
+        5,
+        20
+      ],
+      "gas_sample": 86,
+      "gas_stark": [
+        [
+          1,
+          10000000000000000,
+          12500,
+          100,
+          0.01,
+          100000000000000000000
+        ],
+        [
+          1,
+          10000000000000000,
+          12500,
+          130000,
+          0.1,
+          100000000000000000000
+        ],
+        [
+          1,
+          10000000000000000,
+          12500,
+          160000,
+          40,
+          100000000000000000000
+        ],
+        [
+          1,
+          10000000000000000,
+          12500,
+          200000,
+          0.1,
+          100000000000000000000
+        ],
+        [
+          1,
+          10000000000000000,
+          12500,
+          1000000,
+          0.01,
+          100000000000000000000
+        ]
+      ],
+      "gas_photo_edges": [
+        0.1,
+        0.5,
+        0.75,
+        1,
+        1.5
+      ],
+      "gas_memory_ns": 0.1,
+      "gas_continuum": [
+        [
+          1e-20,
+          2e-20
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          3e-20,
+          0
+        ]
+      ],
+      "gas_photo": [
+        [
+          0,
+          1e-20
+        ],
+        [
+          0,
+          1e-20
+        ],
+        [
+          0,
+          0
+        ]
+      ],
+      "gas_broadening": [
+        [
+          2e-19,
+          0
+        ],
+        [
+          2e-19,
+          0.001
+        ],
+        [
+          2e-19,
+          0.001
+        ],
+        [
+          2e-19,
+          0.001
+        ]
+      ],
+      "lxcat": {
+        "elastic": {
+          "kind": "ELASTIC",
+          "target": "X",
+          "threshold": 0,
+          "source": "pic-synthetic-lxcat.txt · DATABASE: RFE Studio synthetic numerical test only. No experimental data.",
+          "notes": "COLUMNS: Energy (eV) | Cross section (m2)",
+          "data": [
+            [
+              0,
+              1e-20
+            ],
+            [
+              10,
+              3e-20
+            ],
+            [
+              1000,
+              1e-20
+            ]
+          ]
+        },
+        "excitation": {
+          "kind": "EXCITATION",
+          "target": "X -> X*",
+          "threshold": 2.5,
+          "source": "pic-synthetic-lxcat.txt · DATABASE: RFE Studio synthetic numerical test only. No experimental data.",
+          "notes": "",
+          "data": [
+            [
+              2.5,
+              0
+            ],
+            [
+              10,
+              1.5e-20
+            ],
+            [
+              1000,
+              1e-20
+            ]
+          ]
+        },
+        "impact": {
+          "kind": "IONIZATION",
+          "target": "X -> X+",
+          "threshold": 5,
+          "source": "pic-synthetic-lxcat.txt · DATABASE: RFE Studio synthetic numerical test only. No experimental data.",
+          "notes": "",
+          "data": [
+            [
+              5,
+              0
+            ],
+            [
+              12,
+              2e-20
+            ],
+            [
+              1000,
+              1e-20
+            ]
+          ]
+        },
+        "stage1": {
+          "kind": "IONIZATION",
+          "target": "X+ -> X++",
+          "threshold": 8,
+          "source": "pic-synthetic-lxcat.txt · DATABASE: RFE Studio synthetic numerical test only. No experimental data.",
+          "notes": "",
+          "data": [
+            [
+              8,
+              0
+            ],
+            [
+              15,
+              1.5e-17
+            ],
+            [
+              1000,
+              1e-17
+            ]
+          ]
+        },
+        "stage2": {
+          "kind": "IONIZATION",
+          "target": "X++ -> X+++",
+          "threshold": 12,
+          "source": "pic-synthetic-lxcat.txt · DATABASE: RFE Studio synthetic numerical test only. No experimental data.",
+          "notes": "",
+          "data": [
+            [
+              12,
+              0
+            ],
+            [
+              30,
+              1e-17
+            ],
+            [
+              1000,
+              5e-18
+            ]
+          ]
+        },
+        "stage3": {
+          "kind": "IONIZATION",
+          "target": "X+++ -> X++++",
+          "threshold": 20,
+          "source": "pic-synthetic-lxcat.txt · DATABASE: RFE Studio synthetic numerical test only. No experimental data.",
+          "notes": "",
+          "data": [
+            [
+              20,
+              0
+            ],
+            [
+              50,
+              1e-17
+            ],
+            [
+              1000,
+              5e-18
+            ]
+          ]
+        }
+      },
+      "ion_thresholds": [
+        30,
+        50,
+        80
+      ],
+      "ion_cross": [
+        0,
+        0,
+        0
+      ],
+      "phase_deg": [
+        0,
+        90,
+        180
+      ],
+      "polar_deg": [
+        0,
+        0,
+        30
+      ],
+      "powers": [
+        1,
+        0.7,
+        0.5
+      ]
+    },
+    "grains": {
+      "pitch": 8,
+      "fdtd": false,
+      "dx": 2,
+      "wave": 500
+    },
+    "volume": {
+      "nz": 8,
+      "bands": [
+        [
+          400,
+          3000,
+          0.4
+        ],
+        [
+          900,
+          2000,
+          0.5
+        ],
+        [
+          3000,
+          1000,
+          0.6
+        ],
+        [
+          0,
+          500,
+          0.7
+        ]
+      ],
+      "spatial": {
+        "strength": 0,
+        "interval": 12,
+        "lines": [],
+        "angular": {
+          "depth": 1,
+          "g": 0,
+          "parents": 6,
+          "threshold": 0.15,
+          "scatter": 500,
+          "directions": 8,
+          "transitions": [
+            [
+              0,
+              20164,
+              1,
+              3,
+              100000000,
+              0,
+              0.04
+            ]
+          ],
+          "upsilon": [
+            0.05
+          ]
+        }
+      }
+    }
+  }
+}
