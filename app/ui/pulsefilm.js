@@ -71,6 +71,11 @@ export function seriesInput(cfg,val,check){
  <label>Нейтралы в порядке ионов · одна строка на сорт
  <textarea id="ap-neutral_gases" rows="4" placeholder="5e25 2e-20 1e-20 5 1e-16 4e-16 2e-16 0.005 0.4 0.5&#10;6e25 2e-20 2e-20 6 1e-16 3e-16 4e-16 0.008 0.1 0.7">${esc((s?.neutral_gases||[]).map(x=>x.join(' ')).join('\n'))}</textarea></label>
  <small>Для каждого газа задайте через пробел концентрацию (м⁻³), сечения упругого рассеяния и ионизации электронами, порог (эВ), сечение перезарядки, упругое и неупругое сечения для ионов, потери (эВ), долю возбуждённых атомов и g₀/g₁. Все сечения в м². Для обмена между нейтралами допишите температуру (К), упругое и неупругое сечения, потери (эВ). Таблицы назначаются в разделе LXCat.</small>
+ <label>Раздельный перенос · начальные скорости газов vx vy vz, м/с
+ <textarea id="ap-gas_velocity" rows="2" placeholder="300 0 0&#10;-100 0 20">${esc((s?.gas_velocity||[]).map(x=>x.join(' ')).join('\n'))}</textarea></label>
+ <label>Переходы нейтральных газов · № газа, нижний и верхний уровни в см⁻¹, gₗ gᵤ, A в с⁻¹, Ω
+ <textarea id="ap-gas_lines" rows="4" placeholder="1 0 8000 1 3 1e8 200&#10;1 0 12000 1 5 2e8 250&#10;2 0 10000 1 3 1e8 210&#10;2 10000 15000 3 5 1e8 400">${esc((s?.gas_lines||[]).map(x=>x.join(' ')).join('\n'))}</textarea></label>
+ <small>Любая из этих таблиц включает отдельные жидкости. Включите передачу тепла и поставьте 0 для одиночного перехода CR. Нумерация газов с 1. Таблица линий заменяет возбуждение LXCat. Начальная возбуждённая доля относится к первому возбуждённому уровню. Пустые скорости означают покой.</small>
  <small>Для связи с CR укажите номер перехода нейтрала из списка спектральных линий, включите кинетику уровней и назначьте газу 1 таблицу возбуждения с тем же порогом.</small>
  ${check('closed_energy','Общий баланс мишени, газа, PIC и излучения · нужны теплообмен и проекция',s?.closed_energy)}
  ${check('dense_pairs','Экранирование и блокировка Паули · нужны кулоновские пары',s?.dense_pairs)}
@@ -104,6 +109,14 @@ export function readSeries(c,read){
   if(![3,9].includes(v.length)||!v.map(Number).every(Number.isFinite))throw Error('Введите имя, массу, пропорцию и заряд иона.')
   return [name,...v.map(Number)]
  })
+ for(const [name,width] of [['gas_velocity',3],['gas_lines',7]]){
+  const rows=$('ap-'+name).value.trim()
+  if(rows)s[name]=rows.split(/\n+/).map(line=>{
+   const values=line.trim().split(/\s+/).map(Number)
+   if(values.length!==width||!values.every(Number.isFinite))throw Error('Проверьте таблицу газа. Чисел в строке '+width)
+   return values
+  })
+ }
  const gas=$('ap-neutral_gases').value.trim()
  if(gas){
   s.neutral_gases=gas.split(/\n+/).map(line=>{
@@ -147,6 +160,12 @@ export function seriesSummary({series:s}){
  ${s.global_energy?.terms_J?'<h3>Общий баланс · '+(s.global_energy.strict?'с тепловой обратной связью':'диагностика')+'</h3>'+
  table(['№','Остаток, пДж','Относительно входа','PIC → CR, пДж','PML, пДж','Пакет GPU'],s.records.map((r,i)=>[i+1,fmt(r.global_energy.residual_J*1e12),fmt(r.global_energy.relative),fmt(r.maxwell.cr_transfer_J*1e12),fmt(r.maxwell.pml_J*1e12),r.maxwell.gpu_batch||'—']))+
  table(['№','Газы · рождения ионов по сортам','Ион–атом упругие','Неупругие','CR вверх / вниз с весами','Лимит CR'],s.records.map(({maxwell:m},i)=>[i+1,m.neutral_events.slice(8).join(' / '),m.neutral_events[4],m.neutral_events[5],m.cr_counts.map(fmt).join(' / '),m.neutral_events[7]]))+
+ (s.records.some(r=>r.maxwell?.neutrals?.components)?
+ table(['№','Газ','Масса, кг','T мин / макс, K','Макс. скорость, м/с'],s.records.flatMap((r,i)=>(r.maxwell?.neutrals?.components||[]).map(c=>{
+ const t=c.fields.map(x=>x[4])
+ return [i+1,c.gas,fmt(c.mass_kg),fmt(Math.min(...t))+' / '+fmt(Math.max(...t)),fmt(Math.max(...c.fields.map(x=>Math.hypot(x[1],x[2],x[3]))))]
+ })))+
+ table(['№','Строка CR','Возбуждения','Обратные','Фотоны'],s.records.flatMap((r,i)=>(r.maxwell?.neutrals?.events||[]).map((v,j)=>[i+1,j+1,...v.map(x=>fmt(x))]))):'')+
  '<small>Результаты по статьям в Дж сохранены в JSON, раздел global_energy. В режиме диагностики работа сил в расплаве не вычитается из тепла.</small>':''}
  ${s.records[0].maxwell?'<h3>Максвелл · поля факела</h3>'+table(['№','Энергия поля и тока, пДж','Нагрев, пДж','Невязка','Макс. шаг, рад'],
  s.records.map(({maxwell:m},i)=>[i+1,fmt(m.final_J*1e12),fmt(m.heat_J*1e12),fmt(m.error),fmt(m.phase_step)]))+
@@ -176,7 +195,8 @@ export function seriesSummary({series:s}){
  ${table(['№','Возврат излучения, пДж','Пар слоя, пг','Нагрев газа паром, пДж','Пик своего B, Тл'],
  s.records.map((r,i)=>[i+1,...carry.slice(7,11).map(k=>fmt(r[k]))]))}
  <button id="ap-series-export" type="button">Вся серия CSV</button>
- <button id="ap-path-export" type="button">Траектории CSV</button>
+ ${s.records.some(r=>r.maxwell?.neutrals?.components)?'<button id="ap-gas-export" type="button">Нейтральные газы 3D CSV</button>':''}
+ <button id="ap-path-export"  type="button">Траектории CSV</button>
  <p>Максимум поля взвеси в последнем расчёте ${fmt(s.records.at(-1).peak_field)} В/м. Столкновений пробных частиц ${s.records.at(-1).hits}.</p>`
 }
 
@@ -196,6 +216,25 @@ export function seriesPlots({series:s,cloud:n,wave3d:w}){
   s.spectra.forEach((spec,i)=>list.push([trace.length?'Экран после серии':'Экран после импульса '+(i+1),'нм',['R','T','A'],'film-'+(i+1),['lambda_nm','R','T','A'],spec]))
   s.records.forEach((pop,j)=>{
   if(pop.maxwell){
+   for(const component of pop.maxwell.neutrals?.components||[]){
+    const planes=new Map()
+    const width=pop.maxwell.cells.reduce((max,c)=>Math.max(max,c[5]),0)
+    pop.maxwell.cells.forEach(([,,z,dx,dy,dz],i)=>{
+     const [n,,,vz,T,P]=component.fields[i]
+     const bin=Math.floor(z/width),V=dx*dy*dz
+     const a=planes.get(bin)||[0,0,0,0,0,0]
+     a[0]+=V
+     a[1]+=n*V
+     a[2]+=n*T*V
+     a[3]+=n*vz*V
+     a[4]+=z*V
+     a[5]+=P*V
+     planes.set(bin,a)
+    })
+    const rows=Array.from(planes.values(),([V,N,T,v,z,P])=>[z/V*1e6,N/V,T/N,v/N,P/V]).sort((a,b)=>a[0]-b[0])
+    for(const [col,name,unit] of [[1,'концентрация','м⁻³'],[2,'температура','К'],[3,'скорость Z','м/с'],[4,'давление','Па']])
+     list.push(['Газ '+component.gas+' · '+name+' · '+(j+1),'мкм',[unit],'gas-'+component.gas+'-'+j+'-'+col,['z_um','n_m3','T_K','vz_ms','P_Pa'],rows,[0,col]])
+   }
    const cols=['time_ns','E_V_m','B_T','J_A_m2','energy_pJ','heat_pJ','work_pJ']
    for(const [id,name,labels,idx] of [['electric','Электрическое поле',['В/м'],[0,1]],['induction','Магнитная индукция',['Тл'],[0,2]],['current','Электронный ток',['А/м²'],[0,3]],['emenergy','Энергия',['Поле и ток, пДж','Тепло, пДж','Работа источника, пДж'],[0,4,5,6]]])
     list.push(['Максвелл · '+name+' · '+(j+1),'нс',labels,id+'-'+(j+1),cols,pop.maxwell.history,idx])
@@ -233,6 +272,9 @@ export function seriesMaps({series:s,cloud:n}){
  $('ap-series-export').onclick=()=>csv('series',[...header,'pulse_uJ','peak_field_V_m','contacts','energy_error','FDTD_R','FDTD_T','FDTD_A',...carry],
    s.rows.map((r,i)=>[...r,s.records[i].pulse_uJ,s.records[i].peak_field,s.records[i].hits,s.records[i].energy_error,
      ...['R','T','A'].map(k=>s.fdtd[i]?.[k]??''),...carry.map(k=>s.records[i][k])]))
+ if($('ap-gas-export'))$('ap-gas-export').onclick=()=>csv('gas-3d',
+  ['window','gas','x_m','y_m','z_m','dx_m','dy_m','dz_m','n_m3','vx_ms','vy_ms','vz_ms','T_K','P_Pa'],
+  s.records.flatMap(({maxwell:m},i)=>(m?.neutrals?.components||[]).flatMap(c=>c.fields.map((v,j)=>[i+1,c.gas,...m.cells[j],...v]))))
  if(s.records[0].maxwell)$('ap-fields-export').onclick=()=>csv('fields-3d',
  ['window',...(s.records[0].maxwell.cells?['x_m','y_m','z_m','dx_m','dy_m','dz_m']:['ix','iy','iz']),'Ex_Vm','Ey_Vm','Ez_Vm','Bx_T','By_T','Bz_T','Jx_Am2','Jy_Am2','Jz_Am2','Sx_Wm2','Sy_Wm2','Sz_Wm2','rho_Cm3',...(s.records[0].maxwell.cells?['rho_pic_Cm3','ne_pic_m3','ni_pic_m3']:[])],
  s.records.flatMap(({maxwell:m},i)=>{
