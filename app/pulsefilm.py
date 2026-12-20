@@ -52,6 +52,11 @@ def validate(cfg):
     if type(z) is not int or not 1<=z<=4:
         raise ValueError('Допустимы зарядовые состояния от 1 до 4.')
     mixture.validate(s)
+    import neutral_gas
+    neutral_gas.validate(s,cfg)
+    if type(s.get('closed_energy',False))!=bool or (s.get('closed_energy') and
+            not (s.get('energy_projection') and s.get('pic_heat'))):
+        raise ValueError('Для общего замыкания включите проекцию энергии и передачу тепла PIC.')
     if (z>1 or s.get('local_pairs') or s.get('pic_heat') or s.get('lxcat')) and not s.get('mcc'):
         raise ValueError('Включите PIC-MCC для реакций, импорта и теплового обмена.')
     _num(s.get('ln_lambda',8.),'Кулоновский логарифм',1,40)

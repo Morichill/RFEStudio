@@ -238,6 +238,8 @@ def solve(spec, options, report):
                 film.warnings.append('Мишень полностью испарилась. Серия остановлена.')
                 break
         result['series'] = film.result()
+        from energy_audit import series
+        result['series']['global_energy'] = series(film.records)
         result['warnings'] = film.warnings
         return result
     finally:
@@ -377,6 +379,9 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
     if extended and gas.local:
         if gpu:
             device += ' · угловой перенос и лазер в газе на GPU'
+    from energy_audit import kinetic,convert,combined
+    strict = bool(film and film.cfg.get('closed_energy'))
+    vapor_motion = work_sph = wall_heat = 0.
     reflected = transmitted = absorbed = removed = surplus = sink = 0.
     returned = emitted = escaped = vaporized = compression = eddy = speed = 0.
     max_temp = temp.max()
@@ -486,6 +491,8 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
 
             before = mass.copy()
             dm, carried, excess = ablate(order, start, sizes, rays, mass, energy, carriers, pairs, boil, p['vapor'])
+            if strict:
+                vapor_motion += kinetic(before-mass,v).sum()
             removed += carried.sum()
             vaporized += dm.sum()
             surplus += excess
@@ -527,6 +534,7 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
             compression = max(compression, (density/rho-1).max())
             # Drag through the mushy zone; no motion of fully solid material.
             drag = (1-new_f)**2*flow['eta']/(rho*d*d*(new_f**3+1e-6))
+            previous = v
             v = (v+dt*new_f[:, None]*accel)/(1+dt*drag[:, None])
             v[new_f == 0] = 0.
             liquid = new_f
@@ -534,6 +542,9 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
             if (compression > .35 or speed > .5*sound or not np.isfinite(v).all()
                     or not np.isfinite(h).all() or h.min() < -1e-6):
                 raise ArithmeticError('Нарушен предел слабой сжимаемости или устойчивости SPH. Проверьте возбуждение и шаг.')
+            if strict:
+                work_sph += convert(energy,mass,previous,v)
+                free = v.copy()
             x += dt*v
             extent = side*d/2
             for axis in (0, 1):
@@ -543,6 +554,10 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
             bottom = x[:, 2] < base+.5*dz
             v[bottom, 2] = 0.
             x[bottom, 2] = base+.5*dz[bottom]
+            if strict:
+                wall_heat -= convert(energy,mass,free,v)
+                h = np.divide(energy,mass,out=np.zeros(n),where=mass>0)
+                temp,liquid = phase(h,ambient,cp,p['tm'],p['fusion'])
 
         end = times[j+1]
         gas.sample(end)
@@ -618,11 +633,14 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
                   rear=sink, vapor=removed-gas.area@gas.injected, through=surplus,
                   gas=(plume['remaining_uJ']+plume['escaped_uJ'])*1e-6, radiation=escaped)
     if extended:
-        budget['viscous_input'] = -viscous
+        if strict:
+            budget.update(mechanical=kinetic(mass,v).sum(),vapor_motion=vapor_motion)
+        else:
+            budget['viscous_input'] = -viscous
         if gas.cloud is not None:
             budget['condensate'] = gas.cloud.energy
             if gas.cloud.maxwell is not None:
-                budget['maxwell_heat_input'] = -gas.cloud.maxwell.heat
+                budget['maxwell_heat_input'] = -gas.cloud.maxwell.heat-getattr(gas.cloud.maxwell,'cr_J',0.)
                 if getattr(gas.cloud.maxwell,'target_J',0.):
                     budget['pic_surface_input'] = -gas.cloud.maxwell.target_J
     if film is not None:
@@ -679,6 +697,9 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
                                   gas_abs_uJ=plume['absorbed_uJ'])
             if cloud.maxwell is not None:
                 result_em = cloud.maxwell.result()
+                if 'balance' in result_em:
+                    extra['carry']['global_energy'] = combined(pulse,budget,cloud.maxwell,strict)
+                    extra['carry']['mechanics'] = dict(work_J=work_sph,wall_heat_J=wall_heat,viscous_J=viscous)
                 extra['carry']['maxwell'] = result_em
                 if result_em.get('pair_events',[0]*8)[3]:
                     warnings.append('Большой угол кулоновского рассеяния. Уменьшите шаг PIC и проверьте сходимость.')

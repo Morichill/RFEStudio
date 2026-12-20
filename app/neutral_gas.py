@@ -1,0 +1,224 @@
+"""Independent neutral baths for electrons and ions, finite CR transition inventory."""
+import numpy as np
+from scipy.constants import e,h,c
+import lxcat
+
+
+def validate(s,cfg):
+    rows = s.get('neutral_gases',[])
+    tables = s.get('neutral_tables',[])
+    line = s.get('cr_transition',0)
+    if type(line)!=int or line<0 or not isinstance(rows,list) or not isinstance(tables,list):
+        raise ValueError('Проверьте нейтральную смесь и номер перехода.')
+    if not rows and not tables and not line:
+        return
+    if not s.get('mcc') or len(rows)!=len(s.get('species') or [0]) or not rows or len(tables)>len(rows):
+        raise ValueError('Для PIC-MCC задайте одну строку нейтралов на каждый сорт ионов.')
+    for row in rows:
+        bounds = [(0.,1.e29),(0.,1.e-14),(0.,1.e-14),(.001,1.e6),(0.,1.e-14),
+                  (0.,1.e-14),(0.,1.e-14),(.001,1.e6),(0.,1.),(1.e-6,1.e6)]
+        if not isinstance(row,list) or len(row) not in (10,14) or any(
+            type(x) not in (float,int) or not lo<=x<=hi for x,(lo,hi) in zip(row,bounds+[(1.,1.e7),(0.,1.e-14),(0.,1.e-14),(.001,1.e6)])):
+            raise ValueError('Проверьте 10 или 14 параметров каждого нейтрального газа.')
+    for table in tables:
+        lxcat.validate(table)
+        if set(table)-{'elastic','excitation','impact'}:
+            raise ValueError('Для нейтралов допустимы только упругий канал, возбуждение и ионизация.')
+    if line:
+        angular = cfg.get('volume',{}).get('spatial',{}).get('angular',{})
+        if not angular.get('upsilon') or line>len(angular.get('transitions',[])):
+            raise ValueError('Выберите номер перехода CR с заданными силами столкновений.')
+        low,high,_,_,_,z,_ = angular['transitions'][line-1]
+        table = tables[0].get('excitation') if tables else None
+        if z!=0 or not table or not np.isclose(table['threshold'],100*h*c*(high-low)/e,rtol=.005):
+            raise ValueError('Нужен переход нейтрала CR и совпадающий порог возбуждения первой таблицы LXCat (допуск 0,5%).')
+
+
+def births(s):
+    if not s.get('neutral_gases'):
+        return s.get('impact_m2',0.) or 'impact' in s.get('lxcat',{})
+    return (
+            any(row[2] for row in s.get('neutral_gases',[])) or
+            any('impact' in x for x in s.get('neutral_tables',[])))
+
+
+def parameters(s):
+    tables = s.get('neutral_tables',[])
+    rows = s.get('neutral_gases',[])
+    params = np.zeros((4,8))
+    blocks = [lxcat.pack(s)]
+    for j,row in enumerate(rows):
+        n,elastic,impact,I,cx,hard,inelastic,loss,f,r = row[:10]
+        table = tables[j] if j<len(tables) else {}
+        params[j] = sum(map(len,blocks)),n,f,r,cx,hard,inelastic,loss*e
+        blocks.append(lxcat.pack(dict(elastic_m2=elastic,impact_m2=impact,threshold_eV=I,lxcat=table)))
+    if not rows:
+        params[0] = (0,s.get('neutral_m3',0.),s.get('excited_fraction',0.),s.get('g_ratio',1.),
+                     s.get('cx_m2',0.),0.,0.,0.)
+    return np.concatenate(blocks),params[:max(1,len(rows))]
+
+
+def prepare(p,gas):
+    p.bath.fill(0.)
+    if not p.line:
+        return
+    cr = gas.cr
+    i,j,gl,gu,*_ = cr.edges[p.line-1]
+    p.gap = cr.energy[j]-cr.energy[i]
+    p.ratio_cr = gl/gu
+    p.bath[:,:2] = cr.values[:,[i,j]]*gas.area[:,None]
+
+
+def finish(w,gas):
+    p = w.pic
+    w.channels += p.bath[:,4:].sum(axis=0)
+    if p.line:
+        cr = gas.cr
+        i,j,*_ = cr.edges[p.line-1]
+        net = p.bath[:,2]-p.bath[:,3]
+        before = cr.stored()
+        cr.values[:,i] -= net/gas.area
+        cr.values[:,j] += net/gas.area
+        np.maximum(cr.values,0.,out=cr.values)
+        w.cr_J += gas.area@(cr.stored()-before)
+        w.cr_counts += p.bath[:,2:4].sum(axis=0)
+        gas.state()
+
+
+def sample(p,idx,cell,energy,speed,h,rand,active):
+    # Competing Poisson processes. No sequential bias from the order of gases.
+    rates = []
+    for j,(offset,n,f,ratio,*_) in enumerate(p.targets):
+        xs = p.xs[int(offset):]
+        gap = xs[6]*e
+        low,high = n*(1-f),n*f
+        if p.line and j==0:
+            low,high = p.bath[cell,0]/p.grid.volume[cell],p.bath[cell,1]/p.grid.volume[cell]
+            gap,ratio = p.gap,p.ratio_cr
+        el,up,ion = (lxcat.sigma(xs,k,energy/e) for k in range(3))
+        down = (high*ratio*lxcat.sigma(xs,1,(energy+gap)/e)*(energy+gap)/np.maximum(energy,1e-60)
+                if f or p.line and not j else 0.)
+        up = np.where(energy>gap,low*up,0.)
+        rates.append((ion*n,up,down,el*n,gap,xs[10]*e))
+    total = sum(a+b+d+t for a,b,d,t,_,_ in rates)
+    hit = active&(rand(1)<-np.expm1(-h*total*speed))
+    draw = rand(2)*total
+    kind = np.zeros(len(idx),int)
+    event = np.zeros(len(idx),int)
+    loss = np.zeros_like(energy)
+    for j,(ion,up,down,el,gap,I) in enumerate(rates):
+        choose = hit&(draw<ion+up+down+el)
+        kind[choose] = j
+        event[choose] = np.select((draw<ion,draw<ion+up,draw<ion+up+down),(1,2,3),4)[choose]
+        loss[choose] = np.where(event[choose]==1,I,gap)
+        hit &= ~choose
+        draw -= ion+up+down+el
+    linked = (kind==0)&(event>=2)&(event<=3)&bool(p.line)
+    # Reserve only the population present at the beginning of this gas interval.
+    for row in np.flatnonzero(linked):
+        v = p.bath[cell[row]]
+        k = event[row]-2
+        amount = p.data[idx[row],15]
+        if v[k+2]+amount<=v[k]:
+            v[k+2] += amount
+        else:
+            v[11] += 1
+            event[row] = 0
+    np.add.at(p.bath,(cell[event>0],4+kind[event>0]),1.)
+    return kind,event,loss,linked
+
+
+def heavy(p,ids,h,rand):
+    """Ion projectile in a cold bath. Isotropic scattering in the COM frame."""
+    from electron_pic import locate
+    a = p.data
+    cell = locate(p.grid,a[ids,8:11])
+    v = a[ids,11:14].copy()
+    speed = np.linalg.norm(v,axis=1)
+    mi = p.mi[ids]
+    rates = []
+    for j,(_,n,_,_,cx,elastic,inelastic,gap) in enumerate(p.targets):
+        mu = mi*p.masses[j]/(mi+p.masses[j])
+        rates.append((n*elastic,n*inelastic*(.5*mu*speed**2>gap),gap,mu))
+    charge = sum(row[1]*row[4]*((p.kind[ids]==j) if p.s.get('neutral_gases') else 1.)
+                 for j,row in enumerate(p.targets))
+    total = charge+sum(el+ine for el,ine,_,_ in rates)
+    draw = rand(35)*total
+    hit = rand(5)<-np.expm1(-h*total*speed)
+    cx = hit&(draw<charge)
+    a[ids[cx],11:14] = 0.
+    p.events[1] += cx.sum()
+    draw -= charge
+    hit &= ~cx
+    z,phi = 2*rand(36)-1,2*np.pi*rand(37)
+    r = np.sqrt(1-z*z)
+    axis = np.column_stack((r*np.cos(phi),r*np.sin(phi),z))
+    for j,(el,ine,gap,mu) in enumerate(rates):
+        use = hit&(draw<el+ine)
+        if use.any():
+            loss = gap*(draw[use]>=el)
+            speed2 = np.maximum(0.,speed[use]**2-2*loss/mu[use])
+            ma,mb = mi[use,None],p.masses[j]
+            a[ids[use],11:14] = (ma*v[use]+mb*axis[use]*np.sqrt(speed2[:,None]))/(ma+mb)
+            np.add.at(p.bath,(cell[use],8+(loss>0).astype(int)),1.)
+            np.add.at(p.bath[:,10],cell[use],loss*a[ids[use],7])
+        hit &= ~use
+        draw -= el+ine
+    loss = .5*mi*a[ids,7]*((v*v).sum(axis=1)-(a[ids,11:14]**2).sum(axis=1))
+    p.ledger[4] += loss.sum()
+    if p.s.get('pic_heat'):
+        np.add.at(p.release,cell,loss)
+
+
+class BathTemperatures:
+    """Maxwellian homogeneous neutral background. Densities in m^-3, SI volumes."""
+    def __init__(self,rows,masses,volume):
+        from scipy.constants import k
+        self.masses = masses
+        self.n = np.array([row[0] for row in rows])
+        self.volume = volume
+        self.capacity = 1.5*k*volume*self.n
+        self.temp,self.elastic,self.inelastic,self.gap = np.array(
+            [row[10:] if len(row)>10 else [300.,0.,0.,1.] for row in rows]).T
+        self.restart()
+
+    def restart(self):
+        self.initial = self.temp.copy()
+        self.internal = self.hits = self.excited = 0.
+        self.limited = False
+
+    def step(self,h):
+        from scipy.constants import k
+        for i in range(len(self.n)):
+            for j in range(i):
+                if not self.n[i]*self.n[j]:
+                    continue
+                a,b = self.masses[i],self.masses[j]
+                u,v = self.capacity[i],self.capacity[j]
+                mu = a*b/(a+b)
+                theta = k*mu*(self.temp[i]/a+self.temp[j]/b)
+                if theta<=0:
+                    continue
+                path = self.volume*h*self.n[i]*self.n[j]*np.sqrt(8*theta/(np.pi*mu))
+                count = path*np.sqrt(self.elastic[i]*self.elastic[j])
+                rate = count*4*k*mu/(a+b)*(1/u+1/v)
+                exchanged = (self.temp[i]-self.temp[j])*(-np.expm1(-rate))/(1/u+1/v)
+                self.temp[i] -= exchanged/u
+                self.temp[j] += exchanged/v
+                self.hits += count
+                gap = .5*e*(self.gap[i]+self.gap[j])
+                x = min(gap/theta,745.)
+                events = path*np.sqrt(self.inelastic[i]*self.inelastic[j])*(1+x)*np.exp(-x)
+                available = min(u*self.temp[i]*(a+b)/b,v*self.temp[j]*(a+b)/a)
+                loss = max(0.,min(events*gap,available))
+                if loss<events*gap:
+                    self.limited = True
+                self.temp[i] = max(0.,self.temp[i]-loss*b/(a+b)/u)
+                self.temp[j] = max(0.,self.temp[j]-loss*a/(a+b)/v)
+                self.excited += loss/gap
+                self.internal += loss
+
+    def summary(self):
+        return dict(initial_K=self.initial.tolist(),final_K=self.temp.tolist(),
+                    elastic=self.hits,excited=self.excited,limited=self.limited,
+                    thermal_change_J=self.capacity@(self.temp-self.initial),internal_J=self.internal)

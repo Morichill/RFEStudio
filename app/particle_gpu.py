@@ -151,15 +151,19 @@ def pic_buffers(cfg):
     vol,s = cfg['volume'],cfg.get('series') or {}
     n = vol['nz']*cfg['side']**2
     leaves = angular_limit(vol['spatial'],n)
-    pairs = leaves*s.get('ppc',8)*(s.get('pic_slots',8) if s.get('mcc') and (s.get('impact_m2',0) or 'impact' in s.get('lxcat',{})) else 1)
+    import neutral_gas
+    pairs = leaves*s.get('ppc',8)*(s.get('pic_slots',8) if s.get('mcc') and neutral_gas.births(s) else 1)
     depth = vol['spatial']['angular'].get('depth',1)
     topology = dict(amr_ids=8*n*8**depth,amr_next=8*n*8**depth,amr_cells=40*leaves)
     if not s.get('pic'):
         return topology
     if s.get('face_ampere'):
-        topology['pic_normal'] = leaves*6*88
-    return dict(**topology,pic_pairs=pairs*128,pic_rows=leaves*256,pic_args=448,
-                pic_xs=8*(24+sum(2*len(x['data']) for x in s.get('lxcat',{}).values())),
+        topology["pic_live"] = leaves*18*8
+        topology['pic_normal'] = leaves*6*(120 if s.get('pml') else 88)
+        if s.get('pml'):
+            topology['pic_sigma'] = leaves*24
+    return dict(**topology,pic_pairs=pairs*128,pic_rows=leaves*256,pic_args=(92+(pairs if s.get("neutral_gases") else 0))*8,pic_bath=128*leaves,
+                pic_xs=neutral_gas.parameters(s)[0].nbytes,
                 pic_bins=8*(leaves+pairs),pic_stats=33*8*leaves,pic_flux=6*leaves*8,
                 pic_grid=8*(11+6*leaves+n*8**depth+4*12*leaves))
 

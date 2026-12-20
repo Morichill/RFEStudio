@@ -79,7 +79,7 @@ class Octree:
         self.weight = self.scale**2
         self.length = self.spacing[2]*self.scale
         self.volume = self.area*self.weight*self.length
-        self.bottom = np.unique(self.ids[0])
+        self.bottom = np.flatnonzero(self.cells[:,2]==0)
         self.ray = self.parent[self.bottom]
         self.nr = self.shape[1]*self.shape[2]
         self.width = [d*self.scale for d in self.spacing]
@@ -260,7 +260,8 @@ class Octree:
                                  int(flags.sum()), self.n])
 
     def remap(self, gas, split, wave=None):
-        old = self.ids.ravel()
+        if split is not None:
+            old = self.ids.ravel()
         names = ('absorbed', 'reflected', 'injected', 'escaped', 'radiation')
         electronic = gas.ee+gas.sea() if gas.cold_enabled else gas.ee
         state = np.column_stack((gas.pop, gas.momentum, electronic, gas.eh+.5*gas.mass*gas.speed**2,
@@ -317,7 +318,9 @@ class Octree:
             r, alpha = drude(gas.ne, gas.omega, collision)
             electron = alpha*gas.length
             tau = electron+gas.mass*(1-gas.x)*gas.cfg['opacity']
-        ids = self.ids[::-1]
+        resident = getattr(gas.gpu,'amr_owner',lambda:None)() is self.ids
+        if not resident:
+            ids = self.ids[::-1]
         light = incident.reshape(self.shape[1:]).repeat(f, 0).repeat(f, 1)
         if not gas.gpu:
             reflected = light*r[ids].max(axis=0)
@@ -332,7 +335,10 @@ class Octree:
             light = entering.copy()
             if channels:
                 tau = channels.opacity((base/gas.length)[None, :])[0]*gas.length
-            if gas.gpu:
+            if resident:
+                from amr_device import rays
+                light,absorbed,reflected_cells = rays(self,gas.gpu,light,r,tau)
+            elif gas.gpu:
                 nr = light.size
                 result = gas.gpu.run('gas_rays', nr, [nr, len(ids), self.n],
                                      [light, np.column_stack((r, tau, f*self.scale))], 2*nr+ids.size,
@@ -354,7 +360,9 @@ class Octree:
                 gas.pending = fluence*base
             else:
                 gas.pending = raw
-            gas.reflected += dt*reduce_cells(reflected.ravel(), ids[0].ravel(), self.n)/f**2/self.weight
+            if not resident:
+                reflected_cells = reduce_cells(reflected.ravel(),ids[0].ravel(),self.n)
+            gas.reflected += dt*reflected_cells/f**2/self.weight
             gas.light_e = raw*ratio(electron, tau)
             gas.absorbed += raw
             break

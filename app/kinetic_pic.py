@@ -2,7 +2,7 @@
 import numpy as np
 from scipy.constants import atomic_mass,c,e,m_e,k,epsilon_0
 from electron_pic import locate,boris,Electrons
-from lxcat import pack,sigma
+import neutral_gas
 
 
 def random01(indices,tick,channel,seed):
@@ -45,7 +45,9 @@ class Kinetic:
         self.tick = self.error = self.crossings = self.before = self.after = 0
         self.events = np.zeros(5)
         self.stats = np.zeros(8)
-        self.xs = pack(s)
+        self.xs,self.targets = neutral_gas.parameters(s)
+        self.line = s.get('cr_transition',0)
+        self.gap = self.ratio_cr = 0.
         self.local = s.get('local_pairs',False) or s.get('z_max',1)>1
         self.links = None
         self.gpu = None
@@ -59,7 +61,7 @@ class Kinetic:
         self.threshold = s.get('threshold_eV',15.)*e
         init = Electrons(g,ne,np.full(g.n,s.get('pic_K',300.)),s.get('ppc',8))
         self.n = len(init.w)
-        self.slots = s.get('pic_slots',8) if self.mcc and (self.rates[3] or 'impact' in s.get('lxcat',{})) else 1
+        self.slots = s.get('pic_slots',8) if self.mcc and neutral_gas.births(s) else 1
         self.data = np.zeros((self.n*self.slots,16))
         a = self.data[:self.n]
         a[:,:3] = a[:,8:11] = init.x
@@ -78,9 +80,11 @@ class Kinetic:
         self.grid = g
         if self.links is not g.links:
             self.links = g.links
+            self.bath = np.zeros((g.n,16))
             self.release = np.zeros(g.n)
             self.wall = np.zeros(g.n)
-            self.current = np.zeros(len(g.a))
+            self.pending_current = None
+            self._current = np.zeros(len(g.a))
             self.lookup = {}
             for f,(i,j,d,s) in enumerate(zip(g.a,g.b,g.axis,g.sign)):
                 self.lookup[i,j,d,s] = (f,1)
@@ -105,6 +109,14 @@ class Kinetic:
                                           for v in (a[:,14]>0,a[:,14])])
         self.ki = .5*np.sum((self.mi*a[:,7]*(a[:,14]>0))[:,None]*a[:,11:14]**2)
 
+    @property
+    def current(self):
+        if self.pending_current is not None:
+            self.gpu.read(self.gpu.static['pic_flux'],0,self._current,'pic_current')
+            self._current /= self.grid.face_area*self.pending_current
+            self.pending_current = None
+        return self._current
+
     def collide(self,h):
         a,g = self.data,self.grid
         idx = np.flatnonzero(a[:,6])
@@ -124,29 +136,18 @@ class Kinetic:
         loss_i = .5*self.mi[js]*a[js,7]*(a[js,11:14]**2).sum(axis=1)
         speed = np.linalg.norm(a[idx,3:6],axis=1)
         energy = .5*m_e*speed**2
-        elastic,excite,ion = (sigma(self.xs,j,energy/e) for j in range(3))
-        reverse = 0.
-        if self.fraction:
-            gap = self.xs[6]*e
-            reverse = self.fraction*self.ratio*sigma(self.xs,1,(energy+gap)/e)*(energy+gap)/np.maximum(energy,1.e-60)
-            excite *= 1-self.fraction
-        total = elastic+excite+ion+reverse
-        hit = (~recombine)&(u(1)<-np.expm1(-h*neutral*total*speed))
-        choice = u(2)*total
-        birth = hit&(choice<ion)
-        excited = hit&~birth&(choice<ion+excite)
-        down = hit&~birth&~excited&(choice<ion+excite+reverse)
-        scatter = hit&~birth&~excited&~down
-        loss = self.xs[6]*e
-        a[idx[excited],3:6] *= np.sqrt(1-loss/energy[excited])[:,None]
+        kind,event,loss,linked = neutral_gas.sample(self,idx,cell,energy,speed,h,u,~recombine)
+        birth,excited,down,scatter = (event==j for j in range(1,5))
+        a[idx[excited],3:6] *= np.sqrt(1-loss[excited]/energy[excited])[:,None]
         self.stats[7] += excited.sum()
-        a[idx[down],3:6] *= np.sqrt(1+loss/energy[down])[:,None]
+        a[idx[down],3:6] *= np.sqrt(1+loss[down]/energy[down])[:,None]
         self.ledger[0] += down.sum()
-        self.ledger[10] += a[idx[down],15].sum()*loss
-        self.ledger[3] += (a[idx[excited],15].sum()-a[idx[down],15].sum())*loss
+        up,reverse = excited&~linked,down&~linked
+        self.ledger[10] += a[idx[reverse],15]@loss[reverse]
+        self.ledger[3] += a[idx[up],15]@loss[up]-a[idx[reverse],15]@loss[reverse]
         self.ledger[4] += loss_i.sum()+a[js,15]@energy[recombine]
         if self.s.get('pic_heat'):
-            np.add.at(self.release,cell[excited],a[idx[excited],15]*loss)
+            np.add.at(self.release,cell[up],a[idx[up],15]*loss[up])
             np.add.at(self.release,cell[recombine],a[js,15]*energy[recombine]+loss_i)
         z,phi = 2*u(3)-1,2*np.pi*u(4)
         r = np.sqrt(1-z*z)
@@ -165,15 +166,18 @@ class Kinetic:
             self.events[4] += (birth&(dest<0)).sum()
             birth &= dest>=0
             ids = idx[birth]
-            available = energy[birth]-self.xs[10]*e
+            available = energy[birth]-loss[birth]
             sec = .5*available
             if self.opal:
                 sec = self.opal*np.tan(u(6)[birth]*np.arctan(sec/self.opal))
-            self.ledger[2] += a[ids,15].sum()*self.xs[10]*e
+            self.ledger[2] += a[ids,15]@loss[birth]
             self.ledger[6] += a[ids,15]@sec
             v = direction[birth]*np.sqrt(2*sec[:,None]/m_e)
             a[ids,3:6] = direction[birth]*np.sqrt(2*(available-sec)[:,None]/m_e)
             child = dest[birth]
+            self.kind[child] = kind[birth]
+            self.mi[child] = self.masses[kind[birth]]
+            np.add.at(self.bath,(cell[birth],12+kind[birth]),1.)
             a[child,:3] = a[child,8:11] = a[ids,:3]
             a[child,3:6] = -v
             a[child,11:14] = 0.
@@ -182,14 +186,7 @@ class Kinetic:
             self.events[2] += len(ids)
         if self.mobile:
             idx = np.flatnonzero(a[:,14])
-            exchange = u(5)<-np.expm1(-h*neutral*cx*np.linalg.norm(a[idx,11:14],axis=1))
-            js = idx[exchange]
-            lost = .5*self.mi[js]*a[js,7]*(a[js,11:14]**2).sum(axis=1)
-            self.ledger[4] += lost.sum()
-            if self.s.get('pic_heat'):
-                np.add.at(self.release,locate(g,a[js,8:11]),lost)
-            a[idx[exchange],11:14] = 0.
-            self.events[1] += exchange.sum()
+            neutral_gas.heavy(self,idx,h,u)
 
     def push(self,g,E,B,h,bias=None):
         a = self.data
@@ -246,7 +243,7 @@ class Kinetic:
                     np.add.at(self.wall,cell[bottom],.5*(self.mi[ix] if d else m_e)*a[ix,15-d]*(a[ix,d+3:d+6]**2).sum(axis=1))
                 a[ids[~keep],d+6] = 0.
                 ids,cell = ids[keep],other[keep]
-        self.current /= h*g.face_area
+        self._current /= h*g.face_area
         delta = h*(g.incidence@self.current)
         old = self.charge
         self.rebin(g)

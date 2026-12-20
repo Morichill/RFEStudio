@@ -79,7 +79,7 @@ class LeafWave:
         self.u = np.zeros((g.n,3,6))
         self.u[:,2,:] = fields
         self.q = np.zeros((g.n,3))
-        self.stokes = self.pic = None
+        self.neutral_state = self.stokes = self.pic = None
         self.restart()
 
     def energy(self):
@@ -90,6 +90,11 @@ class LeafWave:
     def restart(self):
         self.start = self.energy()
         self.dust_work = self.projected = self.projected_abs = self.max_projection = 0.
+        if self.neutral_state:
+            self.neutral_state.restart()
+        self.cr_J = self.pml_J = 0.
+        self.channels = np.zeros(12)
+        self.cr_counts = np.zeros(2)
         self.wall_in = 0.
         self.origin = self.pic.ledger.copy() if self.pic else np.zeros(11)
         self.initial_kinetic = self.pic.ke+self.pic.ki if self.pic else 0.
@@ -134,6 +139,9 @@ class LeafWave:
         from mixture import project
         project(self)
         p = self.pic
+        if p is not None:
+            from neutral_gas import finish
+            finish(self,gas)
         if p is None or not self.opt.get('pic_heat'):
             return
         # gas.eh is J/m². Empty leaves have no heat capacity.
@@ -194,6 +202,14 @@ class LeafWave:
             absent = omega==0
             self.removed += .5*epsilon_0*(self.vol[absent]@(self.q[absent]**2).sum(axis=1))
             self.q[absent] = 0.
+        if self.pic:
+            from neutral_gas import prepare,BathTemperatures
+            rows = s.get('neutral_gases',[])
+            if any(len(row)>10 for row in rows):
+                if self.neutral_state is None:
+                    self.neutral_state = BathTemperatures(rows,self.pic.masses,g.volume.sum())
+                self.neutral_state.step(dt)
+            prepare(self.pic,gas)
         if self.pic and gas.gpu:
             from kinetic_gpu import advance
             advance(self,gas.gpu,cloud,h,groups,external)
@@ -258,7 +274,9 @@ class LeafWave:
             raise ArithmeticError('Нарушен баланс электромагнитной энергии на AMR.')
         p = self.pic
         from mixture import audit
-        return dict(face_ampere=bool(self.stokes),balance=audit(self),species=[[name,*row] for name,row in zip(p.labels,p.inventory)] if p else [],
+        return dict(neutrals=self.neutral_state.summary() if self.neutral_state else {},
+                    gpu_batch=getattr(self,'gpu_batch',0),cr_transfer_J=self.cr_J,cr_counts=self.cr_counts.tolist(),neutral_events=self.channels.tolist(),
+                    pml_J=self.pml_J,face_ampere=bool(self.stokes),balance=audit(self),species=[[name,*row] for name,row in zip(p.labels,p.inventory)] if p else [],
                     history=self.history,shape=list(g.shape),phase_step=float(self.phase),
                     initial_J=self.start,final_J=end,work_J=self.work,heat_J=self.heat,
                     removed_J=self.removed,error=error,wave_loss_J=self.wave_loss,steps=self.steps,

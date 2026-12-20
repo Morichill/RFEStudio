@@ -72,16 +72,25 @@ def coupled(adapter,kinetic=False):
         cfg['series'].update(ions=True,mcc=True,ion_K=500.,ion_u=40.,neutral_m3=1.e26,
             elastic_m2=3.e-20,cx_m2=1.e-15,impact_m2=2.e-20,alpha_m3s=1.e-10,threshold_eV=5.,
             pic_K=2.e5,seed_ne=1.e23,gauss_steps=3,field_amr=True)
-    if kinetic in (2,3):
+    if kinetic in (2,3,4,5):
         import lxcat
         example = Path(__file__).resolve().parents[1]/'examples/pic-synthetic-lxcat.txt'
         blocks = lxcat.preview(dict(name=example.name,text=example.read_text()))['rows']
         cfg['series'].update(lxcat=dict(zip(lxcat.CHANNELS,blocks)),z_max=4,coulomb=True,
                              pic_heat=True,local_pairs=True,ln_lambda=5.)
-    if kinetic==3:
+    if kinetic in (3,4,5):
         cfg['series'].update(species=[['A',4.,3.,1,3.,1.e-14,4.,0.,6.,0.],['B',40.,1.,2]],opal_eV=8.,
                              excited_fraction=.4,g_ratio=.5,dense_pairs=True,face_ampere=True,pml=0,gauss_steps=0,
                              seed_ne=1.e20,energy_projection=True)
+    if kinetic in (4,5):
+        cfg['series'].update(pml=1,closed_energy=True,neutral_gases=[
+            [5.e25,0.,0.,5.,1.e-16,4.e-16,2.e-16,.005,.4,.5,600.,2.e-19,1.e-20,.05],
+            [6.e25,2.e-20,2.e-20,6.,1.e-16,3.e-16,4.e-16,.008,.1,.7]],
+            neutral_tables=[dict(zip(lxcat.CHANNELS[:3],blocks)),{}])
+    if kinetic==5:
+        opt['laser']['power'] = 12.
+        cfg['volume']['spatial']['angular'].update(upsilon=[.05],transitions=[[0.,20164.,1,3,1.e8,0,.04]])
+        cfg['series'].update(cr_transition=1)
     cfg.update(device='GPU',adapter=adapter)
     _,token = scheduler.check(capacity.estimate('processing',dict(project=spec,options=opt)),hold=True)
     try:
@@ -89,22 +98,33 @@ def coupled(adapter,kinetic=False):
         for device in ('CPU','GPU'):
             cfg['device'] = device
             t = perf_counter()
-            m = processing.solve(spec,opt,ignore)['series']['records'][0]['maxwell']
+            record = processing.solve(spec,opt,ignore)['series']['records'][0]
+            m = record['maxwell']
+            if kinetic in (4,5):
+                print('Global',record['global_energy']['relative'],'CR',m['cr_counts'],m['cr_transfer_J'],'gas',record['out_gas_pg'],'mechanics',record['mechanics'])
+                assert record['global_energy']['strict'] and record['global_energy']['relative']<1e-7
             print(device,'seconds',perf_counter()-t,'particles',m['pic_count'],'continuity',m['continuity'],'events',m['events'],'Gauss',m['gauss_before'],m['gauss_after'])
-            if kinetic in (2,3):
+            if kinetic in (2,3,4,5):
                 print('Z populations',m['charge_states'],'pair events',m['pair_events'],'surface J',m['pic_target_J'])
-            if kinetic==3:
+            if kinetic in (3,4,5):
                 print(m['species'],m['balance'])
+                if kinetic in (4,5):
+                    print('Neutrals',m['neutral_events'],'PML',m['pml_J'])
+                    assert all(m['neutral_events'][i]>0 for i in (0,1,4,5,8,9))
                 assert m['balance']['relative']<1.e-8 and m['gauss_after']<1.e-9
-                assert m['balance']['superelastic'] and m['pair_events'][4]>0
+                assert m['pair_events'][4]>0
+                if kinetic==5:
+                    assert m['cr_counts'][0]>0 and m['cr_transfer_J']>0 and record['out_gas_pg']>0
+                else:
+                    assert m['balance']['superelastic']
                 assert abs(m['balance']['physical_J'])<1.e-9*m['balance']['initial_kinetic_J']
             pair.append(m)
-        if kinetic==3:
+        if kinetic in (3,4,5):
             np.testing.assert_allclose([x[1:] for x in pair[0]['species']],[x[1:] for x in pair[1]['species']])
             for key in pair[0]['balance']:
                 if key not in ('relative','residual_J'):
                     np.testing.assert_allclose(pair[0]['balance'][key],pair[1]['balance'][key],atol=1.e-24,rtol=1.e-7)
-        for key in ('fields','history','kinetic_J','ion_J','pic_count','ion_count','crossings','cells','events','charge_states','pair_events','pic_target_J','pic_unused_J'):
+        for key in ('fields','history','kinetic_J','ion_J','pic_count','ion_count','crossings','cells','events','charge_states','pair_events','neutral_events','pic_target_J','pic_unused_J'):
             a,b = [np.asarray(m[key]) for m in pair]
             np.testing.assert_allclose(a,b,atol=1.e-25 if key=='kinetic_J' else 1.e-10,rtol=1.e-7)
         diff = np.abs(np.subtract(pair[0]['fields'],pair[1]['fields']))
@@ -213,3 +233,5 @@ if __name__=='__main__':
         coupled(adapter,True)
         coupled(adapter,2)
         coupled(adapter,3)
+        coupled(adapter,4)
+        coupled(adapter,5)

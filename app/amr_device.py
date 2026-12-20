@@ -8,7 +8,7 @@ import numpy as np
 from particle_gpu import P,I
 from kinetic_gpu import launch
 
-NAMES = ('amr_graph','amr_metric','amr_clear','amr_norm','amr_wave','amr_score','amr_sort','amr_mark','amr_offsets',
+NAMES = ('amr_rays','amr_absorb','amr_small_sort','amr_graph','amr_metric','amr_clear','amr_norm','amr_wave','amr_score','amr_sort','amr_mark','amr_offsets',
          'amr_paint','amr_links','amr_move')
 KERNELS = r"""
 __kernel void amr_clear(__global double *v){v[get_global_id(0)]=0.;}
@@ -170,13 +170,14 @@ __kernel void amr_links(__global const double *box,__global const double *nb,
 }
 // Build incidence in face order and pack the particle lookup without a host round trip.
 __kernel void amr_graph(__global const double *links,__global double *G,__global double *csr,
-                         int n,int m){
+                         int n,int m,__global int *subfaces){
     int count=(int)links[0],at=10+5*n+m;
     __global double *ptr=G+at,*rows=ptr+n+1;
     __global double *cursor=csr+n+1,*pairs=cursor+n;
     for(int i=0;i<=n;i++)ptr[i]=0.;
     for(int f=0;f<count;f++){
         __global const double *x=links+1+5*f;
+        for(int k=0;k<4;k++)subfaces[4*f+k]=(int)x[k];
         ptr[1+(int)x[0]]++;
         if(x[1]>=0.)ptr[1+(int)x[1]]++;
     }
@@ -212,6 +213,42 @@ __kernel void amr_metric(__global const double *box,__global const double *ids,
     G[10+5*n+i]=ids[i];
 }
 
+__kernel void amr_rays(__global const double *x,__global const double *ids,
+    __global double *out,int rays,int nz){
+    int i=get_global_id(0);
+    __global const double *s=x+rays;
+    double peak=0.;
+    for(int z=0;z<nz;z++)peak=fmax(peak,s[3*(int)ids[z*rays+i]]);
+    double light=x[i]*(1.-peak);
+    out[rays+i]=x[i]*peak;
+    for(int z=nz-1;z>=0;z--){
+        int j=z*rays+i,r=3*(int)ids[j];
+        double q=light*(-expm1(-s[r+1]/s[r+2]));
+        out[2*rays+j]=q;light-=q;
+    }
+    out[i]=light;
+}
+__kernel void amr_absorb(__global const double *out,__global const double *box,
+    __global double *dest,int nx,int ny,int nz){
+    int i=get_global_id(0),nr=nx*ny;
+    int4 b=convert_int4(vload4(0,box+5*i));
+    double absorbed=0.,reflected=0.;
+    for(int y=b.y;y<b.y+b.w;y++)for(int x=b.x;x<b.x+b.w;x++){
+        int j=y*nx+x;
+        if(b.z+b.w==nz)reflected+=out[nr+j];
+        for(int z=b.z;z<b.z+b.w;z++)absorbed+=out[(2+z)*nr+j];
+    }
+    dest[2*i]=absorbed;dest[2*i+1]=reflected;
+}
+__kernel void amr_small_sort(__global double2 *v,int n){
+    for(int i=1;i<n;i++){
+        double2 item=v[i];
+        int j=i;
+        while(j>0&&v[j-1].x<item.x){v[j]=v[j-1];j--;}
+        v[j]=item;
+    }
+}
+
 __kernel void amr_move(__global const double *old,__global const double *box,
         __global const double *src,__global double *dst,int nx,int ny,int cols,double dz,int peaks){
     int t=get_global_id(0),i=t/cols;
@@ -225,6 +262,59 @@ __kernel void amr_move(__global const double *old,__global const double *box,
     dst[t]=peaks?sum:sum*dz/(b.w*b.w);
 }
 """
+
+
+
+class LeafIndex:
+    """Point queries via Morton starts. No host mirror of the finest lattice."""
+    def __init__(self,g):
+        self.shape = g.ids.shape
+        self.size = int(np.prod(self.shape))
+        self.f = g.factor
+        self.keys = self.code(*g.cells[:,:3].T)
+        self.box = g.cells
+
+    def code(self,x,y,z):
+        f = self.f
+        base = ((z//f*(self.shape[1]//f)+y//f)*(self.shape[2]//f)+x//f)*f**3
+        for j in range(f.bit_length()-1):
+            base = base+(((x>>j)&1)+2*((y>>j)&1)+4*((z>>j)&1))*(8**j)
+        return base
+
+    def __getitem__(self,key):
+        if isinstance(key,tuple) and len(key)==3 and not any(isinstance(k,slice) for k in key):
+            return np.searchsorted(self.keys,self.code(*key[::-1]),side='right')-1
+        return np.asarray(self)[key]
+
+    def __array__(self,dtype=None,copy=None):
+        # Explicit export or reference check only.
+        result = np.empty(self.shape,dtype=dtype or np.int32)
+        for i,(x,y,z,w) in enumerate(self.box):
+            result[z:z+w,y:y+w,x:x+w] = i
+        return result
+
+    def astype(self,dtype):
+        return np.asarray(self,dtype=dtype)
+
+    def ravel(self):
+        return np.asarray(self).ravel()
+
+
+def rays(g,card,light,r,tau):
+    nz,ny,nx = g.ids.shape
+    x,y,z = map(P,card.scratch[:3])
+    state = np.r_[light.ravel(),np.column_stack((r,tau,g.cells[:,3])).ravel()]
+    if state.nbytes>card.sizes[0] or 8*(nz+2)*ny*nx>card.sizes[1]:
+        raise ValueError('Недостаточно памяти для трассировки AMR.')
+    card.upload(x,state,'amr_rays')
+    launch(card,'amr_rays',nx*ny,x,P(card.static['amr_ids']),y,I(nx*ny),I(nz))
+    launch(card,'amr_absorb',g.n,y,P(card.static['amr_cells']),z,I(nx),I(ny),I(nz))
+    sums = np.empty((g.n,2))
+    card.read(y,0,light,'amr_rays')
+    card.read(z,0,sums,'amr_absorb')
+    if not (np.isfinite(light).all() and np.isfinite(sums).all()):
+        raise ArithmeticError('Неустойчивая оптика AMR.')
+    return light,sums[:,0],sums[:,1]
 
 
 class DeviceMap:
@@ -284,7 +374,9 @@ def select(g,gas,wave):
     n = g.ids.size//8
     size = 1<<(n-1).bit_length()
     launch(c,'amr_score',size,v,a,old,cells,order,*dims,I(getattr(g,'stable',False)),I(f),d(g.threshold))
-    for level in range(1,size.bit_length()):
+    if size<=128:
+        launch(c,'amr_small_sort',1,order,I(size))
+    for level in range(1,size.bit_length() if size>128 else 1):
         for j in reversed(range(level)):
             launch(c,'amr_sort',size,order,I(1<<level),I(1<<j))
     stride = 1+(f**3-1)//7
@@ -307,24 +399,24 @@ def select(g,gas,wave):
     launch(c,'amr_links',1,cells,a,order,I(n),*dims,d(g.area),I(f),*map(d,g.spacing))
     packed = P(c.static.get('pic_grid',c.scratch[0]))
     launch(c,'amr_metric',g.ids.size,cells,new,packed,I(n),*dims,I(f),*map(d,g.spacing))
-    launch(c,'amr_graph',1,order,packed,a,I(n),I(g.ids.size))
+    launch(c,'amr_graph',1,order,packed,a,I(n),I(g.ids.size),P(c.static['subfaces']))
     csr = np.empty(1+26*n)
     c.read(a,0,csr,'amr_graph')
     ptr = csr[:n+1].astype(np.int32)
     pairs = csr[2*n+1:2*n+1+2*ptr[-1]].reshape(-1,2)
-    box,ids,links = np.empty((n,5)),np.empty(g.ids.shape),np.empty(1+30*n)
+    box,links = np.empty((n,5)),np.empty(1+30*n)
     c.read(cells,0,box,'amr_paint')
-    c.read(new,0,ids,'amr_paint')
     c.read(order,0,links,'amr_links')
     g.marks = chosen
-    g.ids = ids.astype(np.int32)
     g.cells,g.parent = box[:,:4].astype(int),box[:,4].astype(int)
+    g.ids = LeafIndex(g)
     c.static['amr_ids'],c.static['amr_next'] = c.static['amr_next'],c.static['amr_ids']
     c.amr_owner = weakref.ref(g.ids)
     from scipy.sparse import csr_matrix
     faces = links[1:1+5*int(links[0])].reshape(-1,5)
     incidence = csr_matrix((pairs[:,1].copy(),pairs[:,0].astype(np.int32),ptr),shape=(n,len(faces)))
     g.finish(None,faces,incidence)
+    c.owners['subfaces'] = weakref.ref(g.links)
     if 'pic_grid' in c.static:
         c.owners['pic_grid'] = weakref.ref(g.cells)
     return DeviceMap(g,c,old)

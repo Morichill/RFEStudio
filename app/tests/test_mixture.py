@@ -167,6 +167,6 @@ class MixtureTests(unittest.TestCase):
         cfg['series'].update(ions=True,mcc=True)
         for opt in (dict(species=MIX),dict(species=MIX*2,z_max=2,ppc=8),
                     dict(species=[['H',1,0,1]]),dict(excited_fraction=.5),
-                    dict(dense_pairs=True),dict(energy_projection=True),dict(face_ampere=True)):
+                    dict(dense_pairs=True),dict(energy_projection=True),dict(face_ampere=True,gauss_steps=2)):
             with self.assertRaises(ValueError):
                 pulsefilm.validate(dict(cfg,series=dict(cfg['series'],**opt)))

@@ -88,8 +88,13 @@ def estimate(kind,d,nbytes=0):
                             leaves = angular_limit(spatial, voxels)
                             series = controls.get('series',{})
                             if series.get('leaf_wave'):
+                                import neutral_gas
+                                points = sum(len(row['data']) for table in series.get('neutral_tables',[])
+                                             for row in table.values())
+                                ram += points*320+leaves*512
+                                disk += points*64+series['shots']*8192
                                 particles = series.get('ppc',8) if series.get('pic') else 0
-                                ram += leaves*(16384+particles*1024*(series.get('pic_slots',8) if series.get('mcc') and (series.get('impact_m2',0) or 'impact' in series.get('lxcat',{})) else 1)+series['shots']*2800)
+                                ram += leaves*(16384+particles*1024*(series.get('pic_slots',8) if series.get('mcc') and neutral_gas.births(series) else 1)+series['shots']*2800)
                                 if series.get('face_ampere'):
                                     # Sparse curl triplets, normal fields and remap projection.
                                     ram += leaves*(8192 if gpu else 32768+6144*2**spatial['angular'].get('depth',1))

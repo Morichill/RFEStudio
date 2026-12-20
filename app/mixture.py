@@ -26,8 +26,8 @@ def validate(s):
             raise ValueError('Для расширенной кинетики включите PIC.')
     if s.get('energy_projection') and not s.get('face_ampere'):
         raise ValueError('Для энергетической проекции включите гранный закон Ампера.')
-    if s.get('face_ampere') and (s.get('pml') or s.get('gauss_steps')):
-        raise ValueError('Для гранного закона Ампера задайте PML = 0 и 0 коррекций Гаусса.')
+    if s.get('face_ampere') and s.get('gauss_steps'):
+        raise ValueError('Для гранного закона Ампера задайте 0 коррекций Гаусса.')
     if s.get('dense_pairs') and not s.get('coulomb'):
         raise ValueError('Экранирование требует кулоновских пар.')
     for key,lo,hi in [('excited_fraction',0,1),('g_ratio',1e-6,1e6),('opal_eV',0,1e5)]:
@@ -90,15 +90,15 @@ def audit(w):
     side = escape-w.wall_in
     # Outgoing kinetic energy and heat must reach the receiver exactly once.
     unheated = 0. if w.opt.get('pic_heat') else capture+excite+gain
-    sinks = neutral+stage+routed+side+unheated-gain
+    sinks = neutral+stage+routed+side+unheated-gain+w.cr_J+w.pml_J
     # Work on particles is measured at Boris, independently of field kicks.
     exchange = work-bias+w.work-w.dust_work
-    numerical = (w.wave_loss+w.removed) if w.stokes else 0.
+    numerical = (w.wave_loss+w.removed-w.pml_J) if w.stokes else 0.
     physical = (w.start+w.initial_kinetic+bias+w.dust_work-w.energy()-kinetic
-                -sinks-w.wave_loss-w.removed+numerical)
+                -sinks-w.wave_loss-w.removed+numerical+w.pml_J)
     residual = physical+exchange+w.correction+w.projected-numerical
     scale = max(1e-200,w.start+w.initial_kinetic+abs(bias)+abs(exchange)+abs(w.correction)+abs(excite))
-    return dict(superelastic=int(super_count),boris_J=work,ionization_J=neutral+stage,
+    return dict(cr_J=w.cr_J,pml_J=w.pml_J,superelastic=int(super_count),boris_J=work,ionization_J=neutral+stage,
                 excitation_J=excite,capture_cx_J=capture,escape_J=escape,secondary_J=secondary,
                 blocked=int(blocked),bias_J=bias,initial_kinetic_J=w.initial_kinetic,
                 dust_J=w.dust_work,projected_J=w.projected,projected_abs_J=w.projected_abs,
@@ -116,7 +116,7 @@ def project(w):
     # Compensate only measured field/particle mismatch and discretization changes.
     # Do not use the energy residual itself, so the audit can detect missing channels.
     gap = p.ledger-w.origin
-    requested = w.wave_loss+w.removed-(gap[1]-gap[8]+w.work-w.dust_work)-w.projected
+    requested = w.wave_loss+w.removed-w.pml_J-(gap[1]-gap[8]+w.work-w.dust_work)-w.projected
     if requested==0. or abs(requested)<1e-15*p.ke:
         return
     if p.gpu:
