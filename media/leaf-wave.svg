@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="334" viewBox="0 0 1000 334" role="img" aria-labelledby="title desc">
+<title id="title">Проверки волнового решателя</title>
+<desc id="desc">Слева относительная ошибка по времени, справа влияние ширины PML и размера области на отклонение от эталона.</desc>
+<rect width="1000" height="334" rx="14" fill="#101e32"/>
+<g font-family="Arial, sans-serif" font-size="16" fill="#eef5ff">
+<path d="M480 28V306" stroke="#41526c"/>
+<text x="32" y="42" font-size="21" font-weight="bold">Уточнение по времени</text>
+<text x="512" y="42" font-size="21" font-weight="bold">Влияние границы</text>
+<g fill="#bdd1eb"><text x="32" y="71">Ошибка L₂ относительно 512 шагов, %</text>
+<text x="512" y="71">Позднее отклонение от эталона 30³, %</text></g>
+<text x="32" y="115">8 шагов</text><rect x="125" y="100" width="235.50239999999997" height="18" rx="2" fill="#60ccfa"/><text x="372.50239999999997" y="115">0,27384</text>
+<text x="32" y="158">16 шагов</text><rect x="125" y="143" width="54.6444" height="18" rx="2" fill="#60ccfa"/><text x="191.6444" y="158">0,06354</text>
+<text x="32" y="201">32 шагов</text><rect x="125" y="186" width="13.158" height="18" rx="2" fill="#60ccfa"/><text x="150.158" y="201">0,01530</text>
+<text x="32" y="244">64 шагов</text><rect x="125" y="229" width="3.1992000000000003" height="18" rx="2" fill="#60ccfa"/><text x="140.1992" y="244">0,00372</text>
+<text x="512" y="111">14³  ·  PML 0</text><rect x="638" y="97" width="200.304" height="16" rx="2" fill="#9db0ca"/><text x="850.304" y="111">0,468</text>
+<text x="512" y="145">14³  ·  PML 2</text><rect x="638" y="131" width="214" height="16" rx="2" fill="#ffbc76"/><text x="864" y="145">0,500</text>
+<text x="512" y="179">14³  ·  PML 4</text><rect x="638" y="165" width="251.236" height="16" rx="2" fill="#ffbc76"/><text x="901.236" y="179">0,587</text>
+<text x="512" y="213">18³  ·  PML 2</text><rect x="638" y="199" width="81.32000000000001" height="16" rx="2" fill="#5de0c6"/><text x="731.32" y="213">0,190</text>
+<text x="512" y="247">22³  ·  PML 4</text><rect x="638" y="233" width="34.668" height="16" rx="2" fill="#5de0c6"/><text x="684.668" y="247">0,081</text>
+<g fill="#bdd1eb" font-size="15"><text x="32" y="298">Последняя оценка порядка сходимости — 2,04</text>
+<text x="512" y="298">Бирюзовый — слои добавлены снаружи зоны 14³</text></g></g></svg>

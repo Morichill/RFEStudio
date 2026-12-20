@@ -6,6 +6,10 @@ const opts=[
  ['regrid_ns','Интервал AMR в паузе, нс',.01,1e-6,1e6],
  ['probe_Vm','Начальная волна Максвелла, В/м',0,0,1e7],
  ['em_steps','Подшаги поля за шаг газа',2,1,64,1],
+ ['pml','Толщина PML, базовых ячеек · 0 выкл.',1,0,64,1],
+ ['ppc','Электронов PIC на лист · чётное',8,2,64,2],
+ ['pic_K','Начальная T электронов PIC, К',300,0,1e6],
+ ['seed_ne','Начальная nₑ PIC, м⁻³ · 0 из факела',0,0,1e27],
  ['relax_ns','Релаксация тепла, нс',100,1e-4,1e12],
  ['bins','Размерных фракций',8,3,16,1],['tracers','Пробных частиц',24,0,128,1],
  ['screen_nm','Экранирование, нм · 0 без поля взвеси',1,0,1e6],
@@ -32,7 +36,11 @@ export function seriesInput(cfg,val,check){
  ${check('separate','Собственные скорости фракций · требуется обратное влияние',s?.separate)}
  ${check('em','Самосогласованные поля E и B · нужны скорости фракций и зарядка',s?.em)}
  ${check('maxwell','Максвелл — Друде 3D · динамические поля факела',s?.maxwell)}
- <small>Включите обратное влияние, отдельные скорости, зарядку и поля E и B. Вместо Пуассона рассчитывается периодическая волновая задача для тока взвеси и электронов. Пробная волна имеет длину расчётной области по z. Лазер задаётся отдельно огибающей.</small>
+ <small>Включите обратное влияние, отдельные скорости, зарядку и поля E и B. По умолчанию решается периодическая волновая задача для тока взвеси и электронов. Пробная волна имеет длину расчётной области по z. Лазер задаётся отдельно огибающей.</small>
+ ${check('leaf_wave','Максвелл на листьях AMR · открытые границы и PML',s?.leaf_wave)}
+ ${check('pic','Электроны PIC вместо тока Друде · только с AMR',s?.pic)}
+ <small>Для AMR включите динамику Максвелла. Начните с 10 фс, без паузы и остывания. Шаг ограничен скоростью света. PML занимает края внутри области. PIC использует неподвижный ионный фон, без столкновений и рождения новых электронов после инициализации.</small>
+ ${check('wall_diffusion','Диффузионное сопротивление у подложки · отдельные скорости',s?.wall_diffusion)}
  ${check('gpu_field','Пуассон в видеопамяти при выборе GPU',s?.gpu_field)}
  <div class="ls-params">${opts.map(([key,name,x,lo,hi,step])=>val('film-'+key,name,s?.[key]??x,lo,hi,step)).join('')}</div>
  <label>Множители мощности через пробел · пусто для одинаковых импульсов
@@ -45,7 +53,7 @@ export function readSeries(c,read){
  const s=c.series=Object.fromEntries(opts.map(([key])=>[key,read('film-'+key)]))
  s.continue_plume=$('ap-continue').checked
  s.feedback=$('ap-feedback').checked
- for(const key of ['burst','backheat','recycle','separate','em','gpu_field','coherent','maxwell'])s[key]=$('ap-'+key).checked
+ for(const key of ['burst','backheat','recycle','separate','em','gpu_field','coherent','maxwell','leaf_wave','pic','wall_diffusion'])s[key]=$('ap-'+key).checked
  if(s.coherent){
   for(const key of ['phase_deg','polar_deg']){
    const raw=$('ap-'+key).value.trim()
@@ -71,8 +79,10 @@ export function seriesSummary({series:s}){
  <p>R, T и A экрана усреднены по пучку. Графики и карты доступны в списках ниже. История мишени и плазмы относится к последнему импульсу.</p>
  ${burst?table(['По отдельности, мкДж','Интерференция, мкДж','На входе, мкДж'],[[
  fmt(s.records[0].isolated_uJ),fmt(s.records[0].interference_uJ),fmt(s.records[0].pulse_uJ)]]):''}
- ${s.records[0].maxwell?'<h3>Максвелл — Друде · поля факела</h3>'+table(['№','Энергия поля и тока, пДж','Нагрев, пДж','Невязка','Макс. шаг, рад'],
+ ${s.records[0].maxwell?'<h3>Максвелл · поля факела</h3>'+table(['№','Энергия поля и тока, пДж','Нагрев, пДж','Невязка','Макс. шаг, рад'],
  s.records.map(({maxwell:m},i)=>[i+1,fmt(m.final_J*1e12),fmt(m.heat_J*1e12),fmt(m.error),fmt(m.phase_step)]))+
+ (s.records[0].maxwell.cells?table(['№','Листья','Шаги','Убыль при переносе, пДж','Электроны PIC','Кинетическая энергия, пДж','Пересечения','Невязка заряда'],
+ s.records.map(({maxwell:m},i)=>[i+1,m.cells.length,m.steps,fmt(m.wave_loss_J*1e12),m.pic_count,fmt(m.kinetic_J*1e12),m.crossings,fmt(m.continuity)])):'')+
  '<button id="ap-fields-export" type="button">Поля 3D CSV</button>':''}
  <h3>Факел и взвесь</h3>
  ${table(['№','Газ до, пг','Газ после, пг','Взвесь до, пг','Взвесь после, пг','Поглощено газом, мкДж','Нагрев трением, пДж'],
@@ -139,8 +149,9 @@ export function seriesMaps({series:s,cloud:n}){
    s.rows.map((r,i)=>[...r,s.records[i].pulse_uJ,s.records[i].peak_field,s.records[i].hits,s.records[i].energy_error,
      ...['R','T','A'].map(k=>s.fdtd[i]?.[k]??''),...carry.map(k=>s.records[i][k])]))
  if(s.records[0].maxwell)$('ap-fields-export').onclick=()=>csv('fields-3d',
- ['window','ix','iy','iz','Ex_Vm','Ey_Vm','Ez_Vm','Bx_T','By_T','Bz_T','Jx_Am2','Jy_Am2','Jz_Am2','Sx_Wm2','Sy_Wm2','Sz_Wm2','rho_Cm3'],
+ ['window',...(s.records[0].maxwell.cells?['x_m','y_m','z_m','dx_m','dy_m','dz_m']:['ix','iy','iz']),'Ex_Vm','Ey_Vm','Ez_Vm','Bx_T','By_T','Bz_T','Jx_Am2','Jy_Am2','Jz_Am2','Sx_Wm2','Sy_Wm2','Sz_Wm2','rho_Cm3',...(s.records[0].maxwell.cells?['rho_pic_Cm3']:[])],
  s.records.flatMap(({maxwell:m},i)=>{
+  if(m.cells)return m.fields.map((v,j)=>[i+1,...m.cells[j],...v])
   const [,ny,nx]=m.shape
   return m.fields.map((v,j)=>[i+1,j%nx,Math.floor(j/nx)%ny,Math.floor(j/(nx*ny)),...v])
  }))
