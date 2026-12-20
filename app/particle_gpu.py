@@ -158,7 +158,13 @@ def pic_buffers(cfg):
     if not s.get('pic'):
         return topology
     if s.get('gas_photo'):
-        topology['photo_blocks'] = 4*((pairs+127)//128+1)
+        from photo_pairs import capacity as scan_capacity
+        topology['photo_blocks'] = scan_capacity(pairs)
+    if s.get('gas_local_te') or s.get('gas_eedf'):
+        edges = len(s.get('gas_eedf',[]))
+        topology['electron_fields'] = 8*leaves*(5+(2*(edges+1) if edges else 0))
+        if edges:
+            topology['electron_edges'] = 8*edges
     if s.get('gas_adaptive'):
         topology['line_ratio'] = 8*len(s['gas_lines'])
     if s.get('gas_lines') or s.get('gas_velocity'):
@@ -173,8 +179,8 @@ def pic_buffers(cfg):
                 topology['gas_shape'] = 8*L*4099
             if s.get('gas_prd'):
                 topology['gas_offsets'] = 8*L
-                topology['gas_hist0'] = topology['gas_hist1'] = 8*leaves*L*s.get('gas_nodes',17)*(6 if s.get('gas_angle') else 1)
-            topology['gas_bands'] = 8*L*s.get('gas_nodes',17)*(2+2*L)
+                topology['gas_hist0'] = topology['gas_hist1'] = 8*leaves*L*(s.get('gas_max_nodes') or s.get('gas_nodes',17))*(6 if s.get('gas_angle') else 1)
+            topology['gas_bands'] = 8*L*(s.get('gas_max_nodes') or s.get('gas_nodes',17))*(2+2*L)
         width = 5*len(s['neutral_gases'])+len(multifluid.layout(s)[0])
         topology.update(fluid_in=8*(5+leaves*width),fluid_out=8*leaves*width)
     if s.get('face_ampere'):

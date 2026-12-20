@@ -54,6 +54,8 @@ def gas_fields(f):
             rel = np.sqrt(8/np.pi*(P/r+pressure/q[:,0])+np.sum((v-u)**2,axis=1))
             flux += r/p.masses[m]*rel
         result.extend((temperature,flux))
+    if f.spectrum.electric is not None:
+        result.append(f.spectrum.electric)
     return np.column_stack(result)
 
 
@@ -62,7 +64,7 @@ def evaluate(spec,fields):
     col = 1+2*j.astype(int)
     sigma = np.sqrt(base+thermal*fields[:,col])
     coll = impact*fields[:,col+1]
-    electric = stark*fields[:,:1]
+    electric = fields[:,-len(j):] if spec.electric is not None else stark*fields[:,:1]
     gamma = natural+coll+electric
     bounds = np.column_stack((sigma.min(0),sigma.max(0),gamma.min(0),gamma.max(0),
                               coll.max(0),electric.max(0)))
@@ -77,20 +79,22 @@ def device(spec,card,g,fields,result):
     data = P(card.static['line_fields'])
     # The third scratch buffer is reused for the angular normalisation afterwards.
     gas = P(card.scratch[2])
+    if fields.nbytes>card.sizes[2]:
+        raise ValueError('Недостаточно места для локальных ширин.')
     card.upload(gas,fields,'line_local')
-    launch(card,'line_local',n*L,param,gas,data,I(fields.shape[1]),I(L))
+    launch(card,'line_local',n*L,param,gas,data,I(fields.shape[1]),I(L),I(int(spec.electric is not None)))
     launch(card,'line_bounds',L,data,result,I(n),I(L))
     return table,data
 
 
 KERNELS = r"""
 __kernel void line_local(__global const double *constants,__global const double *gas,
-                         __global double *dst,int width,int L){
+                         __global double *dst,int width,int L,int resolved){
     int i=get_global_id(0);
     __global const double *p=constants+7*(i%L);
     __global const double *q=gas+width*(i/L);
     int j=1+2*(int)p[0];
-    double sigma=sqrt(p[1]+p[2]*q[j]),coll=p[4]*q[j+1],electric=p[5]*q[0];
+    double sigma=sqrt(p[1]+p[2]*q[j]),coll=p[4]*q[j+1],electric=resolved?q[width-L+i%L]:p[5]*q[0];
     double gamma=p[3]+coll+electric;
     dst[6*i]=p[6]/hypot(sigma,gamma);
     dst[6*i+1]=gamma/(sigma+gamma);

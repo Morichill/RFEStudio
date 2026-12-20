@@ -197,6 +197,8 @@ class Fluids:
     def restart(self):
         if self.spectrum:
             self.spectrum.restart()
+        from electron_spectra import Diagnostics
+        self.electron_diag = Diagnostics(self.p.s)
         self.captured = np.zeros(len(self.capture_levels))
         self.binding = self.continuum = 0.
         self.continuum_heat = np.zeros((len(self.capture_levels),len(self.q)))
@@ -288,6 +290,9 @@ class Fluids:
     def advance(self,dt,progress,card=None):
         g = self.p.grid
         self.card,self.progress = card,progress
+        local_te = self.electron_diag.observe(self.p)
+        self.electron_diag.step += 1
+        self.electron_diag.time += dt
         time = dt
         for step in range(65536):
             if step%16==0 and progress:
@@ -353,7 +358,7 @@ class Fluids:
         if self.spectrum and (source.any() or self.spectrum.lifetime or self.spectrum.local):
             from local_lines import gas_fields
             from spectral_window import update_stark
-            update_stark(self.spectrum,self.p)
+            update_stark(self.spectrum,self.p,local_te)
             kappa = np.column_stack([b[:,20+l]/g.volume*opacity[i] for i,(_,l,*_) in enumerate(self.edges)])
             velocity = [q[:,1:4]/q[:,:1] for q in self.q]
             received,thermal,escaped = self.spectrum.solve(g,source,kappa,card,progress,
@@ -490,7 +495,7 @@ class Fluids:
             components.append(dict(gas=j+1,atoms=g.volume@n,mass_kg=g.volume@q[:,0],
                 levels_cm=[self.levels[i][1] for i in ids],populations=(g.volume@q[:,5:]).tolist(),
                 fields=np.column_stack((n,v,p/(n*k),p)).tolist()))
-        return dict(self.budget(),continuum_heat_J=self.continuum_heat.tolist(),
+        return dict(self.budget(),electrons=self.electron_diag.summary(self.p),continuum_heat_J=self.continuum_heat.tolist(),
                     photo_edges_eV=self.photo_edges.tolist(),
                     photo_hist=self.photo_hist.tolist() if self.photo_edges.size else [],
                     photo_counts=self.photo_counts.tolist(),photo_energy_J=self.photo_energy.tolist(),

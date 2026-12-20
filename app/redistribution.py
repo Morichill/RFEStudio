@@ -111,6 +111,10 @@ class Spectrum:
             self.rates = np.array([(u,sum(r[6] for r in edges if r[2]==u)) for _,_,u,*_ in edges],float)
         self.adaptive = s.get('gas_adaptive',False)
         self.stark = spectral_window.tables(s.get('gas_stark',[]))
+        self.isolation = spectral_window.isolation(s.get('gas_stark',[]))
+        self.electric = None
+        self.minimum = self.nodes
+        self.maximum = s.get('gas_max_nodes',0)
         self.te = s.get('gas_te_K',0.)
         self.local = s.get('gas_local',False)
         if self.local:
@@ -130,6 +134,9 @@ class Spectrum:
         self.memory_steps = 0
         self.expansions = np.zeros(len(self.centres),dtype=int)
         self.clamped = np.zeros_like(self.expansions)
+        self.max_ratio = np.zeros(len(self.centres))
+        self.violations = np.zeros_like(self.expansions)
+        self.resizes = self.limited = 0
         self.temperatures = [np.inf,0.]
         self.escaped = np.zeros(len(self.bands))
         self.transfer = np.zeros((len(self.centres),)*2)
@@ -140,6 +147,9 @@ class Spectrum:
         return dict(transfer=self.transfer.tolist(),heat_J=self.heat.tolist(),
                     spectrum=np.column_stack((self.bands[:,0],self.escaped)).tolist(),
                     nodes=self.nodes,widths_cm=self.widths,memory_remaps=self.remaps,
+                    node_changes=self.resizes,node_limit_steps=self.limited,
+                    isolation=[dict(line=i+1,max_ratio=self.max_ratio[i],violations=int(self.violations[i]))
+                               for i in self.isolation],
                     expansions=self.expansions.tolist() if self.adaptive else [],
                     stark_clamped=self.clamped.tolist() if self.stark else [],
                     electron_K=self.temperatures if np.isfinite(self.temperatures[0]) else [],
@@ -158,11 +168,6 @@ class Spectrum:
         self.decor = np.exp(-dt/self.lifetime) if self.lifetime else 1.
         if self.lifetime and self.previous is not None:
             self.memory_steps += 1
-        output = np.zeros(3*g.n*L+L*L+L+6+6*L+len(self.bands))
-        values = output[:3*g.n*L].reshape(g.n,3,L)
-        received,thermal = values[:,0],values[:,1]
-        matrix = output[3*g.n*L:3*g.n*L+L*L].reshape(L,L)
-        out = output[-len(self.bands):]
         variable = self.doppler or self.local
         dynamic = bool(variable or self.prd)
         if self.local and not self.grid_ready:
@@ -178,6 +183,11 @@ class Spectrum:
             self.grid_ready = True
         if self.adaptive:
             spectral_window.adjust(self,g,card,fields,velocity)
+        output = np.zeros(3*g.n*L+L*L+L+6+6*L+len(self.bands))
+        values = output[:3*g.n*L].reshape(g.n,3,L)
+        received,thermal = values[:,0],values[:,1]
+        matrix = output[3*g.n*L:3*g.n*L+L*L].reshape(L,L)
+        out = output[-len(self.bands):]
         if self.local and not card:
             self.ratio,self.mix,bounds = local_lines.evaluate(self,fields)
         if dynamic:

@@ -1,0 +1,122 @@
+"""Drift-free PIC temperature and sampled laboratory energy distributions."""
+import numpy as np
+from scipy.constants import e,k,m_e
+
+KERNELS = r"""
+__kernel void electron_mean(__global const double *D,__global const double *G,
+                            __global double *out){
+    __global const double *p=D+16*get_global_id(0);
+    if(!p[6])return;
+    __global double *a=out+5*cell_of(G,vload3(0,p));
+    accumulate(a,p[15]);
+    for(int d=0;d<3;d++)accumulate(a+1+d,p[15]*p[3+d]);
+}
+__kernel void electron_variance(__global const double *D,__global const double *G,
+    __global double *out,int n,__global const double *edges,int bins,double factor){
+    __global const double *p=D+16*get_global_id(0);
+    if(!p[6])return;
+    int i=cell_of(G,vload3(0,p));
+    __global double *a=out+5*i;
+    double3 v=vload3(1,p),dv=v-vload3(0,a+1)/a[0];
+    accumulate(a+4,p[15]*dot(dv,dv));
+    if(!bins)return;
+    double energy=factor*dot(v,v);
+    int b=0;
+    while(b+1<bins && energy>=edges[b])b++;
+    __global double *h=out+5*n+2*(i*bins+b);
+    accumulate(h,p[15]);
+    accumulate(h+1,p[15]*energy);
+}
+"""
+
+
+def validate(s):
+    edges = s.get('gas_eedf',[])
+    interval = s.get('gas_sample',1)
+    local = s.get('gas_local_te',False)
+    cap = s.get('gas_max_nodes',0)
+    if (type(local)!=bool or local and s.get('gas_te_K')
+            or type(interval)!=int or not 1<=interval<=10**9
+            or not isinstance(edges,list) or len(edges)>32
+            or any(type(x) not in (int,float) or not 0<x<=1.e9 for x in edges)
+            or any(b<=a for a,b in zip(edges,edges[1:]))
+            or (edges or local) and not (s.get('gas_lines') or s.get('gas_velocity'))):
+        raise ValueError('Для диагностики PIC нужны газ, от 1 до 32 растущих границ в эВ или локальная Tₑ без фиксированной температуры.')
+    if type(cap)!=int or cap and (cap not in (17,33,65) or type(s.get('gas_nodes',17))!=int or cap<=s.get('gas_nodes',17) or not s.get('gas_adaptive')):
+        raise ValueError('Для автоузлов включите адаптивные окна и выберите предел выше начального числа узлов.')
+
+
+def sample(p,edges):
+    n = p.grid.n
+    bins = len(edges)+1 if len(edges) else 0
+    data = np.zeros(n*(5+2*bins))
+    moments = data[:5*n].reshape(n,5)
+    hist = data[5*n:].reshape(n,bins,2)
+    if p.gpu:
+        from kinetic_gpu import P,I,ct,geometry,launch
+        card = p.gpu
+        dst = P(card.static['electron_fields'])
+        D,G = P(card.static['pic_pairs']),geometry(p)
+        bounds = card.resident('electron_edges',edges,lambda:edges) if bins else dst
+        launch(card,'gas_zero',data.size,dst)
+        launch(card,'electron_mean',len(p.data),D,G,dst)
+        launch(card,'electron_variance',len(p.data),D,G,dst,I(n),bounds,I(bins),ct.c_double(.5*m_e/e))
+        card.read(dst,0,data,'electron_variance')
+    else:
+        from electron_pic import locate
+        a = p.data[p.data[:,6]>0]
+        cell = locate(p.grid,a[:,:3])
+        v,w = a[:,3:6],a[:,15]
+        moments[:,0] = np.bincount(cell,w,minlength=n)
+        for d in range(3):
+            moments[:,1+d] = np.bincount(cell,w*v[:,d],minlength=n)
+        dv = v-moments[cell,1:4]/moments[cell,:1]
+        moments[:,4] = np.bincount(cell,w*np.sum(dv*dv,axis=1),minlength=n)
+        if bins:
+            energy = (.5*m_e/e)*np.sum(v*v,axis=1)
+            idx = np.searchsorted(edges,energy,side='right')
+            np.add.at(hist[:,:,0],(cell,idx),w)
+            np.add.at(hist[:,:,1],(cell,idx),w*energy)
+    if not np.isfinite(data).all():
+        raise ArithmeticError('Недопустимый момент распределения электронов.')
+    moments[:,4] *= m_e/(3*k)
+    np.divide(moments[:,1:],moments[:,:1],out=moments[:,1:],where=moments[:,:1]>0)
+    hist[:,:,1] *= e
+    return moments,hist
+
+
+class Diagnostics:
+    def __init__(self,s):
+        self.edges = np.array(s.get('gas_eedf',[]),float)
+        self.interval = s.get('gas_sample',1)
+        self.local = s.get('gas_local_te',False)
+        self.time = self.step = 0
+        self.frames = []
+
+    def observe(self,p,final=False):
+        if not (self.local or self.edges.size):
+            return
+        save = final or self.step%self.interval==0
+        if not save and not self.local:
+            return
+        moments,hist = sample(p,self.edges if save else ())
+        if save:
+            g = p.grid
+            size = g.cells[:,3,None]*g.spacing/g.factor
+            centre = g.cells[:,:3]*g.spacing/g.factor+.5*size
+            cells = np.column_stack((centre,size,moments,hist.reshape(g.n,-1)))
+            frame = dict(step=self.step,time_s=self.time,cells=cells.tolist(),bins=hist.sum(0).tolist())
+            if self.frames and self.frames[-1]['step']==self.step:
+                self.frames[-1] = frame
+            else:
+                self.frames.append(frame)
+            # Retain the initial state plus the three most recent samples.
+            if len(self.frames)>4:
+                self.frames.pop(1)
+        return moments[:,4] if self.local else None
+
+    def summary(self,p):
+        if not self.local and not self.edges.size:
+            return {}
+        self.observe(p,True)
+        return dict(edges_eV=self.edges.tolist(),frames=list(self.frames))

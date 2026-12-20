@@ -90,8 +90,8 @@ def coupled(adapter,kinetic=False):
     if kinetic==6:
         cfg['series']['neutral_gases'][1][3] = 3.
         cfg['series'].update(gas_auto=True,gas_memory_ns=.1,gas_local=True,
-            gas_adaptive=True,gas_photo_edges=[.1,.5,1.],
-            gas_stark=[[1,1.e16,12500.,1.3e5,.01],[1,1.e16,12500.,1.6e5,400.],[1,1.e16,12500.,2.e5,.01]],
+            gas_adaptive=True,gas_max_nodes=33,gas_local_te=True,gas_eedf=[.5,1.5,5.,20.],gas_sample=3,gas_photo_edges=[.1,.5,1.],
+            gas_stark=[[1,1.e16,12500.,1.3e5,.01,1.e16],[1,1.e16,12500.,1.6e5,400.,1.e16],[1,1.e16,12500.,2.e5,.01,1.e16]],
             gas_broadening=[[2.e-19,0.]]+[[2.e-19,.001]]*3,gas_photo=[[0.,1.e-20],[0.,1.e-20],[0.,0.]],gas_angle=.55,gas_continuum=[[1.e-20,2.e-20],[0.,0.],[3.e-20,0.]],gas_doppler=True,gas_prd=.6,gas_gamma=[.01,200.,150.,80.],
             gas_cascade=[[1,12000,.4],[1,8000,.2],[2,15000,.6]],gas_widths=[.1,650.,700.,450.],gas_nodes=9,gas_motion=True,alpha_m3s=1.e-8,gas_feedback=True,gas_opacity=[1.e-20,1.e-19,2.e-20,3.e-19],gas_velocity=[[300.,0.,0.],[-100.,0.,20.]],
             gas_lines=[[1,0,8000,1,3,1.e8,200],[1,0,12000,1,5,2.e8,250],
@@ -142,14 +142,18 @@ def coupled(adapter,kinetic=False):
             assert sum(a['cascade_atoms'])>0 and 0<a['free_bound_J']<a['capture_binding_J']
             print('AMR transfers',a['redistribution']['memory_remaps'],b['redistribution']['memory_remaps'],'continuum',a['continuum_heat_J'])
             print('adaptive',a['redistribution']['expansions'],a['redistribution']['electron_K'],a['photo_hist'])
-            assert max(a['redistribution']['expansions'])>1
+            assert a['redistribution']['node_changes']>0
+            assert len(a['electrons']['frames'])>1
+            for x,y in zip(a['electrons']['frames'],b['electrons']['frames'],strict=True):
+                np.testing.assert_allclose(x['bins'],y['bins'],rtol=1.e-7,atol=1.e-27)
+                np.testing.assert_allclose(x['cells'],y['cells'],rtol=1.e-7,atol=1.e-8)
             assert np.count_nonzero(np.array(a['photo_hist'])[:,:,0])>=2
             assert np.sum(a['photo_counts'])>0
             assert np.sum(a['continuum_heat_J'])>0
             assert a['redistribution']['memory_remaps']==b['redistribution']['memory_remaps']>0
             print('Coherent photons',a['redistribution']['coherent_photons'])
             assert sum(a['redistribution']['coherent_photons'])>0
-            for key in ('transfer','heat_J','spectrum','coherent_photons','directional_escape','widths_cm','local_widths_cm','memory_steps','expansions','electron_K','stark_clamped'):
+            for key in ('transfer','heat_J','spectrum','coherent_photons','directional_escape','widths_cm','local_widths_cm','memory_steps','expansions','nodes','node_changes','node_limit_steps','electron_K','stark_clamped'):
                 np.testing.assert_allclose(a['redistribution'][key],b['redistribution'][key],rtol=1.e-7,atol=1.e-32)
             for key in ('photo_hist','photo_counts','photo_energy_J','photo_excess_J','continuum_heat_J','continuum_emitted_J','cascade_atoms','free_bound_J','capture_binding_J','events','ionized','returned','reabsorbed','impulse_Ns'):
                 np.testing.assert_allclose(a[key],b[key],rtol=1.e-8,atol=1.e-32)
@@ -202,10 +206,28 @@ def adaptive(adapter):
         card.close()
 
 
+def check_scan(card):
+    from photo_pairs import scan,capacity
+    from particle_gpu import P
+    ptr = P(card.scratch[0])
+    rng = np.random.default_rng(42)
+    for n in (1,63,64,65,129,4096,4097,16387):
+        counts = rng.integers(0,129,n,dtype=np.int32)
+        assert capacity(n*128)<=card.sizes[0]
+        card.upload(ptr,counts,'photo_scan')
+        total = scan(card,ptr,n)
+        result = np.empty(total+1,dtype=np.int32)
+        card.read(ptr,0,result,'photo_scan')
+        np.testing.assert_array_equal(result[:n],np.cumsum(counts)-counts)
+        assert result[total]==counts.sum() and result.nbytes==capacity(128*n)
+    print('GPU exclusive scan OK through',n,'blocks')
+
+
 def benchmark(adapter):
     from particle_gpu import GPU
-    card = GPU(adapter,125,extended=True,spatial=True,angular=True)
+    card = GPU(adapter,125,extended=True,spatial=True,angular=True,pic=dict(pic_pairs=128))
     try:
+        check_scan(card)
         for depth in (1,2,3):
             g = Octree((5,)*3,(2.e-6,1.e-6,3.e-6),dict(depth=depth,parents=40,threshold=.2),4)
             f = g.factor

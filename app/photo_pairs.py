@@ -10,19 +10,43 @@ __kernel void photo_count(__global const double *D,__global int *block,int first
         if(!D[16*i+6]&&!D[16*i+14])n++;
     block[b]=n;
 }
-__kernel void photo_scan(__global int *block,int n){
-    int total=0;
-    for(int b=0;b<n;b++){
-        int next=total+block[b];
-        block[b]=total;
-        total=next;
+// Exclusive Blelloch scan of 64 values per group, then recurse on group sums.
+__kernel void photo_scan(__global int *block,int base,int n){
+    __local int v[64];
+    int lane=get_local_id(0),start=64*get_group_id(0),i=start+2*lane;
+    v[2*lane]=i<n?block[base+i]:0;
+    v[2*lane+1]=i+1<n?block[base+i+1]:0;
+    for(int d=1;d<64;d*=2){
+        barrier(CLK_LOCAL_MEM_FENCE);
+        int j=(lane+1)*2*d-1;
+        if(j<64)v[j]+=v[j-d];
     }
-    block[n]=total;
+    barrier(CLK_LOCAL_MEM_FENCE);
+    if(!lane){
+        block[base+n+get_group_id(0)]=v[63];
+        v[63]=0;
+    }
+    for(int d=32;d;d/=2){
+        barrier(CLK_LOCAL_MEM_FENCE);
+        int j=(lane+1)*2*d-1;
+        if(j<64){
+            int t=v[j-d];
+            v[j-d]=v[j];
+            v[j]+=t;
+        }
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    if(i<n)block[base+i]=v[2*lane];
+    if(i+1<n)block[base+i+1]=v[2*lane+1];
+}
+__kernel void photo_add(__global int *block,int base,int n){
+    int i=get_global_id(0);
+    block[base+i]+=block[base+n+i/64];
 }
 __kernel void pic_photo(__global double *D,__global double *cfg,__global const double *packet,
-                        __global const int *block,int first,int size,int count){
+                        __global const int *block,int first,int size,int count,int total){
     int b=get_global_id(0),start=first+128*b,j=block[b];
-    if(block[get_global_size(0)]<count||j>=count||j==block[b+1])return;
+    if(block[total]<count||j>=count||(b+1<get_global_size(0)&&j==block[b+1]))return;
     for(int i=start;i<min(size,start+128)&&j<count;i++){
         __global double *p=D+16*i;
         if(p[6]||p[14])continue;
@@ -40,6 +64,37 @@ __kernel void pic_photo(__global double *D,__global double *cfg,__global const d
 
 }
 """
+
+
+def levels(n):
+    base = 0
+    while n:
+        groups = (n+63)//64
+        yield base,n,groups
+        if groups==1:
+            break
+        base += n
+        n = groups
+
+
+def capacity(pairs):
+    return 4*(1+sum(n for _,n,_ in levels((pairs+127)//128)))
+
+
+def scan(card,offsets,blocks):
+    from particle_gpu import I,S,check
+    from kinetic_gpu import launch,ct
+    stages = list(levels(blocks))
+    fn = card.kernels['photo_scan']
+    for base,n,groups in stages:
+        for index,arg in enumerate((offsets,I(base),I(n))):
+            check(card.cl.clSetKernelArg(fn,index,ct.sizeof(arg),ct.byref(arg)),'photo_scan')
+        check(card.cl.clEnqueueNDRangeKernel(card.queue,fn,1,None,ct.byref(S(32*groups)),
+                                             ct.byref(S(32)),0,None,None),'photo_scan')
+    total = base+n
+    for base,n,_ in reversed(stages[:-1]):
+        launch(card,'photo_add',n,offsets,I(base),I(n))
+    return total
 
 
 def insert(p,j,cell,weight,ve,vi):
@@ -62,11 +117,11 @@ def insert(p,j,cell,weight,ve,vi):
         card.upload(packet,data,'pic_photo')
         pairs = P(card.static['pic_pairs'])
         launch(card,'photo_count',blocks,pairs,offsets,I(p.n),I(len(p.data)))
-        launch(card,'photo_scan',1,offsets,I(blocks))
+        total = scan(card,offsets,blocks)
         launch(card,'pic_photo',blocks,pairs,P(card.static['pic_args']),
-               packet,offsets,I(p.n),I(len(p.data)),I(len(cell)))
+               packet,offsets,I(p.n),I(len(p.data)),I(len(cell)),I(total))
         available = np.empty(1,dtype=np.int32)
-        card.read(offsets,4*blocks,available,'pic_photo')
+        card.read(offsets,4*total,available,'pic_photo')
         if available[0]<len(cell):
             raise ValueError(fail)
     else:
