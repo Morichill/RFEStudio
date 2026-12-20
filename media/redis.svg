@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="478" viewBox="0 0 960 478" role="img" aria-labelledby="title desc">
+<title id="title">Какая линия поглотила фотон?</title>
+<desc id="desc">Два газа, три импульса. Из 316173 фотонов 48724 поглощены другими линиями. По строкам идут источники, по столбцам поглотители.</desc>
+<rect width="960" height="478" rx="18" fill="#0d2035"/>
+<g font-family="Segoe UI,Arial,sans-serif" fill="#f5faff">
+<text x="32" y="46" font-size="26" font-weight="bold">Куда попадают фотоны четырёх линий</text>
+<text x="32" y="78" font-size="16" fill="#b8cbe2">Строка — источник, столбец — поглотитель. Подписи указывают газ и волновое число в см⁻¹.</text>
+<text x="215" y="128" font-size="16" text-anchor="middle">A · 8 000</text><text x="32" y="178" font-size="17">A · 8 000</text>
+<rect x="161" y="143" width="108" height="57" rx="7" fill="#3981de" opacity="1.000"/><text x="215" y="178" text-anchor="middle" font-size="18" font-weight="600">129 149</text>
+<rect x="275" y="143" width="108" height="57" rx="7" fill="#0c9389" opacity="0.216"/><text x="329" y="178" text-anchor="middle" font-size="18" font-weight="600">17</text>
+<rect x="389" y="143" width="108" height="57" rx="7" fill="#0c9389" opacity="0.700"/><text x="443" y="178" text-anchor="middle" font-size="18" font-weight="600">35 181</text>
+<rect x="503" y="143" width="108" height="57" rx="7" fill="#0c9389" opacity="0.281"/><text x="557" y="178" text-anchor="middle" font-size="18" font-weight="600">323</text>
+<text x="329" y="128" font-size="16" text-anchor="middle">A · 12 000</text><text x="32" y="241" font-size="17">A · 12 000</text>
+<rect x="161" y="206" width="108" height="57" rx="7" fill="#0c9389" opacity="0.180"/><text x="215" y="241" text-anchor="middle" font-size="18" font-weight="600">&lt; 1</text>
+<rect x="275" y="206" width="108" height="57" rx="7" fill="#3981de" opacity="0.206"/><text x="329" y="241" text-anchor="middle" font-size="18" font-weight="600">7</text>
+<rect x="389" y="206" width="108" height="57" rx="7" fill="#0c9389" opacity="0.190"/><text x="443" y="241" text-anchor="middle" font-size="18" font-weight="600">&lt; 1</text>
+<rect x="503" y="206" width="108" height="57" rx="7" fill="#0c9389" opacity="0.180"/><text x="557" y="241" text-anchor="middle" font-size="18" font-weight="600">&lt; 1</text>
+<text x="443" y="128" font-size="16" text-anchor="middle">B · 10 000</text><text x="32" y="304" font-size="17">B · 10 000</text>
+<rect x="161" y="269" width="108" height="57" rx="7" fill="#0c9389" opacity="0.387"/><text x="215" y="304" text-anchor="middle" font-size="18" font-weight="600">2 522</text>
+<rect x="275" y="269" width="108" height="57" rx="7" fill="#0c9389" opacity="0.523"/><text x="329" y="304" text-anchor="middle" font-size="18" font-weight="600">10 681</text>
+<rect x="389" y="269" width="108" height="57" rx="7" fill="#3981de" opacity="0.778"/><text x="443" y="304" text-anchor="middle" font-size="18" font-weight="600">52 465</text>
+<rect x="503" y="269" width="108" height="57" rx="7" fill="#0c9389" opacity="0.181"/><text x="557" y="304" text-anchor="middle" font-size="18" font-weight="600">&lt; 1</text>
+<text x="557" y="128" font-size="16" text-anchor="middle">B · 5 000</text><text x="32" y="367" font-size="17">B · 5 000</text>
+<rect x="161" y="332" width="108" height="57" rx="7" fill="#0c9389" opacity="0.181"/><text x="215" y="367" text-anchor="middle" font-size="18" font-weight="600">&lt; 1</text>
+<rect x="275" y="332" width="108" height="57" rx="7" fill="#0c9389" opacity="0.180"/><text x="329" y="367" text-anchor="middle" font-size="18" font-weight="600">&lt; 1</text>
+<rect x="389" y="332" width="108" height="57" rx="7" fill="#0c9389" opacity="0.180"/><text x="443" y="367" text-anchor="middle" font-size="18" font-weight="600">&lt; 1</text>
+<rect x="503" y="332" width="108" height="57" rx="7" fill="#3981de" opacity="0.192"/><text x="557" y="367" text-anchor="middle" font-size="18" font-weight="600">1</text>
+<text x="680" y="174" font-size="32" font-weight="bold" fill="#86bcff">181 622</text><text x="680" y="201" font-size="18">в свою линию</text>
+<text x="680" y="260" font-size="32" font-weight="bold" fill="#5eead4">48 724</text><text x="680" y="287" font-size="18">в другие линии</text>
+<text x="680" y="346" font-size="32" font-weight="bold" fill="#f5faff">85 827</text><text x="680" y="373" font-size="18">вышли из газа</text>
+<path d="M32 412H928" stroke="#345067"/><text x="32" y="447" font-size="16" fill="#b8cbe2">Три перекрывающихся импульса · 9 узлов на профиль · синтетические параметры · числа округлены</text></g></svg>
