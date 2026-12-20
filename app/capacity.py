@@ -93,6 +93,12 @@ def estimate(kind,d,nbytes=0):
                             if series.get('leaf_wave'):
                                 import neutral_gas,multifluid
                                 if series.get("gas_lines") or series.get("gas_velocity"):
+                                    if series.get('gas_widths'):
+                                        L = len(series['gas_widths'])
+                                        bands = L*series.get('gas_nodes',17)
+                                        results = 160*series['shots']*(bands+L*L)
+                                        ram += leaves*L*256+bands*(L+1)*128+results
+                                        disk += results
                                     if series.get('gas_opacity'):
                                         ram += 128*voxels*8**spatial['angular'].get('depth',1)
                                         disk += 128*len(series['gas_opacity'])*series['shots']

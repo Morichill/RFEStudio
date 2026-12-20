@@ -12,7 +12,7 @@ def validate(s,cfg):
         raise ValueError('Проверьте нейтральную смесь и номер перехода.')
     if not all(isinstance(s.get(key,[]),list) for key in ('gas_velocity','gas_lines')):
         raise ValueError('Проверьте формат таблиц нейтралов.')
-    if not rows and (s.get('gas_velocity') or s.get('gas_lines') or s.get('gas_feedback') or s.get('gas_opacity')):
+    if not rows and (s.get('gas_velocity') or s.get('gas_lines') or s.get('gas_feedback') or s.get('gas_opacity') or s.get('gas_motion') or s.get('gas_widths')):
         raise ValueError('Сначала задайте состав нейтралов.')
     if not rows and not tables and not line:
         return
@@ -96,10 +96,30 @@ def finish(w,gas):
         gas.state()
 
 
-def sample(p,idx,cell,energy,speed,h,rand,active):
+def targets(p,cell,rand,offset):
+    # Maxwell velocity in a drifting local bath. One proposal per species and step.
+    velocities = []
+    for j in range(len(p.targets)):
+        data = p.fluids.pool(j)[cell,6:10]
+        mean = data[:,:3]
+        deviation = np.sqrt(np.maximum(0.,data[:,3]-(mean*mean).sum(axis=1))/3.)
+        base = offset+4*j
+        r = np.sqrt(-2*np.log(rand(base)))
+        phi = 2*np.pi*rand(base+1)
+        z = np.sqrt(-2*np.log(rand(base+2)))*np.cos(2*np.pi*rand(base+3))
+        velocities.append(mean+deviation[:,None]*np.column_stack((r*np.cos(phi),r*np.sin(phi),z)))
+    return velocities
+
+
+def sample(p,idx,cell,energy,speed,h,rand,active,atoms=None):
     # Competing Poisson processes. No sequential bias from the order of gases.
     rates = []
     for j,(offset,n,f,ratio,*_) in enumerate(p.targets):
+        if atoms:
+            from scipy.constants import m_e
+            rel = p.data[idx,3:6]-atoms[j]
+            speed = np.linalg.norm(rel,axis=1)
+            energy = .5*m_e*speed**2
         xs = p.xs[int(offset):]
         gap = xs[6]*e
         if p.fluids:
@@ -120,9 +140,10 @@ def sample(p,idx,cell,energy,speed,h,rand,active):
                     up += (energy>delta)*p.bath[cell,20+l]*forward*scale
                     down += p.bath[cell,20+u]*reverse*scale
         ground = p.bath[cell,20+p.fluids.indices[j][0]]/p.grid.volume[cell] if p.feedback and p.edges else n
-        rates.append((ion*ground,up,down,el*n,gap,xs[10]*e))
+        factor = speed if atoms else 1.
+        rates.append((ion*ground*factor,up*factor,down*factor,el*n*factor,gap,xs[10]*e))
     total = sum(a+b+d+t for a,b,d,t,_,_ in rates)
-    hit = active&(rand(1)<-np.expm1(-h*total*speed))
+    hit = active&(rand(1)<-np.expm1(-h*total*(1. if atoms else speed)))
     draw = rand(2)*total
     kind = np.zeros(len(idx),int)
     event = np.zeros(len(idx),int)
@@ -136,6 +157,11 @@ def sample(p,idx,cell,energy,speed,h,rand,active):
         ticket[choose] = (draw-ion-np.where(event==3,up,0.))[choose]
         hit &= ~choose
         draw -= ion+up+down+el
+    if atoms:
+        rel = p.data[idx,3:6]-np.asarray(atoms)[kind,np.arange(len(idx))]
+        speed = np.linalg.norm(rel,axis=1)
+        energy = .5*m_e*speed**2
+        ticket /= np.maximum(speed,1.e-100)
     linked = (kind==0)&(event>=2)&(event<=3)&bool(p.line)
     # Reserve only the population present at the beginning of this gas interval.
     for row in np.flatnonzero(linked):
@@ -176,41 +202,45 @@ def sample(p,idx,cell,energy,speed,h,rand,active):
 
 
 def heavy(p,ids,h,rand):
-    """Ion projectile in a cold bath. Isotropic scattering in the COM frame."""
+    """Ion projectile with isotropic scattering in the COM frame."""
     from electron_pic import locate
     a = p.data
     cell = locate(p.grid,a[ids,8:11])
     v = a[ids,11:14].copy()
     speed = np.linalg.norm(v,axis=1)
     mi = p.mi[ids]
+    atoms = targets(p,cell,rand,60) if p.moving else None
     rates = []
+    charge = np.zeros_like(speed)
     for j,(_,n,_,_,cx,elastic,inelastic,gap) in enumerate(p.targets):
         if p.fluids:
             n = p.bath[cell,16+j]
         mu = mi*p.masses[j]/(mi+p.masses[j])
-        rates.append((n*elastic,n*inelastic*(.5*mu*speed**2>gap),gap,mu))
-    charge = sum((p.bath[cell,16+j] if p.fluids else row[1])*row[4]*((p.kind[ids]==j) if p.s.get('neutral_gases') else 1.)
-                 for j,row in enumerate(p.targets))
-    total = charge+sum(el+ine for el,ine,_,_ in rates)
+        rel = np.linalg.norm(v-atoms[j],axis=1) if atoms else speed
+        factor = rel if atoms else 1.
+        rates.append((n*elastic*factor,n*inelastic*(.5*mu*rel**2>gap)*factor,gap,mu,rel))
+        charge += n*cx*factor*((p.kind[ids]==j) if p.s.get('neutral_gases') else 1.)
+    total = charge+sum(el+ine for el,ine,_,_,_ in rates)
     draw = rand(35)*total
-    hit = rand(5)<-np.expm1(-h*total*speed)
+    hit = rand(5)<-np.expm1(-h*total*(1. if atoms else speed))
     cx = hit&(draw<charge)
     recipient = p.kind[ids].copy()
-    a[ids[cx],11:14] = 0.
+    a[ids[cx],11:14] = np.asarray(atoms)[recipient[cx],np.flatnonzero(cx)] if atoms else 0.
     p.events[1] += cx.sum()
     draw -= charge
     hit &= ~cx
     z,phi = 2*rand(36)-1,2*np.pi*rand(37)
     r = np.sqrt(1-z*z)
     axis = np.column_stack((r*np.cos(phi),r*np.sin(phi),z))
-    for j,(el,ine,gap,mu) in enumerate(rates):
+    for j,(el,ine,gap,mu,rel) in enumerate(rates):
         use = hit&(draw<el+ine)
         if use.any():
             recipient[use] = j
             loss = gap*(draw>=el)[use]
-            speed2 = np.maximum(0.,speed[use]**2-2*loss/mu[use])
+            speed2 = np.maximum(0.,rel[use]**2-2*loss/mu[use])
             ma,mb = mi[use,None],p.masses[j]
-            a[ids[use],11:14] = (ma*v[use]+mb*axis[use]*np.sqrt(speed2[:,None]))/(ma+mb)
+            target = atoms[j][use] if atoms else 0.
+            a[ids[use],11:14] = (ma*v[use]+mb*(target+axis[use]*np.sqrt(speed2[:,None])))/(ma+mb)
             np.add.at(p.bath,(cell[use],8+(loss>0).astype(int)),1.)
             np.add.at(p.bath[:,10],cell[use],loss*a[ids[use],7])
         hit &= ~use

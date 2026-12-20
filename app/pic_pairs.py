@@ -108,6 +108,10 @@ def match(pic,h):
         pic.ledger[9] += (wi[up]*loss[up]).sum()
         js = j[capture]
         released = wi[capture]*(energy[capture]+(a[js,14]==0)*.5*pic.mi[js]*(a[js,11:14]**2).sum(axis=1))
+        if pic.feedback:
+            final = a[js,14]==0
+            pic.fluids.capture(cell[capture][final],i[capture][final],js[final])
+            released[final] = 0.
         pic.ledger[4] += released.sum()
         if pic.s.get('pic_heat'):
             np.add.at(pic.release,cell[capture],released)

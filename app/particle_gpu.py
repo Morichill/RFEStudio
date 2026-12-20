@@ -158,6 +158,9 @@ def pic_buffers(cfg):
     if not s.get('pic'):
         return topology
     if s.get('gas_lines') or s.get('gas_velocity'):
+        if s.get('gas_widths'):
+            L = len(s['gas_widths'])
+            topology['gas_bands'] = 8*L*s.get('gas_nodes',17)*(2+2*L)
         width = 5*len(s['neutral_gases'])+len(multifluid.layout(s)[0])
         topology.update(fluid_in=8*(5+leaves*width),fluid_out=8*leaves*width)
     if s.get('face_ampere'):
@@ -239,7 +242,8 @@ class GPU:
             if pic and 'pic_pairs' in pic:
                 from kinetic_gpu import NAMES,KERNELS as PIC
                 from trapping import KERNELS as PHOTONS
-                code += PIC+PHOTONS
+                from redistribution import KERNELS as REDISTRIBUTION
+                code += PIC+PHOTONS+REDISTRIBUTION
             source = ct.c_char_p(code.encode())
             prog = new('Program', self.context, 1, ct.byref(source), None, method='ProgramWithSource')
             if cl.clBuildProgram(prog, 0, None, None, None, None):

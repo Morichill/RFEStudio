@@ -16,8 +16,16 @@ def validate(s):
     if type(feedback)!=bool or not isinstance(opacity,list) or (opacity and (len(opacity)!=len(lines)
             or any(type(x) not in (int,float) or not 0<=x<=1.e-12 for x in opacity))):
         raise ValueError('Для каждой линии укажите сечение поглощения от 0 до 10⁻¹² м².')
+    if type(s.get('gas_motion',False))!=bool or (s.get('gas_motion') and not feedback):
+        raise ValueError('Для движущихся мишеней включите истощение и отдачу.')
     if feedback and not (s.get('ions') and (lines or drift)):
         raise ValueError('Для отдачи нужны подвижные ионы и раздельные газы.')
+    widths = s.get('gas_widths',[])
+    nodes = s.get('gas_nodes',17)
+    if not isinstance(widths,list) or type(nodes)!=int or nodes not in (9,17,33):
+        raise ValueError('Для профиля задайте список ширин и 9, 17 или 33 узла.')
+    if widths and not (len(widths)==len(lines)==len(opacity)<=16):
+        raise ValueError('Задайте σ и сечение для каждого из не более 16 переходов.')
     if not lines and not drift:
         return
     gases = s.get('neutral_gases',[])
@@ -41,6 +49,9 @@ def validate(s):
         if (j,l,u) in seen or weights.setdefault((j,l),a)!=a or weights.setdefault((j,u),b)!=b:
             raise ValueError('Повтор перехода или разные веса одного уровня.')
         seen.add((j,l,u))
+    for width,(_,l,u,*_) in zip(widths,lines):
+        if type(width) not in (float,int) or not 0<width<(u-l)/4:
+            raise ValueError('Ширина σ должна быть положительной и меньше четверти волнового числа.')
     if lines and any((j,0) not in weights for j in range(1,len(gases)+1)):
         raise ValueError('Для каждого газа задайте хотя бы один переход с основного уровня 0.')
     connected = {(j,0) for j,_ in weights}
@@ -63,7 +74,7 @@ def layout(s):
 
 def stride(s):
     levels,edges = layout(s)
-    return 16 if not (edges or s.get('gas_velocity')) else 20+2*(len(levels)+len(edges))+44*int(s.get("gas_feedback",False))
+    return 16 if not (edges or s.get('gas_velocity')) else 20+2*(len(levels)+len(edges))+48*int(s.get("gas_feedback",False))
 
 
 def primitive(q):
@@ -111,6 +122,10 @@ class Fluids:
             if self.edges:
                 q[:,5],q[:,6] = n*(1-row[8]),n*row[8]
             self.q.append(q)
+        self.spectrum = None
+        if p.s.get('gas_widths'):
+            from redistribution import Spectrum
+            self.spectrum = Spectrum(p.s,self.edges)
         self.restart()
 
     def totals(self):
@@ -119,10 +134,13 @@ class Fluids:
                          sum(V@(q[:,5:]@self.energy[ids]) for q,ids in zip(self.q,self.indices))])
 
     def restart(self):
+        if self.spectrum:
+            self.spectrum.restart()
         self.start = self.totals()
         self.reabsorbed = np.zeros(len(self.edges))
         self.absorbed_J = self.exchange_J = 0.
         self.ionized = np.zeros(len(self.q))
+        self.returned = np.zeros(len(self.q))
         self.impulse = np.zeros((len(self.q),3))
         self.starved = 0.
         self.events = np.zeros((len(self.edges),3))
@@ -226,12 +244,16 @@ class Fluids:
         change = np.zeros((g.n,N))
         opacity = self.p.s.get('gas_opacity',[])
         pump = np.zeros_like(change)
+        source = np.zeros((g.n,len(self.edges))) if self.spectrum else None
         for i,(_,l,u,gap,_,_,A) in enumerate(self.edges):
             if A:
                 number = b[:,20+u]*(-np.expm1(-total[u]*dt))*(A/total[u])
                 change[:,l] += number
                 change[:,u] -= number
                 self.events[i,2] += number.sum()
+                if self.spectrum:
+                    source[:,i] = number
+                    continue
                 escaped = number.sum()
                 if opacity and opacity[i] and escaped:
                     from trapping import absorb
@@ -246,6 +268,21 @@ class Fluids:
                     self.absorbed_J += absorbed.sum()*gap
                     escaped -= absorbed.sum()
                 self.radiation += max(0.,escaped)*gap
+        if self.spectrum and source.any():
+            kappa = np.column_stack([b[:,20+l]/g.volume*opacity[i] for i,(_,l,*_) in enumerate(self.edges)])
+            received,thermal,escaped = self.spectrum.solve(g,source,kappa,card,progress)
+            self.radiation += escaped
+            for i,(j,l,u,gap,*_) in enumerate(self.edges):
+                amount = received[:,i]
+                pump[:,l] -= amount
+                change[:,u] += amount
+                self.reabsorbed[i] += amount.sum()
+                self.absorbed_J += amount.sum()*gap+thermal[:,i].sum()
+                self.q[j][:,4] += thermal[:,i]/g.volume
+            if np.any(-pump>b[:,20:20+N]*(1.+1.e-12)):
+                raise ArithmeticError('Поглощение исчерпало нижний уровень. Уменьшите шаг газа.')
+            for q in self.q:
+                primitive(q)
         change += pump
         b[:,20:20+N] += change
         if np.any(b[:,20:20+N]<-1.e-11*np.maximum(1.,b[:,20:20+N].sum(axis=1,keepdims=True))):
@@ -260,8 +297,26 @@ class Fluids:
                 pool[:,9] = 2*q[:,4]/q[:,0]
 
     def pool(self,j):
-        start = self.p.stride-44+11*j
-        return self.p.bath[:,start:start+11]
+        start = self.p.stride-48+12*j
+        return self.p.bath[:,start:start+12]
+
+    def capture(self,cell,electrons,ions):
+        # Only the last captured electron creates a neutral. The consumed
+        # electron weight equals the heavy-particle weight even for local pairs.
+        from scipy.constants import m_e
+        a = self.p.data
+        for j in range(len(self.q)):
+            take = self.p.kind[ions]==j
+            if not take.any():
+                continue
+            out = self.pool(j)
+            site = cell[take]
+            x,y = electrons[take],ions[take]
+            ve,vi = a[x,3:6],a[y,11:14]
+            w,m = a[y,7],self.p.masses[j]
+            np.add.at(out[:,11],site,w)
+            np.add.at(out[:,3:6],site,w[:,None]*(m_e*ve+m*vi))
+            np.add.at(out[:,10],site,.5*w*(m_e*(ve*ve).sum(axis=1)+m*(vi*vi).sum(axis=1)))
 
     def reserve(self,j,cell,weight):
         pool = self.pool(j)
@@ -294,10 +349,11 @@ class Fluids:
             self.starved += b[:,0].sum()
             for j,(q,ids) in enumerate(zip(self.q,self.indices)):
                 pool = self.pool(j)
-                lost = pool[:,2]
+                lost = pool[:,2]-pool[:,11]
+                self.returned[j] += pool[:,11].sum()
                 if N:
                     b[:,20+ids[0]] -= lost
-                self.ionized[j] += lost.sum()
+                self.ionized[j] += pool[:,2].sum()
                 self.impulse[j] += pool[:,3:6].sum(axis=0)
                 q[:,0] -= lost*self.p.masses[j]/V
                 q[:,1:4] += pool[:,3:6]/V[:,None]
@@ -321,6 +377,7 @@ class Fluids:
             components.append(dict(gas=j+1,atoms=g.volume@n,mass_kg=g.volume@q[:,0],
                 levels_cm=[self.levels[i][1] for i in ids],populations=(g.volume@q[:,5:]).tolist(),
                 fields=np.column_stack((n,v,p/(n*k),p)).tolist()))
-        return dict(self.budget(),reabsorbed=self.reabsorbed.tolist(),absorbed_J=self.absorbed_J,
-                    ionized=self.ionized.tolist(),impulse_Ns=self.impulse.tolist(),starved=self.starved,
+        return dict(self.budget(),redistribution=self.spectrum.summary() if self.spectrum else {},
+                    reabsorbed=self.reabsorbed.tolist(),absorbed_J=self.absorbed_J,
+                    ionized=self.ionized.tolist(),returned=self.returned.tolist(),impulse_Ns=self.impulse.tolist(),starved=self.starved,
                     exchange_J=self.exchange_J,components=components,events=self.events.tolist(),steps=self.steps)

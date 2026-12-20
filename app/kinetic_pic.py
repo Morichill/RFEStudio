@@ -74,6 +74,7 @@ class Kinetic:
             v = np.random.default_rng(self.seed).normal(size=(self.n//2,3))*np.sqrt(k*s.get('ion_K',300.)/self.mi[::2,None][:self.n//2])
             a[::2,11:14],a[1::2,11:14] = v,-v
         import multifluid
+        self.moving = s.get('gas_motion',False)
         self.feedback = s.get('gas_feedback',False)
         self.stride = multifluid.stride(s)
         self.fluids = multifluid.Fluids(self) if self.stride>16 else None
@@ -139,7 +140,14 @@ class Kinetic:
         energy = .5*m_e*speed**2
         if self.feedback:
             previous = a[idx,3:6].copy()
-        kind,event,loss,linked = neutral_gas.sample(self,idx,cell,energy,speed,h,u,~recombine)
+        atoms = neutral_gas.targets(self,cell,u,40) if self.moving else None
+        kind,event,loss,linked = neutral_gas.sample(self,idx,cell,energy,speed,h,u,~recombine,atoms)
+        if atoms:
+            drift = np.asarray(atoms)[kind,np.arange(len(idx))]
+            active = event>0
+            a[idx[active],3:6] -= drift[active]
+            speed = np.linalg.norm(a[idx,3:6],axis=1)
+            energy = .5*m_e*speed**2
         birth,excited,down,scatter = (event==j for j in range(1,5))
         a[idx[excited],3:6] *= np.sqrt(1-loss[excited]/energy[excited])[:,None]
         self.stats[7] += excited.sum()
@@ -148,10 +156,14 @@ class Kinetic:
         up,reverse = excited&~linked,down&~linked
         self.ledger[10] += a[idx[reverse],15]@loss[reverse]
         self.ledger[3] += a[idx[up],15]@loss[up]-a[idx[reverse],15]@loss[reverse]
-        self.ledger[4] += loss_i.sum()+a[js,15]@energy[recombine]
+        if self.feedback:
+            self.fluids.capture(cell[recombine],js,js)
+        else:
+            self.ledger[4] += loss_i.sum()+a[js,15]@energy[recombine]
         if self.s.get('pic_heat'):
             np.add.at(self.release,cell[up],a[idx[up],15]*loss[up])
-            np.add.at(self.release,cell[recombine],a[js,15]*energy[recombine]+loss_i)
+            if not self.feedback:
+                np.add.at(self.release,cell[recombine],a[js,15]*energy[recombine]+loss_i)
         z,phi = 2*u(3)-1,2*np.pi*u(4)
         r = np.sqrt(1-z*z)
         direction = np.column_stack((r*np.cos(phi),r*np.sin(phi),z))
@@ -203,17 +215,26 @@ class Kinetic:
                     pool = self.fluids.pool(j)
                     mean = pool[rows,6:9]
                     thermal = np.sqrt(np.maximum(0.,pool[rows,9]-(mean*mean).sum(axis=1)))
-                    vi = mean+thermal[:,None]*axis[mask]
+                    vi = drift[birth][mask] if atoms else mean+thermal[:,None]*axis[mask]
                     a[child[mask],11:14] = vi
                     mass = self.masses[j]*a[child[mask],7]
                     np.add.at(pool[:,3:6],rows,-mass[:,None]*vi)
                     np.add.at(pool[:,10],rows,-.5*mass*(vi*vi).sum(axis=1))
-                previous[birth] += v
+                if atoms:
+                    a[child,3:6] += drift[birth]
+                previous[birth] -= a[child,3:6]
+        if atoms:
+            # Failed births retain the incoming electron in the laboratory frame.
+            a[idx[active],3:6] += drift[active]
         if self.feedback:
             for j in range(len(self.targets)):
                 mask = (kind==j)&(birth|scatter|excited|down)
                 momentum = (previous[mask]-a[idx[mask],3:6])*m_e*a[idx[mask],15,None]
                 np.add.at(self.fluids.pool(j)[:,3:6],cell[mask],momentum)
+                if atoms:
+                    work = (momentum*drift[mask]).sum(axis=1)
+                    work += .5*m_e*a[idx[mask],15]*birth[mask]*(drift[mask]**2).sum(axis=1)
+                    np.add.at(self.fluids.pool(j)[:,10],cell[mask],work)
         if self.mobile:
             idx = np.flatnonzero(a[:,14])
             neutral_gas.heavy(self,idx,h,u)
