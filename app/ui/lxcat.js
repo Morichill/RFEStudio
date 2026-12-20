@@ -13,12 +13,35 @@ export const lxControls=`<details id="lx-import"><summary>Сечения LXCat �
  <p>Выберите текстовый экспорт до 8 МиБ. Укажите процесс и мишень для каждого канала. Таблица заменяет постоянное сечение. Вне диапазона энергии оно равно нулю. Для ионов задайте максимальный заряд.</p>
  <input type="file" id="lx-file" accept=".txt,.dat,text/plain">
  <p role="status" id="lx-status"></p><div id="lx-list"></div>
+ <fieldset><legend>Таблицы нейтральной смеси</legend>
+ <p>Выберите выше упругий канал, возбуждение и ионизацию нейтрала. Сохраните их для соответствующей строки смеси. Для следующей строки можно открыть другой файл. Неназначенные каналы используют параметры строки.</p>
+ <div id="lx-gases"></div></fieldset>
  <button type="button" id="lx-clear">Удалить все таблицы</button></details>`
 
-export function setupLX(saved,reset){
+export function setupLX(saved,reset,targets=[]){
  const file=$('lx-file'),list=$('lx-list'),note=$('lx-status')
  if(!file)return
- let rows=[],active={...saved}
+ let rows=[],active={...saved},gases=targets.map(x=>({...x}))
+ function drawGases(){
+  const box=$('lx-gases')
+  box.replaceChildren()
+  for(let i=0;i<4;i++){
+   const line=document.createElement('p'),copy=document.createElement('button'),clear=document.createElement('button')
+   copy.type=clear.type='button'
+   copy.textContent='Назначить газу '+(i+1)
+   clear.textContent='Очистить'
+   copy.id='lx-copy-'+i
+   copy.onclick=()=>{
+    gases[i]=Object.fromEntries(channels.slice(0,3).filter(([key])=>active[key]).map(([key])=>[key,active[key]]))
+    drawGases();reset()
+   }
+   clear.onclick=()=>{gases[i]={};drawGases();reset()}
+   line.append(copy,clear,' '+Object.values(gases[i]||{}).map(x=>x.target+' ('+x.kind+')').join(', '))
+   box.append(line)
+  }
+ }
+ list.gasTables=()=>Array.from({length:4},(_,i)=>gases[i]||{})
+ drawGases()
  function describe(r){
   return r.target+' · '+r.data.length+' точек · '+r.data[0][0]+'–'+r.data.at(-1)[0]+' эВ · порог '+r.threshold+' эВ · '+r.source
  }
@@ -60,6 +83,6 @@ export function setupLX(saved,reset){
    redraw()
   }catch(e){note.textContent=e.message}
  }
- $('lx-clear').onclick=()=>{file.value='';active={};rows=[];note.textContent='Таблицы удалены.';redraw();reset()}
+ $('lx-clear').onclick=()=>{file.value='';active={};rows=[];gases=[];drawGases();note.textContent='Таблицы удалены.';redraw();reset()}
  redraw()
 }

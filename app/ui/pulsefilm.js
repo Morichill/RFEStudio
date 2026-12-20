@@ -15,6 +15,7 @@ const opts=[
  ['ion_u','Масса иона, а.е.м.',40,1,300],['ion_K','Начальная T ионов, К',300,0,1e7],
  ['z_max','Максимальный заряд иона',1,1,4,1],
  ['excited_fraction','Доля возбуждённых нейтралов',0,0,1],
+ ['cr_transition','Переход CR для первого газа · нумерация с 1, 0 выкл.',0,0,256,1],
  ['g_ratio','Веса уровней g₀/g₁',1,1e-6,1e6],
  ['opal_eV','Ширина спектра вторичных, эВ · 0 поровну',0,0,1e5],
  ['ln_lambda','Кулоновский логарифм',8,1,40],
@@ -66,9 +67,14 @@ export function seriesInput(cfg,val,check){
  <details><summary>Смесь ионов и баланс энергии</summary>
  <label>Имя, масса в а.е.м., относительная доля и Z через пробел · один сорт на строку
  <textarea id="ap-species" rows="4" placeholder="A 4 3 1&#10;B 40 1 2">${esc((s?.species||[]).map(x=>x.join(' ')).join('\n'))}</textarea></label>
- <small>До четырёх сортов. Нужно по две частицы на сорт, Z не выше заданного максимума. Пустое поле оставляет один сорт. Нейтральная мишень одна, новые ионы принадлежат первому сорту. Для своих ступеней допишите три пары «порог в эВ сечение в м²» от +1 до +4. Они заменят общие таблицы ионов этого сорта.</small>
+ <small>До четырёх сортов. Нужно по две частицы на сорт, Z не выше заданного максимума. Пустое поле оставляет один сорт. Без строк нейтралов ионизация создаёт первый сорт. Для своих ступеней допишите три пары «порог в эВ сечение в м²» от +1 до +4. Они заменят общие таблицы ионов этого сорта.</small>
+ <label>Нейтралы в порядке ионов · одна строка на сорт
+ <textarea id="ap-neutral_gases" rows="4" placeholder="5e25 2e-20 1e-20 5 1e-16 4e-16 2e-16 0.005 0.4 0.5&#10;6e25 2e-20 2e-20 6 1e-16 3e-16 4e-16 0.008 0.1 0.7">${esc((s?.neutral_gases||[]).map(x=>x.join(' ')).join('\n'))}</textarea></label>
+ <small>Для каждого газа задайте через пробел концентрацию (м⁻³), сечения упругого рассеяния и ионизации электронами, порог (эВ), сечение перезарядки, упругое и неупругое сечения для ионов, потери (эВ), долю возбуждённых атомов и g₀/g₁. Все сечения в м². Для обмена между нейтралами допишите температуру (К), упругое и неупругое сечения, потери (эВ). Таблицы назначаются в разделе LXCat.</small>
+ <small>Для связи с CR укажите номер перехода нейтрала из списка спектральных линий, включите кинетику уровней и назначьте газу 1 таблицу возбуждения с тем же порогом.</small>
+ ${check('closed_energy','Общий баланс мишени, газа, PIC и излучения · нужны теплообмен и проекция',s?.closed_energy)}
  ${check('dense_pairs','Экранирование и блокировка Паули · нужны кулоновские пары',s?.dense_pairs)}
- ${check('face_ampere','Закон Ампера на гранях · PML и коррекции Гаусса задайте равными 0',s?.face_ampere)}
+ ${check('face_ampere','Закон Ампера на гранях · поддерживает PML, задайте 0 коррекций Гаусса',s?.face_ampere)}
  ${check('energy_projection','Согласовать энергию поля и электронов · нужны токи на гранях',s?.energy_projection)}
  <small>Проекция сохраняет импульс электронов и останавливает расчёт при поправке свыше 5% их тепловой энергии за синхронизацию. Для диагностики сначала отключите её. Для девозбуждения задайте таблицу возбуждения, долю и отношение весов уровней.</small></details>
  <details><summary>Последовательная ионизация · Z от 1 до 4</summary>
@@ -91,13 +97,22 @@ export function readSeries(c,read){
  const s=c.series=Object.fromEntries(opts.map(([key])=>[key,read('film-'+key)]))
  s.continue_plume=$('ap-continue').checked
  s.feedback=$('ap-feedback').checked
- for(const key of ['burst','backheat','recycle','separate','em','gpu_field','coherent','maxwell','leaf_wave','pic','wall_diffusion','ions','mcc','coulomb','local_pairs','pic_heat','dense_pairs','face_ampere','energy_projection','field_amr','wall_fitted'])s[key]=$('ap-'+key).checked
+ for(const key of ['burst','backheat','recycle','separate','em','gpu_field','coherent','maxwell','leaf_wave','pic','wall_diffusion','ions','mcc','coulomb','local_pairs','pic_heat','closed_energy','dense_pairs','face_ampere','energy_projection','field_amr','wall_fitted'])s[key]=$('ap-'+key).checked
  const species=$('ap-species').value.trim()
  if(species)s.species=species.split(/\n+/).map(line=>{
   const [name,...v]=line.trim().split(/\s+/)
   if(![3,9].includes(v.length)||!v.map(Number).every(Number.isFinite))throw Error('Введите имя, массу, пропорцию и заряд иона.')
   return [name,...v.map(Number)]
  })
+ const gas=$('ap-neutral_gases').value.trim()
+ if(gas){
+  s.neutral_gases=gas.split(/\n+/).map(line=>{
+   const v=line.trim().split(/\s+/).map(Number)
+   if(![10,14].includes(v.length)||!v.every(Number.isFinite))throw Error('Проверьте 10 или 14 чисел для каждого газа.')
+   return v
+  })
+  s.neutral_tables=$('lx-list').gasTables().slice(0,s.neutral_gases.length)
+ }
  const tables=$('lx-list').selectedTables()
  if(Object.keys(tables).length)s.lxcat=tables
  for(const key of ['ion_thresholds','ion_cross']){
@@ -129,6 +144,10 @@ export function seriesSummary({series:s}){
  <p>R, T и A экрана усреднены по пучку. Графики и карты доступны в списках ниже. История мишени и плазмы относится к последнему импульсу.</p>
  ${burst?table(['По отдельности, мкДж','Интерференция, мкДж','На входе, мкДж'],[[
  fmt(s.records[0].isolated_uJ),fmt(s.records[0].interference_uJ),fmt(s.records[0].pulse_uJ)]]):''}
+ ${s.global_energy?.terms_J?'<h3>Общий баланс · '+(s.global_energy.strict?'с тепловой обратной связью':'диагностика')+'</h3>'+
+ table(['№','Остаток, пДж','Относительно входа','PIC → CR, пДж','PML, пДж','Пакет GPU'],s.records.map((r,i)=>[i+1,fmt(r.global_energy.residual_J*1e12),fmt(r.global_energy.relative),fmt(r.maxwell.cr_transfer_J*1e12),fmt(r.maxwell.pml_J*1e12),r.maxwell.gpu_batch||'—']))+
+ table(['№','Газы · рождения ионов по сортам','Ион–атом упругие','Неупругие','CR вверх / вниз с весами','Лимит CR'],s.records.map(({maxwell:m},i)=>[i+1,m.neutral_events.slice(8).join(' / '),m.neutral_events[4],m.neutral_events[5],m.cr_counts.map(fmt).join(' / '),m.neutral_events[7]]))+
+ '<small>Результаты по статьям в Дж сохранены в JSON, раздел global_energy. В режиме диагностики работа сил в расплаве не вычитается из тепла.</small>':''}
  ${s.records[0].maxwell?'<h3>Максвелл · поля факела</h3>'+table(['№','Энергия поля и тока, пДж','Нагрев, пДж','Невязка','Макс. шаг, рад'],
  s.records.map(({maxwell:m},i)=>[i+1,fmt(m.final_J*1e12),fmt(m.heat_J*1e12),fmt(m.error),fmt(m.phase_step)]))+
  (s.records[0].maxwell.cells?table(['№','Листья','Шаги','Убыль при переносе, пДж','Электроны PIC','Кинетическая энергия, пДж','Пересечения','Невязка заряда'],

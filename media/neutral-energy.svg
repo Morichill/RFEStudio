@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="405" viewBox="0 0 980 405" role="img" aria-labelledby="title"><title id="title">Энергия трёх перекрывающихся импульсов, основные каналы и обмен PIC–CR</title><rect width="980" height="405" rx="16" fill="#101d31"/><g font-family="Segoe UI,Arial,sans-serif" fill="#eef6ff">
+<text x="32" y="43" font-size="25" fill="#eef6ff">Три перекрывающихся импульса   /   основные каналы, мкДж</text>
+<text x="32" y="78" font-size="18" fill="#8bb6ff">Вход 63,754    ·    Вне апертуры 51,292    ·    В апертуре 12,462</text>
+<text x="32" y="129" font-size="17" fill="#eef6ff">Газ</text>
+<rect x="189" y="115" width="350.00" height="15" rx="3" fill="#46dcca"/>
+<text x="556" y="129" font-size="17" fill="#eef6ff">8,042</text>
+<text x="32" y="169" font-size="17" fill="#eef6ff">Отражение</text>
+<rect x="189" y="155" width="73.14" height="15" rx="3" fill="#46dcca"/>
+<text x="556" y="169" font-size="17" fill="#eef6ff">1,681</text>
+<text x="32" y="209" font-size="17" fill="#eef6ff">Нагрев мишени</text>
+<rect x="189" y="195" width="46.78" height="15" rx="3" fill="#46dcca"/>
+<text x="556" y="209" font-size="17" fill="#eef6ff">1,075</text>
+<text x="32" y="249" font-size="17" fill="#eef6ff">Испарение</text>
+<rect x="189" y="235" width="43.29" height="15" rx="3" fill="#46dcca"/>
+<text x="556" y="249" font-size="17" fill="#eef6ff">0,995</text>
+<text x="32" y="289" font-size="17" fill="#eef6ff">Носители</text>
+<rect x="189" y="275" width="21.75" height="15" rx="3" fill="#46dcca"/>
+<text x="556" y="289" font-size="17" fill="#eef6ff">0,500</text>
+<text x="32" y="329" font-size="17" fill="#eef6ff">Конденсат</text>
+<rect x="189" y="315" width="7.42" height="15" rx="3" fill="#46dcca"/>
+<text x="556" y="329" font-size="17" fill="#eef6ff">0,171</text>
+<rect x="648" y="102" width="300" height="246" rx="12" fill="#1b304d"/>
+<text x="666" y="134" font-size="17" fill="#8bb6ff">Кинетика PIC–CR</text>
+<text x="666" y="165" font-size="17" fill="#eef6ff">167 000 возбуждений с весами</text>
+<text x="666" y="196" font-size="17" fill="#eef6ff">66,891 фДж передано уровням</text>
+<text x="666" y="227" font-size="17" fill="#8bb6ff">Ионизации нейтралов</text>
+<text x="666" y="258" font-size="17" fill="#eef6ff">Газ A     234         Газ B     360</text>
+<text x="666" y="289" font-size="17" fill="#8bb6ff">Поглощение PML</text>
+<text x="666" y="320" font-size="17" fill="#eef6ff">0,794 фДж</text>
+<text x="32" y="380" font-size="16" fill="#afc4db">Синтетическая смесь A/B    ·    OpenCL FP64    ·    516 шагов    ·    Относительная невязка 1,97 × 10⁻¹⁶</text>
+</g></svg>
