@@ -15,7 +15,7 @@ def validate(cfg):
     for key, low, high in [('shots',1,32),('bins',3,16),('tracers',0,128)]:
         if type(s.get(key)) is not int or not low <= s[key] <= high:
             raise ValueError(f'{key} — целое от {low} до {high}.')
-    for name in ('continue_plume','feedback'):
+    for name in ('continue_plume','feedback','backheat','recycle','separate','em','burst','gpu_field'):
         if type(s.get(name,False)) is not bool:
             raise ValueError('Проверьте параметры переноса факела и обратной связи.')
     if 'powers' in s:
@@ -26,10 +26,46 @@ def validate(cfg):
     for key, low, high in [('gap_ns',0,1e12),('relax_ns',1e-4,1e12),('sinter_Hz',0,1e16),
                            ('activation_eV',0,30),('fracture_Jkg',1,1e12),('screen_nm',0,1e6)]:
         _num(s.get(key),key,low,high)
-    if s.get('continue_plume') and s['shots']>1:
+    if s.get('separate') and not s.get('feedback'):
+        raise ValueError('Для отдельных скоростей включите обратное влияние взвеси.')
+    if s.get('em') and not (s.get('separate') and cfg['nano']['charge'] and s['screen_nm']):
+        raise ValueError('Для связи полей нужны отдельные скорости, обратное влияние, зарядка и длина экранирования.')
+    if s.get('burst'):
+        _num(s.get('period_ns'),'Период серии',0,1e9)
+    elif s.get('continue_plume') and s['shots']>1:
         step = _num(s.get('gap_step_ns',.01),'Шаг факела в паузе',1e-6,1e3)
-        if s['gap_ns']/step>4096:
+        from interpulse import schedule
+        _num(s.get('regrid_ns',.01),'Интервал AMR',1e-6,1e6)
+        ticks,substeps = schedule(s)
+        if ticks*substeps>4096:
             raise ValueError('Более 4096 шагов факела в паузе. Сократите паузу или измените шаг.')
+
+
+def timeline(s,tau,gaussian,cool,mesh):
+    """Sum integrated intensities on a shared clock, including fractional shifts."""
+    from scipy.special import erf
+    from laser import _time_steps
+    span = tau*(6 if gaussian else 1)
+    starts = np.arange(s['shots'])*s['period_ns']*1e-9
+    powers = np.asarray(s.get('powers',[1.]*len(starts)))
+    duration = span+starts[-1]
+    n = int(np.ceil(duration/span*(200 if gaussian else 100)*mesh))
+    if n>4000:
+        raise ValueError('Слишком длинная общая шкала. Уменьшите период или число импульсов.')
+    times = np.linspace(0.,duration,n+1)
+    edges = np.unique(np.r_[times,starts,starts+span])
+    times = edges[np.r_[np.diff(edges)>1e-12*tau,True]]
+    if cool:
+        tail,_ = _time_steps(tau,gaussian,cool,mesh)
+        times = np.r_[times,duration+(tail[tail>span]-span)]
+    if len(times)>4097:
+        raise ValueError('Общая шкала превышает 4096 интервалов.')
+    t = np.clip((times[:,None]-starts)/span,0,1)
+    if gaussian:
+        t = erf(2*np.sqrt(np.log(2))*(6*t-3))
+    parts = np.maximum(0.,np.diff(t,axis=0))
+    parts *= powers/parts.sum(axis=0)
+    return times,parts
 
 
 def optics(a, sections, area, rho, wavelengths, gpu=None):
@@ -81,6 +117,11 @@ class Film:
 
     def start(self, wavelength, rho, gpu):
         self.rta = optics(self.opt,self.layer,self.area,rho,[wavelength],gpu)[:,0]
+        self.entry = self.rta.copy()
+        self.old = self.layer[:,:,0].sum(axis=1)
+        self.added = np.zeros_like(self.layer)
+        self.evaporated = np.zeros_like(self.old)
+        self.enthalpy = np.zeros_like(self.old)
         self.dose.fill(0.)
         self.refl = 0.
 
@@ -88,7 +129,26 @@ class Film:
         q = light*(self.area*dt)
         self.refl += q@self.rta[:,0]
         self.dose += q*self.rta[:,2]
+        self.enthalpy += q*self.rta[:,2]
         return light*self.rta[:,1]
+
+    def ablate(self, p, ambient):
+        m = self.layer[:,:,0].sum(axis=1)
+        boil = (p['tb'][0]-ambient)*p['cp'][0]+p['fusion'][0]
+        amount = np.minimum(m,np.maximum(0.,self.enthalpy-boil*m)/p['vapor'][0])
+        self.enthalpy = np.maximum(0.,self.enthalpy-amount*(boil+p['vapor'][0]))
+        self.evaporated += amount
+        self.layer *= (1-divide(amount,m))[:,None,None]
+        self.enthalpy[amount>=m] = 0.
+        return amount, amount*boil
+
+    def refresh(self,cloud,wavelength,gpu,changed):
+        if self.cfg.get('burst') and not np.array_equal(cloud.pop.deposit,self.added):
+            self.layer += cloud.pop.deposit-self.added
+            self.added[:] = cloud.pop.deposit
+            changed = True
+        if changed:
+            self.rta = optics(self.opt,self.layer,self.area,cloud.rho,[wavelength],gpu)[:,0]
 
     def finish(self, cloud, gas, p, duration, ambient, wavelength, coverage, absorbed, report):
         from populations import regroup
@@ -98,12 +158,12 @@ class Film:
             self.last_track = len(self.rows)+1
         s = self.cfg
         old = self.layer[:,:,0].sum(axis=1)
-        # Only the pre-existing layer intercepts this pulse. New deposits join at the end.
-        specific = divide(self.dose,old)
+        # The shared clock already includes deposits transferred at each step.
+        specific = divide(self.enthalpy if s.get("recycle") or s.get("burst") else self.dose,old)
         hot = np.minimum(p['tb'][0],ambient+specific/p['cp'][0])
         boil = (p['tb'][0]-ambient)*p['cp'][0]+p['fusion'][0]
         lost = np.clip((specific-boil)/p['vapor'][0],0.,1.)
-        evap = old@lost
+        evap = old@lost+self.evaporated.sum()
         self.layer *= (1-lost)[:,None,None]
         count = self.layer[:,:,1]
         before = count.copy()
@@ -114,9 +174,10 @@ class Film:
         split = np.clip(specific/s['fracture_Jkg']-1,0.,1.)
         count[:] = np.minimum(count*(1+split[:,None]), self.layer[:,:,0]/gas.atom)
         fragments = np.maximum(0.,count-before).sum()
-        self.layer += cloud.pop.deposit
+        self.layer += cloud.pop.deposit-self.added
         self.layer = regroup(self.layer,cloud.rho)
         mass = self.layer[:,:,0].sum(axis=1)
+        old = self.old
         residual = abs(old.sum()+cloud.surface[:,0].sum()-evap-mass.sum())
         err = residual/max(old.sum()+cloud.surface[:,0].sum(),1e-300)
         if not np.isfinite(err) or err>1e-8:
@@ -135,7 +196,7 @@ class Film:
         self.rows.append([len(self.rows)+1,cloud.surface[:,0].sum()*1e15,evap*1e15,
                           mass.sum()*1e15,thickness.mean(),*(weights@post),
                           absorbed*1e6,self.dose.sum()*1e6,merged,fragments,err,
-                          *(weights@self.rta),self.mass.sum()*1e15])
+                          *(weights@self.entry),self.mass.sum()*1e15])
 
     def result(self):
         return dict(paths=self.paths,track_shot=getattr(self,"last_track",None),records=self.records,rows=self.rows,maps=self.maps,spectra=self.spectra,fdtd=self.fdtd,

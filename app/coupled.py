@@ -219,15 +219,16 @@ def solve(spec, options, report):
             return evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report)
         from pulsefilm import Film
         film = Film(c, d*d)
-        shots = film.cfg['shots']
+        burst = film.cfg.get('burst',False)
+        shots = 1 if burst else film.cfg['shots']
         for shot in range(shots):
             def update(pct, msg):
                 report((100*shot+pct)/shots, f'Импульс {shot+1}/{shots} · '+msg)
             update(0, 'Начальное состояние')
-            scale = film.cfg.get('powers', [1.]*shots)[shot]
+            scale = 1. if burst else film.cfg.get('powers', [1.]*shots)[shot]
             result = evolve(dict(cfg,power=cfg['power']*scale), spec, options, c, flow, plasma, geometry, gpu, update, film)
             pop = result['cloud']['population']
-            film.records.append(dict(**result['carry'],pulse_uJ=result['pulse_uJ'], budget_uJ=result['budget_uJ'],
+            film.records.append(dict(velocity_m_s=pop["velocity_m_s"],peak_B_T=pop["peak_B_T"],**result['carry'],pulse_uJ=result['pulse_uJ'], budget_uJ=result['budget_uJ'],
                                      mass_error=result['mass_error'],energy_error=result['energy_error'],
                                      sizes=pop['sizes'],hits=pop['hits'],peak_field=pop['peak_field'],
                                      grains=result.get('grains')))
@@ -268,7 +269,13 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
     tau = cfg['duration']*1e-9
     cool = _num(cfg.get('cool', 0), 'Остывание, нс', 0, 1e13)*1e-9
     gaussian = cfg.get('mode') != 'cw' and cfg.get('temporal', 'gaussian') == 'gaussian'
-    times, weights = _time_steps(tau, gaussian, cool, int(mesh))
+    burst = film is not None and film.cfg.get('burst',False)
+    if burst:
+        from pulsefilm import timeline
+        times,parts = timeline(film.cfg,tau,gaussian,cool,int(mesh))
+        weights = parts.sum(axis=1)/parts.sum()
+    else:
+        times, weights = _time_steps(tau, gaussian, cool, int(mesh))
     side, d, sound = c['side'], flow['spacing_nm']*1e-9, flow['sph_sound']
     if np.any(np.diff(times) <= 0) or times[-1]*sound > .16*d*MAX_STEPS:
         raise ValueError('Проверьте время. Предел 4096 шагов SPH. Сократите экспозицию или остывание.')
@@ -302,6 +309,8 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
             peak[:] = liquid
     start_mass = mass.sum()
     pulse = beam['beam']['energy_uJ']*1e-6
+    if burst:
+        pulse *= parts.sum()
     radius = beam['beam']['radius_um']*1e-6
     coverage = footprint(xy, d, radius, flow['offset_um']*1e-6, cfg.get('profile', 'gaussian'))
     fluence = coverage*pulse/area
@@ -313,7 +322,7 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
     areas = np.full(nr, area)
     extended = 'volume' in c
     viscous = 0.
-    continuing = film is not None and film.cfg.get('continue_plume',False)
+    continuing = film is not None and not burst and film.cfg.get('continue_plume',False)
     if continuing and film.gas is not None:
         from angular import AngularSpectrum
         from interpulse import restart
@@ -352,6 +361,7 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
         from nanoflow import Cloud
         gas.cloud = Cloud(gas, c, rho[0], p['tb'][0], p['vapor'][0], ambient)
     if film is not None:
+        gas.grid.stable = True
         incoming_pg = gas.area@gas.mass*1e15
     evaluate = gpu.evaluate if gpu else particle_cpu.evaluate
     device = gpu.name if gpu else 'CPU · NumPy'
@@ -367,7 +377,12 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
     snapshots = set(np.linspace(0, len(weights)-1, 17, dtype=int))
     heat_map = np.zeros((len(weights), n//nr)) if 'acoustic' in c else None
     heat3 = np.zeros((len(weights), side, side, n//nr)) if 'wave3d' in c else None
+    vapor_return = 0.
+    timeline_rows = []
+    recycle = film is not None and film.cfg.get('recycle')
     for j, fraction in enumerate(weights):
+        if film is not None:
+            gas.cloud.progress = lambda: report(99*j/len(weights), 'Пуассон на AMR')
         duration = times[j+1]-times[j]
         incident = fluence*(fraction/duration)
         left = duration
@@ -465,7 +480,16 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
             removed += carried.sum()
             vaporized += dm.sum()
             surplus += excess
+            changed = False
+            if (recycle or burst) and fraction:
+                extra_mass,extra_heat = film.ablate(p,ambient)
+                changed = extra_mass.any()
+                if recycle:
+                    vapor_return += extra_heat.sum()*gas.cfg['heat_fraction']
+                    dm,carried = dm+extra_mass,carried+extra_heat
             gas.step(dm/area, carried/area, dt)
+            if burst or changed:
+                film.refresh(gas.cloud,wavelength,gpu,changed)
             h = np.divide(energy, mass, out=np.zeros(n), where=mass > 0)
             buried |= bool(np.any(h > boil*(1+1e-10)))
             temp, new_f = phase(h, ambient, cp, p['tm'], p['fusion'])
@@ -509,6 +533,10 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
 
         end = times[j+1]
         gas.sample(end)
+        if burst:
+            timeline_rows.append([end*1e9, fraction*pulse/duration, absorbed*1e6,
+                                  gas.area@gas.mass*1e15,film.layer[:,:,0].sum()*1e15,
+                                  *(parts[j]*(pulse/parts.sum())/duration)])
         log.append([float(end*1e9), float(temp.max()), float(mass@liquid*1e15), float(mass@grown*1e15),
                     float(vaporized*1e15), float(gas.heavy.max()), float(gas.temp.max()),
                     float(returned*1e6), float(emitted*1e6), float(escaped*1e6),
@@ -520,11 +548,17 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
             frames.append(frame)
 
     idle = []
+    back = np.zeros((2,nr))
     if continuing:
         from interpulse import advance
         film.gas = gas
         if len(film.rows)+1 < film.cfg['shots'] and mass.any():
-            idle,leak = advance(gas,spectrum,film.cfg,ambient,report)
+            target = None
+            if film.cfg.get('backheat'):
+                order,start,sizes,rays = columns(x,np.flatnonzero(mass>0),d,side)
+                top = order[start[rays]]
+                target = (sizes>0,back[0],back[1])
+            idle,leak = advance(gas,spectrum,film.cfg,ambient,report,target)
             escaped += leak
             if len(idle)>1:
                 gas.sample(times[-1]+film.cfg['gap_ns']*1e-9)
@@ -577,10 +611,15 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
     if film is not None:
         if continuing:
             budget['incoming_plume'] = -getattr(gas,'incoming_J',0.)
-        budget.update(film_abs=film.dose.sum(), film_refl=film.refl, initial=-initial)
+        if recycle:
+            budget['vapor'] += vapor_return
+        budget.update(film_abs=film.dose.sum()-vapor_return, film_refl=film.refl, initial=-initial)
         film.mass, film.position = mass.copy(), x.copy()
         film.heat = (energy+carriers)*np.exp(-film.cfg['gap_ns']/film.cfg['relax_ns'])
-        film.finish(gas.cloud,gas,p,tau,ambient,wavelength,coverage,absorbed,report)
+        if back[1].any():
+            budget['gap_to_target'] = back[1].sum()
+            film.heat[top] += back[0,rays]
+        film.finish(gas.cloud,gas,p,times[-1]-cool if burst else tau,ambient,wavelength,coverage,absorbed,report)
     error = abs(pulse-sum(budget.values()))/pulse
     mass_error = abs(start_mass-mass.sum()-vaporized)/start_mass
     if not np.isfinite(error+mass_error) or max(error, mass_error) > 1e-7:
@@ -613,7 +652,9 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
         extra['cloud'] = gas.cloud.result(gas.grid)
         if film is not None:
             cloud = gas.cloud
-            extra['carry'] = dict(gap=idle,in_gas_pg=incoming_pg,out_gas_pg=gas.area@gas.mass*1e15,
+            extra['carry'] = dict(gap=idle,timeline=timeline_rows,
+                                  recycled_pg=film.evaporated.sum()*1e15 if recycle else 0.,
+                                  recycled_pJ=vapor_return*1e12,backheat_pJ=back[1].sum()*1e12,in_gas_pg=incoming_pg,out_gas_pg=gas.area@gas.mass*1e15,
                                   in_dust_pg=cloud.incoming*1e15,out_dust_pg=cloud.mom[:,0].sum()*1e15,
                                   drag_heat_J=cloud.drag_heat,drag_impulse_Ns=cloud.drag_impulse,
                                   gas_abs_uJ=plume['absorbed_uJ'])
@@ -640,6 +681,8 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
         grains.solve(c, extra, warnings, report, film)
         if film is not None:
             film.fdtd.append(extra.get('grains', {}).get('fdtd'))
+    if film is not None:
+        gas.cloud.progress = None
     return dict(model='coupled', **extra, device=device, buffer_bytes=gpu.bytes if gpu else 0,
                 spray=spray_data, steps=steps, history=log, plasma=plume, warnings=warnings,
                 pulse_uJ=float(pulse*1e6), absorbed_uJ=float(absorbed*1e6),

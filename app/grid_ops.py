@@ -2,6 +2,16 @@
 import numpy as np
 
 KERNELS = r"""
+__kernel void poisson_step(__global const double *mat,__global const double *rhs,
+                           __global const double *src,__global double *dst,int n,int k){
+    int t=get_global_id(0),i=t/k,col=t%k;
+    __global const double *index=mat+n+1;
+    __global const double *a=index+(int)mat[n];
+    double sum=rhs[t];
+    for(int j=(int)mat[i];j<(int)mat[i+1];j++)
+        sum+=a[j]*src[k*(int)index[j]+col];
+    dst[t]=sum;
+}
 __kernel void gather_map(__global const double *x,__global double *out,
                          double rows, double width, double nz){
     int id=get_global_id(0), r=id/(int)width, c=id%(int)width;

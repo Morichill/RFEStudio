@@ -138,13 +138,14 @@ class Cloud:
                   o['viscosity']/o['slip'], o['collision'], int(o['charge']),
                   o['Ex'], o['Ey'], o['Ez'], o['Bz']]
         if self.pop is not None:
-            from populations import solve_field
-            field = solve_field(g,self.mom[:,2],self.pop.s['screen_nm'])
+            from populations import fields
+            field,magnetic = fields(gas,self,velocity)
             self.pop.peak_field = max(self.pop.peak_field,float(np.linalg.norm(field,axis=1).max()))
             field += [o['Ex'],o['Ey'],o['Ez']]
             data = np.column_stack((data,field))
+        separate = self.pop is not None and self.pop.momentum is not None
         if gas.gpu:
-            if self.dust is None:
+            if self.dust is None or separate:
                 y, flux = gas.gpu.nano(g, data, params, a['deposit'])
             else:
                 y, flux, response = gas.gpu.nano(g, data, params, a['deposit'], self.dust, gas.mass*gas.area)
@@ -174,20 +175,28 @@ class Cloud:
         if not self.mom[:, 0].any():
             return
         if self.dust is not None:
-            if not gas.gpu:
-                response = exchange(self.dust,dm,*self.mom.T,velocity,field,gas.mass*gas.area,
-                                    dt,self.rho,params[7],o['Bz'])
-                y[:,3:6] = divide(response[:,:3],self.mom[:,0,None])
-            self.dust = response[:,:3]
-            impulse,heat = response[:,3:6],response[:,6]
+            if separate:
+                import sectionflow
+                impulse,heat,diffusion,drag = sectionflow.exchange(
+                    self,gas,velocity,field,magnetic,dt,params[7],data[:,2])
+            else:
+                if not gas.gpu:
+                    response = exchange(self.dust,dm,*self.mom.T,velocity,field,gas.mass*gas.area,
+                                        dt,self.rho,params[7],o['Bz'])
+                    y[:,3:6] = divide(response[:,:3],self.mom[:,0,None])
+                self.dust = response[:,:3]
+                impulse,heat = response[:,3:6],response[:,6]
+                drag = np.linalg.norm(impulse,axis=1).sum()
             gas.momentum += impulse/gas.area[:,None]
             gas.speed = divide(np.linalg.norm(gas.momentum,axis=1),gas.mass)
             gas.eh += heat/gas.area
             gas.state()
             self.drag_heat += heat.sum()
-            self.drag_impulse += np.linalg.norm(impulse,axis=1).sum()
+            self.drag_impulse += drag
             # Remove work and heat returned to the gas from its net transfer to dust.
             self.energy -= heat.sum()+np.sum(impulse*.5*(velocity+divide(gas.momentum,gas.mass[:,None])))
+        if separate:
+            return sectionflow.transport(self,g,dt,diffusion)
         if not gas.gpu:
             faces = np.column_stack((y[:, 3:8], *g.width))
             flux = face_rates(faces, g.links, a['deposit'])

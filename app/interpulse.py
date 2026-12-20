@@ -25,7 +25,7 @@ def restart(gas):
     cloud.pop.deposit.fill(0.)
     cloud.pop.paths = []
     cloud.pop.samples,cloud.pop.every = 0,1
-    cloud.pop.hits = cloud.pop.peak_field = 0
+    cloud.pop.hits = cloud.pop.peak_field = cloud.pop.peak_B = 0
 
 
 def snapshot(gas, t):
@@ -34,28 +34,45 @@ def snapshot(gas, t):
             cloud.surface[:,0].sum()*1e15,gas.ne.max(),gas.temp.max()]
 
 
-def advance(gas, spectrum, cfg, ambient, report):
-    """Open radiative boundary at the target during the idle interval."""
+def advance(gas, spectrum, cfg, ambient, report, target=None):
+    """Advance on a physical regrid clock independent of time-step subdivision."""
     duration = cfg['gap_ns']*1e-9
-    n = int(np.ceil(cfg['gap_ns']/cfg.get('gap_step_ns',.01)))
+    ticks,substeps = schedule(cfg)
+    n = ticks*substeps
     trace = [snapshot(gas,0.)]
     zeros = np.zeros(gas.nr)
     escaped = 0.
     if n:
         dt = duration/n
+        gas.grid.idle = True
         for i in range(n):
             def progress():
                 report(99.,f'Пауза между импульсами · {i+1}/{n}')
             progress()
             spectrum.progress = progress
             if gas.mass.any():
-                _,qg,out,down,_ = spectrum.exchange(gas,zeros+ambient,zeros,dt,zeros>0)
+                present = zeros>0 if target is None else target[0]
+                _,qg,out,down,_ = spectrum.exchange(gas,zeros+ambient,zeros,dt,present)
                 gas.eh += qg
                 if gas.cr is not None:
                     gas.eh += spectrum.decay
                 gas.radiation += qg
-                escaped += (out.sum()+down.sum())*gas.grid.area
+                if target is not None:
+                    target[1][:] *= np.exp(-dt/(cfg['relax_ns']*1e-9))
+                    target[1][:] += down*gas.grid.area
+                    target[2][:] += down*gas.grid.area
+                escaped += (out.sum()+(down.sum() if target is None else 0.))*gas.grid.area
             gas.step(zeros,zeros,dt)
+            if (i+1)%substeps==0:
+                gas.grid.adapt(gas,scheduled=True)
             if (i+1)%max(1,(n+127)//128)==0 or i+1==n:
                 trace.append(snapshot(gas,(i+1)*dt))
+        gas.grid.idle = False
     return trace,escaped
+
+
+def schedule(cfg):
+    gap = cfg['gap_ns']
+    step = cfg.get('gap_step_ns',.01)
+    ticks = max(1,int(np.ceil(gap/cfg.get('regrid_ns', .01)-1e-12)))
+    return ticks,int(np.ceil(gap/(ticks*step)))

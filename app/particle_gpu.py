@@ -6,7 +6,7 @@ import weakref
 import numpy as np
 
 P, U, B, S, I = ct.c_void_p, ct.c_uint, ct.c_uint64, ct.c_size_t, ct.c_int
-RESERVE = 64*2**20
+RESERVE = 68*2**20
 
 # Eight double2 records per particle. The neighbour grid is sorted on the host.
 SOURCE = r"""
@@ -166,7 +166,7 @@ class GPU:
             # The input tail doubles as a second directional flight buffer.
             extra = (15*2**20, 20*2**20, 12*2**20)
         # One AMR generation per device. No allocation per time step.
-        self.static_sizes = dict(ordinates=7<<20, gas_rays=4<<20, subfaces=1<<20, eos=128<<10) if angular else {}
+        self.static_sizes = dict(poisson=4<<20, ordinates=7<<20, gas_rays=4<<20, subfaces=1<<20, eos=128<<10) if angular else {}
         self.pending = []
         self.binning = None
         self.owners = {}
@@ -213,7 +213,7 @@ class GPU:
             self.buffers = [new('MemObject', self.context, 1, size, None, method='Buffer') for size in sizes]
             if extended:
                 self.kernels = {name: new('Kernel', prog, name.encode())
-                                for name in ('paint_leaves', 'screen_optics', 'solid_wave', 'gather_map', 'refine_score', 'parcel', 'parcel_bins', 'nano_growth', 'nano_flux', 'acoustic', 'dipoles', 'laser', 'shield', 'react', 'spectrum', 'euler', 'rays3', 'subfaces')}
+                                for name in ('poisson_step', 'paint_leaves', 'screen_optics', 'solid_wave', 'gather_map', 'refine_score', 'parcel', 'parcel_bins', 'nano_growth', 'nano_flux', 'acoustic', 'dipoles', 'laser', 'shield', 'react', 'spectrum', 'euler', 'rays3', 'subfaces')}
                 if spatial:
                     self.kernels['profile_w'] = new('Kernel', prog, b'profile_w')
                 if angular:
@@ -294,6 +294,41 @@ class GPU:
         if not np.isfinite(dest).all():
             raise ArithmeticError('Ошибка вычислений OpenCL в ядре '+name)
         return dest
+
+    def poisson(self, matrix, rhs, progress=None):
+        """Resident CSR Jacobi iteration, diagonal scaling and residual in FP64."""
+        n,k = rhs.shape
+        diagonal = matrix.diagonal()
+        def pack():
+            from scipy.sparse import diags
+            a = matrix.copy()
+            a.setdiag(0.)
+            a.eliminate_zeros()
+            a = (diags(-1./diagonal)@a).tocsr()
+            return np.r_[a.indptr,a.indices,a.data]
+        mat = self.resident('poisson',matrix,pack)
+        if rhs.nbytes>min(self.sizes):
+            raise ValueError('Недостаточно памяти для потенциалов AMR.')
+        source,x,y = self.scratch[:3]
+        initial = np.ascontiguousarray(rhs/diagonal[:,None])
+        self.upload(source,initial,'poisson_step')
+        self.upload(x,initial,'poisson_step')
+        kernel = self.kernels['poisson_step']
+        result = np.empty_like(initial)
+        tol = np.linalg.norm(rhs,axis=0)*1e-10
+        for i in range(2048):
+            for slot,arg in enumerate((mat,P(source),P(x),P(y),I(n),I(k))):
+                check(self.cl.clSetKernelArg(kernel,slot,ct.sizeof(arg),ct.byref(arg)),'poisson_step')
+            check(self.cl.clEnqueueNDRangeKernel(self.queue,kernel,1,None,ct.byref(S(n*k)),
+                                                  None,0,None,None),'poisson_step')
+            x,y = y,x
+            if i in (1,7,15) or (i+1)%32==0:
+                self.read(x,0,result,'poisson_step')
+                if np.all(np.linalg.norm(matrix@result-rhs,axis=0)<=tol):
+                    return result
+                if progress:
+                    progress()
+        raise ArithmeticError('Не сошёлся Пуассон OpenCL. Уменьшите длину экранирования или выберите CPU.')
 
     def waves(self, source, material, side, steps, params):
         import itertools

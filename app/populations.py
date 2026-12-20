@@ -1,6 +1,6 @@
 """Size sections and diagnostic inertial grains on a common AMR flow."""
 import numpy as np
-from scipy.constants import epsilon_0, k
+from scipy.constants import epsilon_0, k, mu_0
 from scipy.sparse import csr_matrix, diags
 from scipy.sparse.linalg import cg
 from scipy.spatial import cKDTree
@@ -41,19 +41,46 @@ def field_operators(g, screening):
     return matrix, diags(1/diag), grad
 
 
-def solve_field(grid, charge, screen_nm):
-    if not screen_nm or not charge.any():
-        return np.zeros((grid.n,3))
+def potentials(grid, source, screen_nm, gpu=None, progress=None):
     cache = getattr(grid,'field_cache',None)
     if cache is None or cache[0] is not grid.ids or cache[1] != screen_nm:
         cache = grid.field_cache = (grid.ids,screen_nm,*field_operators(grid,screen_nm*1e-9))
     matrix,pre,grad = cache[2:]
-    scale = np.max(np.abs(charge))
-    potential,info = cg(matrix,charge/scale,M=pre,rtol=1e-10,atol=0.,maxiter=1000)
-    if info:
-        raise ArithmeticError('Не сошлось решение уравнения Пуассона на AMR.')
-    potential *= scale/epsilon_0
-    return (grad@potential).reshape(-1,3)
+    scale = np.max(np.abs(source),axis=0)
+    rhs = np.divide(source,scale,out=np.zeros_like(source),where=scale>0)
+    if gpu:
+        phi = gpu.poisson(matrix,rhs,progress)
+    else:
+        phi = np.empty_like(rhs)
+        for i,v in enumerate(rhs.T):
+            phi[:,i],info = cg(matrix,v,M=pre,rtol=1e-10,atol=0.,maxiter=1000)
+            if info:
+                raise ArithmeticError('Не сошлось решение уравнения Пуассона на AMR.')
+    return (grad@(phi*scale)).reshape(grid.n,3,-1)
+
+
+def solve_field(grid, charge, screen_nm, gpu=None, progress=None):
+    if not screen_nm or not charge.any():
+        return np.zeros((grid.n,3))
+    return potentials(grid,charge[:,None]/epsilon_0,screen_nm,gpu,progress)[:,:,0]
+
+
+def fields(gas,cloud,velocity):
+    from nanoflow import divide
+    s = cloud.pop.s
+    gpu = gas.gpu if s.get('gpu_field') else None
+    progress = getattr(cloud,'progress',None)
+    charge = cloud.mom[:,2]
+    if not s.get('em') or not charge.any():
+        return solve_field(gas.grid,charge,s['screen_nm'],gpu,progress),np.zeros_like(velocity)
+    # Linear plasma response and a compensating return current in the gas frame.
+    current = charge[:,None]*(divide(cloud.dust,cloud.mom[:,0,None])-velocity)
+    derivatives = potentials(gas.grid,np.column_stack((charge/epsilon_0,mu_0*current)),
+                             s['screen_nm'],gpu,progress)
+    # field_operators returns minus the gradient.
+    a = derivatives[:,:,1:]
+    magnetic = np.column_stack((a[:,2,1]-a[:,1,2],a[:,0,2]-a[:,2,0],a[:,1,0]-a[:,0,1]))
+    return derivatives[:,:,0],magnetic
 
 
 def contacts(pos, v, r, mass):
@@ -84,9 +111,13 @@ class Sections:
         self.pos = None
         self.paths = []
         self.hits = 0
-        self.peak_field = 0.
+        self.peak_field = self.peak_B = 0.
+        self.momentum = np.zeros_like(self.data) if self.s.get('separate') else None
 
     def remap(self, matrix, volume, grid, gpu):
+        if self.momentum is not None:
+            flow = self.momentum.reshape(len(volume),-1)/volume[:,None]
+            self.momentum = (gather(matrix,flow,gpu)*(grid.area*grid.weight[:,None])).reshape(grid.n,-1,3)
         values = self.data.reshape(len(volume),-1)/volume[:,None]
         self.data = ((gather(matrix,values,gpu))*(grid.area*grid.weight[:,None])).reshape(grid.n,-1,3)
 
@@ -117,7 +148,18 @@ class Sections:
         seeds[:,0,0],seeds[:,0,1] = seed*remain,born*remain
         seeds[:,1,0] = (old[:,0]+dm)*(1-remain)
         seeds[:,1,1] = y[:,1]*(1-ratio)
-        self.data = regroup(self.data,self.rho)+regroup(seeds,self.rho)
+        if self.momentum is not None:
+            fresh = data[:,8:11]
+            surviving = self.momentum+share[:,:,None]*((dm-seed)[:,None]*fresh)[:,None,:]
+            product = np.zeros_like(self.momentum)
+            product[:,0] = (seed*remain)[:,None]*fresh
+            product[:,1] = (self.momentum.sum(axis=1)+dm[:,None]*fresh)*(1-remain)[:,None]
+            left = np.concatenate((self.data,surviving*remain[:,None,None]),axis=2)
+            right = np.concatenate((seeds,product),axis=2)
+            shifted = regroup(left,self.rho)+regroup(right,self.rho)
+            self.data,self.momentum = shifted[:,:,:3],shifted[:,:,3:]
+        else:
+            self.data = regroup(self.data,self.rho)+regroup(seeds,self.rho)
         self.data[:,:,2] = self.data[:,:,1]*np.divide(y[:,2],y[:,1],out=np.zeros(len(n)),
                                                        where=y[:,1]>0)[:,None]
 
@@ -178,6 +220,10 @@ class Sections:
         self.samples += 1
 
     def result(self):
-        return dict(leaves=self.data.tolist(),surface=self.deposit.tolist(),
+        speeds = []
+        if self.momentum is not None:
+            from nanoflow import divide
+            speeds = divide(self.momentum.sum(axis=0),self.data[:,:,0].sum(axis=0)[:,None]).tolist()
+        return dict(velocity_m_s=speeds,peak_B_T=self.peak_B,leaves=self.data.tolist(),surface=self.deposit.tolist(),
                     sizes=self.data.sum(axis=0).tolist(),edges_nm=np.geomspace(.5,100,self.s['bins']-1).tolist(),
                     hits=self.hits,paths=self.paths,peak_field=self.peak_field)

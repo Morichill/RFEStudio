@@ -134,6 +134,11 @@ class Octree:
         # One representative per finest splittable block. Quantize only the
         # ordering of ties so roundoff does not choose different CPU/GPU trees.
         blocks = scores.reshape(size[0]//2, 2, size[1]//2, 2, size[2]//2, 2).max(axis=(1, 3, 5))
+        if getattr(self,'stable',False):
+            # Retain a previously refined block down to 80% of the entry jump.
+            for step,z,y,x in sorted(self.marks,reverse=True):
+                if step == 2:
+                    blocks[z//2,y//2,x//2] *= 1.25
         candidates = np.flatnonzero(blocks.ravel() >= self.threshold)
         order = np.argsort(-np.round(blocks.ravel()[candidates], 12), kind='stable')
         for flat in candidates[order]:
@@ -148,11 +153,14 @@ class Octree:
                 break
         return marks
 
-    def adapt(self, gas):
+    def adapt(self, gas, scheduled=False):
         if not self.limit or not gas.mass.any():
             return
-        self.attempts += 1
-        if (self.attempts-1) % self.interval:
+        if getattr(self,'idle',False) and not scheduled:
+            return
+        if not scheduled:
+            self.attempts += 1
+        if not scheduled and (self.attempts-1) % self.interval:
             return
         if self.depth > 1:
             marks = self.refinement(gas)
@@ -168,6 +176,9 @@ class Octree:
             jump = abs(field[a]-field[b])/max(field.max(), 1e-99)
             np.maximum.at(score, self.parent[a], jump)
             np.maximum.at(score, self.parent[b], jump)
+        if getattr(self,'stable',False):
+            score[self.split] *= 1.25
+            score = np.round(score,12)
         order = np.argsort(-score, kind='stable')[:self.limit]
         flags = np.zeros_like(self.split)
         flags[order] = score[order] >= self.threshold
