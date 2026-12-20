@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="276" viewBox="0 0 900 276" font-family="Segoe UI, sans-serif" fill="#e7edf7"><rect width="900" height="276" rx="14" fill="#111c2c"/>
+<text x="30" y="40" font-size="22" fill="#e7edf7">Главные температуры, К</text>
+<text x="535" y="40" font-size="22" fill="#e7edf7">Узлы по линиям</text>
+<text x="30" y="86" font-size="19" fill="#e7edf7">λ₁</text>
+<rect x="70" y="70" rx="4" width="7.56" height="17" fill="#4dd6c0"/>
+<text x="385" y="86" font-size="16" fill="#e7edf7">4 153</text>
+<text x="30" y="134" font-size="19" fill="#e7edf7">λ₂</text>
+<rect x="70" y="118" rx="4" width="30.42" height="17" fill="#4dd6c0"/>
+<text x="385" y="134" font-size="16" fill="#e7edf7">16 717</text>
+<text x="30" y="182" font-size="19" fill="#e7edf7">λ₃</text>
+<rect x="70" y="166" rx="4" width="300.00" height="17" fill="#4dd6c0"/>
+<text x="385" y="182" font-size="16" fill="#e7edf7">164 889</text>
+<text x="535" y="82" font-size="16" fill="#e7edf7">L1</text>
+<rect x="580" y="68" rx="3" width="225.0" height="15" fill="#76b2fa"/>
+<text x="819" y="82" font-size="16" fill="#e7edf7">65</text>
+<text x="535" y="116" font-size="16" fill="#e7edf7">L2</text>
+<rect x="580" y="102" rx="3" width="114.2" height="15" fill="#76b2fa"/>
+<text x="819" y="116" font-size="16" fill="#e7edf7">33</text>
+<text x="535" y="150" font-size="16" fill="#e7edf7">L3</text>
+<rect x="580" y="136" rx="3" width="114.2" height="15" fill="#76b2fa"/>
+<text x="819" y="150" font-size="16" fill="#e7edf7">33</text>
+<text x="535" y="184" font-size="16" fill="#e7edf7">L4</text>
+<rect x="580" y="170" rx="3" width="114.2" height="15" fill="#76b2fa"/>
+<text x="819" y="184" font-size="16" fill="#e7edf7">33</text>
+<text x="30" y="247" font-size="16" fill="#a8c1df">t = 76,0 фс     •     A = 0,865     •     Nэфф = 13,6     •     Лист с наибольшим Nэфф в последнем кадре</text>
+</svg>
