@@ -10,46 +10,11 @@ _TRANSPORT = r"""
 // exit offsets, adjacency and exit faces. Dynamic: sigma, alpha, emission,
 // compact wall power and reflectance (only for the bottom leaves).
 // Each queue barrier between kernels makes the complete previous hop visible.
-__kernel void collide_COUNT(__global const double *src, __global double *state,
-                      __global double *flight, int n, int b, __global const double *data, int walls, int hg, int init){
-    const int m=COUNT;
-    int t=get_global_id(0), cell=t/b, nb=n*b, count=nb*m;
-    __global const double *up=src+3*m, *phase=up+m, *rate=phase+m*m;
-    __global const double *sigma=data, *bottom=rate+m*n, *alpha=data+n;
-    int wall=(int)bottom[n+cell], w=wall*b+t%b;
-    double source=init && wall>=0?alpha[2*nb+w]:0.;
-    double reflect=wall>=0?alpha[2*nb+walls*b+w]:0.;
-    double lengths[COUNT], inv[COUNT], sum=0., escape=0., down=0., s=sigma[cell];
-    for(int j=0;j<m;j++){
-        int id=t+j*nb;
-        double f=rate[j*n+cell]+alpha[t];
-        double p=init?alpha[nb+t]/m+up[j]*source:state[id];
-        inv[j]=1./(f+s);
-        lengths[j]=p*inv[j];
-        sum+=lengths[j];
-        escape+=f*inv[j];
-    }
-    for(int j=0;j<m;j++){
-        int id=t+j*nb;
-        if(!hg)lengths[j]+=inv[j]*sum*s/escape;
-        flight[id]=lengths[j];
-        state[count+id]=(init?0.:state[count+id])+lengths[j];
-        down+=max(0.,-src[3*j+2])*bottom[cell]*lengths[j];
-    }
-    for(int j=0;j<m;j++){
-        double q=0.;
-        if(hg && s>0.)
-            for(int k=0;k<m;k++)q+=phase[j*m+k]*lengths[k];
-        state[t+j*nb]=s*q+up[j]*down*reflect;
-    }
-}
-
-__kernel void gather_faces_COUNT(__global const double *src, __global double *state,
-                           __global double *flight, int n, int b){
+inline void incoming_COUNT(__global const double *src, __global const double *state,
+                           __global const double *flight, int n, int b, double *incoming){
     const int m=COUNT;
     int t=get_global_id(0), cell=t/b, nb=n*b;
     __global const double *ptr=src+4*m+m*m+m*n+2*n+4, *links=ptr+n+1;
-    double residual=0.;
     // Each octant occurs once per group of eight ordinates. Load each
     // face only once per group and keep the partial sums in registers.
     for(int start=0;start<m;start+=8){
@@ -67,9 +32,71 @@ __kernel void gather_faces_COUNT(__global const double *src, __global double *st
         }
         #pragma unroll
         for(int j=0;j<8;j++){
-            state[t+(start+j)*nb]=p[j];
-            residual+=p[j];
+            incoming[start+j]=p[j];
         }
+    }
+}
+
+__kernel void collide_COUNT(__global const double *src, __global double *state,
+                      __global double *flight, int n, int b, __global double *data, int walls, int hg, int mode){
+    const int m=COUNT;
+    int t=get_global_id(0), cell=t/b, nb=n*b, count=nb*m;
+    __global const double *up=src+3*m, *phase=up+m, *rate=phase+m*m;
+    __global const double *sigma=data, *bottom=rate+m*n, *alpha=data+n;
+    int wall=(int)bottom[n+cell], w=wall*b+t%b;
+    int init=mode==0;
+#if COUNT == 8
+    // Step one writes the tail of data. Subsequent steps alternate
+    // destinations so neighbours always see a complete previous flight.
+    __global double *tail=data+n+2*nb+2*walls*b;
+    __global double *next=mode==2?flight:tail;
+    double incoming[COUNT];
+    if(mode>=2)incoming_COUNT(src,state,mode==2?tail:flight,n,b,incoming);
+#else
+    // At 24 ordinates the extra register pressure costs more than the
+    // saved dispatches on the reference device. Keep the separate gather.
+    __global double *next=flight;
+#endif
+    double source=init && wall>=0?alpha[2*nb+w]:0.;
+    double reflect=wall>=0?alpha[2*nb+walls*b+w]:0.;
+    double lengths[COUNT], inv[COUNT], sum=0., escape=0., down=0., s=sigma[cell];
+    for(int j=0;j<m;j++){
+        int id=t+j*nb;
+        double f=rate[j*n+cell]+alpha[t];
+#if COUNT == 8
+        double p=init?alpha[nb+t]/m+up[j]*source:(mode>=2?incoming[j]:state[id]);
+#else
+        double p=init?alpha[nb+t]/m+up[j]*source:state[id];
+#endif
+        inv[j]=1./(f+s);
+        lengths[j]=p*inv[j];
+        sum+=lengths[j];
+        escape+=f*inv[j];
+    }
+    for(int j=0;j<m;j++){
+        int id=t+j*nb;
+        if(!hg)lengths[j]+=inv[j]*sum*s/escape;
+        next[id]=lengths[j];
+        state[count+id]=(init?0.:state[count+id])+lengths[j];
+        down+=max(0.,-src[3*j+2])*bottom[cell]*lengths[j];
+    }
+    for(int j=0;j<m;j++){
+        double q=0.;
+        if(hg && s>0.)
+            for(int k=0;k<m;k++)q+=phase[j*m+k]*lengths[k];
+        state[t+j*nb]=s*q+up[j]*down*reflect;
+    }
+}
+
+__kernel void gather_faces_COUNT(__global const double *src, __global double *state,
+                           __global double *flight, int n, int b){
+    const int m=COUNT;
+    int t=get_global_id(0), cell=t/b, nb=n*b;
+    double incoming[COUNT], residual=0.;
+    incoming_COUNT(src,state,flight,n,b,incoming);
+    for(int j=0;j<m;j++){
+        state[t+j*nb]=incoming[j];
+        residual+=incoming[j];
     }
     flight[m*nb+t]=residual;
 }
@@ -144,7 +171,7 @@ def march(op, alpha, scatter, emitted, surface, eps, cover, progress):
     src = np.concatenate([a.ravel() for a in (scatter, alpha, emitted, surface, reflect)])
     residual = np.empty(bands)
     result = np.empty((n+walls+3, bands))
-    sizes = (src.nbytes, 16*m*size, max(8*(m+1)*size, result.nbytes))
+    sizes = (src.nbytes+(8*m*size if m == 8 else 0), 16*m*size, max(8*(m+1)*size, result.nbytes))
     if any(a > b for a, b in zip(sizes, gpu.sizes, strict=True)):
         raise ValueError('Превышена память буферов углового переноса OpenCL.')
     data, state, flight = (P(x) for x in gpu.scratch)
@@ -164,27 +191,32 @@ def march(op, alpha, scatter, emitted, surface, eps, cover, progress):
         check(cl.clEnqueueNDRangeKernel(queue, kernel, 1, None, ct.byref(S(count)),
                                         None, 0, None, None), 'angular hop')
 
-    collide = prepare(f'collide_{m}', grid, state, flight, n, bands, data, walls, int(bool(op.g)), 1)
+    # Independent kernel handles keep argument bindings stable for all hops.
+    args = (grid, state, flight, n, bands, data, walls, int(bool(op.g)))
+    first, resume = [prepare(f'collide_{m}_{mode}', *args, mode) for mode in (0, 1)]
     gather = prepare(f'gather_faces_{m}', grid, state, flight, n, bands)
+    if m == 8:
+        even, odd = [prepare(f'collide_{m}_{mode}', *args, mode) for mode in (2, 3)]
+        hops = (even, odd)*3+(even, gather)
+    else:
+        hops = (gather, resume)*7+(gather,)
     # The tail of flight stores one residual per leaf and band. The full path
     # stays in state until the last hop. Never alias the dynamic inputs.
     reduce = prepare('residual_sum', flight, flight, n, bands, m)
-    for step in range(1, 257):
-        if step == 2:
-            bind(collide, 8, ct.c_int(0))
-        launch(collide, size)
-        launch(gather, size)
-        if step % 8 == 0:
-            # Gather has consumed the first m*n*b entries of flight, so
-            # the reduction can reuse its head without a new allocation.
-            launch(reduce, bands)
-            gpu.read(flight, 0, residual, 'angular residual')
-            if progress:
-                progress()
-            if np.all(residual <= 1e-11*total):
-                launch(prepare('summarize', grid, state, flight, n, bands, m, walls), (n+3)*bands)
-                gpu.read(flight, 0, result, 'angular moments')
-                if not np.isfinite(result).all() or np.any(result < 0):
-                    raise ArithmeticError('Недопустимый поток излучения на GPU.')
-                return result[:n], result[n:n+walls], result[-3:], step
+    for step in range(8, 257, 8):
+        launch(first if step == 8 else resume, size)
+        for kernel in hops:
+            launch(kernel, size)
+        # Gather has consumed the first m*n*b entries of flight, so
+        # the reduction can reuse its head without a new allocation.
+        launch(reduce, bands)
+        gpu.read(flight, 0, residual, 'angular residual')
+        if progress:
+            progress()
+        if np.all(residual <= 1e-11*total):
+            launch(prepare('summarize', grid, state, flight, n, bands, m, walls), (n+3)*bands)
+            gpu.read(flight, 0, result, 'angular moments')
+            if not np.isfinite(result).all() or np.any(result < 0):
+                raise ArithmeticError('Недопустимый поток излучения на GPU.')
+            return result[:n], result[n:n+walls], result[-3:], step
     raise ArithmeticError(FAILURE)

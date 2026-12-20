@@ -1,5 +1,6 @@
 """Compare isolated CPU and OpenCL transport at both ends of the phase range."""
 import argparse
+from unittest.mock import patch
 from pathlib import Path
 import sys
 from time import perf_counter
@@ -52,7 +53,11 @@ def check(adapter, repeats=0):
                 # Change only the sources. The geometry must survive and
                 # neither path lengths nor wall fluxes may leak across calls.
                 scaled = (*inputs[:2], .5*inputs[2], .5*inputs[3], *inputs[4:])
-                second = op.solve(*scaled)
+                with patch.object(card.cl, 'clEnqueueNDRangeKernel',
+                                  wraps=card.cl.clEnqueueNDRangeKernel) as enqueue:
+                    second = op.solve(*scaled)
+                blocks = second[-1]//8
+                assert enqueue.call_count == blocks*(10 if count == 8 else 17)+1  # final moments
                 np.testing.assert_allclose(op.path_sum, .5*reference, rtol=1e-10, atol=1e-18)
                 for x, y in zip(cpu[:3], second[:3], strict=True):
                     np.testing.assert_allclose(.5*x, y, rtol=1e-10, atol=1e-12)
@@ -61,7 +66,8 @@ def check(adapter, repeats=0):
                 for x, y in zip(cpu, gpu, strict=True):
                     np.testing.assert_allclose(x, y, rtol=1e-10, atol=1e-12, equal_nan=False)
                 error = max(np.max(abs(x-y)) for x, y in zip(cpu[:3], gpu[:3]))
-                print(count, 'directions, g =', phase, cpu[-1], 'hops, max difference (J)', error)
+                print(count, 'directions, g =', phase, cpu[-1], 'hops,', enqueue.call_count,
+                      'dispatches, max difference (J)', error)
     finally:
         card.close()
 

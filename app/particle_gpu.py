@@ -163,7 +163,8 @@ class GPU:
         if spatial:
             extra = (10*2**20, 20*2**20)
         if angular:
-            extra += (12*2**20,)
+            # The input tail doubles as a second directional flight buffer.
+            extra = (15*2**20, 20*2**20, 12*2**20)
         # One AMR generation per device. No allocation per time step.
         self.static_sizes = dict(ordinates=7<<20, gas_rays=4<<20, subfaces=1<<20, eos=128<<10) if angular else {}
         self.pending = []
@@ -212,7 +213,11 @@ class GPU:
                 if angular:
                     self.static = {name: new('MemObject', self.context, 1, size, None, method='Buffer')
                                    for name, size in self.static_sizes.items()}
-                    for name in ('residual_sum', 'summarize', 'collide_8', 'gather_faces_8', 'collide_24', 'gather_faces_24',
+                    for count in (8, 24):
+                        for mode in range(4 if count == 8 else 2):
+                            name = f'collide_{count}'
+                            self.kernels[f'{name}_{mode}'] = new('Kernel', prog, name.encode())
+                    for name in ('residual_sum', 'summarize', 'gather_faces_8', 'gather_faces_24',
                                  'levels', 'photons', 'screening', 'capture',
                                  'gas_optics', 'gas_rays', 'sea', 'vacancy', 'resonances'):
                         self.kernels[name] = new('Kernel', prog, name.encode())
