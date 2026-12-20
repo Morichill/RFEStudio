@@ -15,6 +15,9 @@ def validate(cfg):
     for key, low, high in [('shots',1,32),('bins',3,16),('tracers',0,128)]:
         if type(s.get(key)) is not int or not low <= s[key] <= high:
             raise ValueError(f'{key} — целое от {low} до {high}.')
+    for name in ('continue_plume','feedback'):
+        if type(s.get(name,False)) is not bool:
+            raise ValueError('Проверьте параметры переноса факела и обратной связи.')
     if 'powers' in s:
         if not isinstance(s['powers'],list) or len(s['powers']) != s['shots']:
             raise ValueError('Укажите по одному множителю мощности на импульс.')
@@ -23,6 +26,10 @@ def validate(cfg):
     for key, low, high in [('gap_ns',0,1e12),('relax_ns',1e-4,1e12),('sinter_Hz',0,1e16),
                            ('activation_eV',0,30),('fracture_Jkg',1,1e12),('screen_nm',0,1e6)]:
         _num(s.get(key),key,low,high)
+    if s.get('continue_plume') and s['shots']>1:
+        step = _num(s.get('gap_step_ns',.01),'Шаг факела в паузе',1e-6,1e3)
+        if s['gap_ns']/step>4096:
+            raise ValueError('Более 4096 шагов факела в паузе. Сократите паузу или измените шаг.')
 
 
 def optics(a, sections, area, rho, wavelengths, gpu=None):
@@ -65,6 +72,7 @@ class Film:
     def __init__(self, c, area):
         self.cfg, self.opt, self.area = c['series'], c['aerosol'], area
         self.layer = np.zeros((c['side']**2,self.cfg['bins'],3))
+        self.gas = None
         self.mass = self.position = self.heat = None
         self.rows, self.maps, self.spectra, self.fdtd = [], [], [], []
         self.dose = np.zeros(len(self.layer))

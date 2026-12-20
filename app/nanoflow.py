@@ -83,12 +83,30 @@ def face_rates(data, edges, deposit):
                                          np.where(b<0, 0., np.maximum(0., -vel)+diffusion)))
 
 
+def exchange(momentum, dm, mass, count, charge, velocity, field, gas_mass, dt, rho, mu, bz):
+    """Absolute SI per leaf. Electric kick, centred magnetic rotation, exact drag."""
+    r = np.cbrt(3*divide(mass,count)/(4*np.pi*rho))
+    p = momentum+dm[:,None]*velocity+.5*dt*charge[:,None]*field
+    t = .5*dt*bz*divide(charge,mass)
+    a,b = (1-t*t)/(1+t*t), 2*t/(1+t*t)
+    p[:,0],p[:,1] = a*p[:,0]+b*p[:,1], a*p[:,1]-b*p[:,0]
+    p += .5*dt*charge[:,None]*field
+    slip = divide(p,mass[:,None])-velocity
+    reduced = divide(mass,mass+gas_mass)*gas_mass
+    strength = -np.expm1(-divide(dt*6*np.pi*mu*r*count,reduced))
+    impulse = (reduced*strength)[:,None]*slip
+    heat = .5*reduced*strength*(2-strength)*np.sum(slip**2,axis=1)
+    return np.column_stack((p-impulse,impulse,heat))
+
+
 class Cloud:
     def __init__(self, gas, cfg, rho, tb, latent, ambient):
         self.opt = cfg['nano']
         self.aero = cfg['aerosol']
         self.rho, self.tb, self.latent, self.ambient = rho, tb, latent, ambient
         self.mom = np.zeros((gas.grid.n, 3))  # kg, number, C per leaf
+        self.incoming = self.drag_heat = self.drag_impulse = 0.
+        self.dust = np.zeros_like(self.mom) if cfg.get('series',{}).get('feedback') else None
         self.surface = np.zeros((gas.nr, 3))
         self.total = self.out = self.energy = self.collisions = self.elapsed = 0.
         self.limited = 0
@@ -101,7 +119,11 @@ class Cloud:
 
     def remap(self, matrix, old_volume, grid):
         from grid_ops import gather
-        self.mom = gather(matrix,self.mom/old_volume[:,None],self.gpu)*(grid.area*grid.weight[:,None])
+        values = self.mom if self.dust is None else np.column_stack((self.mom,self.dust))
+        moved = gather(matrix,values/old_volume[:,None],self.gpu)*(grid.area*grid.weight[:,None])
+        self.mom = moved[:,:3]
+        if self.dust is not None:
+            self.dust = moved[:,3:]
         if self.pop is not None:
             self.pop.remap(matrix,old_volume,grid,self.gpu)
 
@@ -122,7 +144,10 @@ class Cloud:
             field += [o['Ex'],o['Ey'],o['Ez']]
             data = np.column_stack((data,field))
         if gas.gpu:
-            y, flux = gas.gpu.nano(g, data, params, a['deposit'])
+            if self.dust is None:
+                y, flux = gas.gpu.nano(g, data, params, a['deposit'])
+            else:
+                y, flux, response = gas.gpu.nano(g, data, params, a['deposit'], self.dust, gas.mass*gas.area)
         else:
             y = rates(data, params)
         dm = np.minimum(y[:, 0], data[:, 1])
@@ -148,6 +173,21 @@ class Cloud:
             gas.state()
         if not self.mom[:, 0].any():
             return
+        if self.dust is not None:
+            if not gas.gpu:
+                response = exchange(self.dust,dm,*self.mom.T,velocity,field,gas.mass*gas.area,
+                                    dt,self.rho,params[7],o['Bz'])
+                y[:,3:6] = divide(response[:,:3],self.mom[:,0,None])
+            self.dust = response[:,:3]
+            impulse,heat = response[:,3:6],response[:,6]
+            gas.momentum += impulse/gas.area[:,None]
+            gas.speed = divide(np.linalg.norm(gas.momentum,axis=1),gas.mass)
+            gas.eh += heat/gas.area
+            gas.state()
+            self.drag_heat += heat.sum()
+            self.drag_impulse += np.linalg.norm(impulse,axis=1).sum()
+            # Remove work and heat returned to the gas from its net transfer to dust.
+            self.energy -= heat.sum()+np.sum(impulse*.5*(velocity+divide(gas.momentum,gas.mass[:,None])))
         if not gas.gpu:
             faces = np.column_stack((y[:, 3:8], *g.width))
             flux = face_rates(faces, g.links, a['deposit'])
@@ -171,7 +211,12 @@ class Cloud:
         values = self.mom
         if self.pop is not None:
             values = np.column_stack((values,self.pop.data.reshape(g.n,-1)))
+        if self.dust is not None:
+            values = np.column_stack((values,self.dust))
         shifted = gather(matrix,values,self.gpu)
+        if self.dust is not None:
+            self.dust = shifted[:g.n,-3:].copy()
+            shifted = shifted[:,:-3]
         self.mom = shifted[:g.n,:3].copy()
         self.out += shifted[-1,0]
         self.surface += shifted[g.n:-1,:3]
@@ -186,7 +231,7 @@ class Cloud:
 
     def result(self, g):
         mass, count, charge = self.surface.T
-        err = abs(self.total-self.out-self.mom[:, 0].sum()-mass.sum())/max(self.total, 1e-300)
+        err = abs(self.total+self.incoming-self.out-self.mom[:, 0].sum()-mass.sum())/max(self.total+self.incoming, 1e-300)
         if not np.isfinite(err) or err > 1e-8:
             raise ArithmeticError('Нарушен баланс конденсата на сетке AMR.')
         radius = np.cbrt(3*divide(mass, count)/(4*np.pi*self.rho))
@@ -196,6 +241,10 @@ class Cloud:
         extra = {}
         if self.pop is not None:
             extra['population'] = self.pop.result()
+            if self.dust is not None:
+                extra['momentum_kgms'] = self.dust.tolist()
+            extra.update(incoming_pg=self.incoming*1e15,drag_heat_J=self.drag_heat,
+                         drag_impulse_Ns=self.drag_impulse)
             if not np.allclose(self.pop.deposit.sum(axis=1)[:,:2],self.surface[:,:2],atol=1e-40,rtol=1e-7):
                 raise ArithmeticError('Нарушен баланс размерных фракций.')
         return dict(**extra,history=self.history, surface=rows.tolist(), step_um=g.spacing[0]*1e6,

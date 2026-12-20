@@ -99,7 +99,7 @@ class Plume:
 
     def results(self, area):
         energy = self.u+.5*self.mass*self.speed**2
-        total = area@(self.injected+self.absorbed)
+        total = area@(self.injected+self.absorbed)+getattr(self,'incoming_J',0.)
         radiation = area@self.radiation if hasattr(self, "radiation") else 0.
         transfer = self.cloud.energy if getattr(self, "cloud", None) is not None else 0.
         error = abs(total+radiation-transfer-area@(energy+self.escaped))/max(total+abs(radiation), 1e-300)

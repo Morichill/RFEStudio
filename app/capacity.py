@@ -64,8 +64,8 @@ def estimate(kind,d,nbytes=0):
                     ram += 512*MiB
                     disk += 16*MiB
                 if "series" in controls:
-                    ram += 256*MiB
-                    disk += 64*MiB
+                    ram += 352*MiB
+                    disk += 80*MiB
                 if "wave3d" in controls or "nano" in controls:
                     ram += 128*MiB
                     disk += 16*MiB

@@ -349,20 +349,23 @@ class GPU:
             raise ArithmeticError('Ошибка OpenCL при росте частиц.')
         return history, bins.sum(axis=0)
 
-    def nano(self, grid, data, params, deposit):
+    def nano(self, grid, data, params, deposit, dust=None, gas_mass=None):
         """One upload, two in-order kernels and a single compact readback."""
         n, nf = grid.n, len(grid.links)
-        length = 4*n+2*nf
+        coupled = int(dust is not None)
+        length = 4*n+2*nf+7*n*coupled
         fields = data[:,11:] if data.shape[1]==14 else np.broadcast_to(params[10:13], (n,3))
         src = np.ascontiguousarray(np.column_stack((data[:,:11], grid.scale, fields)), dtype=np.float64)
-        if src.shape != (n, 15) or src.nbytes > self.sizes[0] or (length+6*n)*8 > self.sizes[1]:
+        if coupled:
+            src = np.column_stack((src,dust,gas_mass))
+        if src.shape != (n, 15+4*coupled) or src.nbytes > self.sizes[0] or (length+6*n)*8 > self.sizes[1]:
             raise ValueError('Превышен размер буферов переноса частиц.')
         links = self.resident('subfaces', grid.links,
                               lambda: np.ascontiguousarray(grid.links[:, :4], dtype=np.int32))
         self.upload(self.scratch[0], src, 'nano_growth')
         dest = P(self.scratch[1])
-        growth = [P(self.scratch[0]), dest, *map(ct.c_double, params), ct.c_int(length)]
-        flux = [dest, links, ct.c_int(n), *map(ct.c_double, (deposit, grid.spacing[0], grid.spacing[2]))]
+        growth = [P(self.scratch[0]), dest, *map(ct.c_double, params), ct.c_int(length),ct.c_int(coupled)]
+        flux = [dest, links, ct.c_int(n), *map(ct.c_double, (deposit, grid.spacing[0], grid.spacing[2])),ct.c_int(length)]
         for name, count, args in [('nano_growth', n, growth), ('nano_flux', nf, flux)]:
             kernel = self.kernels[name]
             for i, arg in enumerate(args):
@@ -373,7 +376,9 @@ class GPU:
         self.read(self.scratch[1], 0, result, 'nano_flux')
         if not np.isfinite(result).all():
             raise ArithmeticError('Ошибка OpenCL в переносе частиц.')
-        return result[:4*n].reshape(n,4), result[4*n:].reshape(nf,2)*grid.face_area[:, None]
+        stop = 4*n+2*nf
+        pair = result[:4*n].reshape(n,4), result[4*n:stop].reshape(nf,2)*grid.face_area[:, None]
+        return (*pair,result[stop:].reshape(n,7)) if coupled else pair
 
     def evaluate(self, particles, cfg, d):
         radius = 2.2*d

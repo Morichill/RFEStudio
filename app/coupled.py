@@ -227,7 +227,7 @@ def solve(spec, options, report):
             scale = film.cfg.get('powers', [1.]*shots)[shot]
             result = evolve(dict(cfg,power=cfg['power']*scale), spec, options, c, flow, plasma, geometry, gpu, update, film)
             pop = result['cloud']['population']
-            film.records.append(dict(pulse_uJ=result['pulse_uJ'], budget_uJ=result['budget_uJ'],
+            film.records.append(dict(**result['carry'],pulse_uJ=result['pulse_uJ'], budget_uJ=result['budget_uJ'],
                                      mass_error=result['mass_error'],energy_error=result['energy_error'],
                                      sizes=pop['sizes'],hits=pop['hits'],peak_field=pop['peak_field'],
                                      grains=result.get('grains')))
@@ -313,7 +313,14 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
     areas = np.full(nr, area)
     extended = 'volume' in c
     viscous = 0.
-    if extended:
+    continuing = film is not None and film.cfg.get('continue_plume',False)
+    if continuing and film.gas is not None:
+        from angular import AngularSpectrum
+        from interpulse import restart
+        gas = film.gas
+        restart(gas)
+        spectrum = AngularSpectrum(c['volume'],gas.grid,ambient,gpu,gas.threshold)
+    elif extended:
         from volume_plume import VolumePlume
         from spectral import Spectrum
         config = c['volume']
@@ -341,9 +348,11 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
     else:
         gas = KineticPlume(plasma, nr, wavelength, areas)
         gas.radiation = np.zeros(nr)
-    if 'nano' in c:
+    if 'nano' in c and gas.cloud is None:
         from nanoflow import Cloud
         gas.cloud = Cloud(gas, c, rho[0], p['tb'][0], p['vapor'][0], ambient)
+    if film is not None:
+        incoming_pg = gas.area@gas.mass*1e15
     evaluate = gpu.evaluate if gpu else particle_cpu.evaluate
     device = gpu.name if gpu else 'CPU · NumPy'
     if extended and gas.local:
@@ -510,6 +519,15 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
             frame, drops = capture(end, x, v, mass, rho, temp, liquid, d, base)
             frames.append(frame)
 
+    idle = []
+    if continuing:
+        from interpulse import advance
+        film.gas = gas
+        if len(film.rows)+1 < film.cfg['shots'] and mass.any():
+            idle,leak = advance(gas,spectrum,film.cfg,ambient,report)
+            escaped += leak
+            if len(idle)>1:
+                gas.sample(times[-1]+film.cfg['gap_ns']*1e-9)
     plume = gas.results(areas)
     plume['net_radiation_uJ'] = float(gas.area@gas.radiation*1e6)
     if extended:
@@ -557,6 +575,8 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
         if gas.cloud is not None:
             budget['condensate'] = gas.cloud.energy
     if film is not None:
+        if continuing:
+            budget['incoming_plume'] = -getattr(gas,'incoming_J',0.)
         budget.update(film_abs=film.dose.sum(), film_refl=film.refl, initial=-initial)
         film.mass, film.position = mass.copy(), x.copy()
         film.heat = (energy+carriers)*np.exp(-film.cfg['gap_ns']/film.cfg['relax_ns'])
@@ -591,6 +611,12 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
             extra['wave3d'] = thermosound.solve(c, times, heat3, rho[s], dz[s], layer[s], d, report)
     if 'nano' in c:
         extra['cloud'] = gas.cloud.result(gas.grid)
+        if film is not None:
+            cloud = gas.cloud
+            extra['carry'] = dict(gap=idle,in_gas_pg=incoming_pg,out_gas_pg=gas.area@gas.mass*1e15,
+                                  in_dust_pg=cloud.incoming*1e15,out_dust_pg=cloud.mom[:,0].sum()*1e15,
+                                  drag_heat_J=cloud.drag_heat,drag_impulse_Ns=cloud.drag_impulse,
+                                  gas_abs_uJ=plume['absorbed_uJ'])
         if gas.cloud.limited:
             warnings.append('Быстрый перенос частиц. Проверьте сходимость по времени.')
     if 'aerosol' in c:

@@ -65,6 +65,22 @@ def compare(adapter):
             for a,b in zip(coefficients(None),coefficients(card)):
                 np.testing.assert_allclose(a,b,rtol=1e-6,atol=1e-28)
             measure('growth and flux '+str(g.n),card,coefficients)
+            dust = rng.normal(size=(g.n,3))*1e-15
+            gas_mass = 1.15*data[:,1]
+            field = np.broadcast_to(params[10:13],dust.shape)
+            def coupled(device):
+                if device:
+                    return device.nano(g,data,params,20.,dust,gas_mass)
+                y = nanoflow.rates(data,params)
+                dm = y[:,0]
+                m = data[:,5]+dm
+                response = nanoflow.exchange(dust,dm,m,y[:,1],y[:,2],data[:,8:11],field,
+                                             gas_mass-dm,params[0],params[2],params[7],params[-1])
+                faces = np.column_stack((response[:,:3]/m[:,None],y[:,6:8],*g.width))
+                return y[:,[0,1,2,8]], nanoflow.face_rates(faces,g.links,20.), response
+            for a,b in zip(coupled(None),coupled(card)):
+                np.testing.assert_allclose(a,b,rtol=1e-6,atol=1e-28)
+            measure('growth, feedback and flux '+str(g.n),card,coupled)
     finally:
         if card is not None:
             card.close()

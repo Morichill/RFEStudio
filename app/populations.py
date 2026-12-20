@@ -1,7 +1,8 @@
 """Size sections and diagnostic inertial grains on a common AMR flow."""
 import numpy as np
 from scipy.constants import epsilon_0, k
-from scipy.fft import dstn, idstn
+from scipy.sparse import csr_matrix, diags
+from scipy.sparse.linalg import cg
 from scipy.spatial import cKDTree
 from grid_ops import gather
 
@@ -16,21 +17,43 @@ def regroup(state, rho):
     return result
 
 
+def field_operators(g, screening):
+    """Integrated screened Poisson operator. Exterior faces held at zero volts."""
+    i, axis, inside = g.a, g.axis, ~g.open
+    j = np.maximum(g.b, 0)
+    width = np.asarray(g.width)
+    left = width[axis,i]
+    right = width[axis,j]*inside
+    conductance = 2*g.face_area/(left+right)
+    u,v = i[inside],j[inside]
+    off = -conductance[inside]
+    diag = g.volume/screening**2 + np.bincount(i,conductance,minlength=g.n)
+    diag += np.bincount(v,-off,minlength=g.n)
+    matrix = diags(diag,format='csr') + csr_matrix((np.r_[off,off],
+                        (np.r_[u,v],np.r_[v,u])),shape=(g.n,g.n))
+    # Linear face potential, shared by both leaves of every subface.
+    d = axis[inside]
+    f = g.face_area[inside]/(left[inside]+right[inside])
+    a,b = f*right[inside],f*left[inside]
+    rows = np.r_[3*u+d,3*u+d,3*v+d,3*v+d]
+    grad = csr_matrix((np.r_[-a,-b,a,b]/g.volume[rows//3],
+                       (rows,np.r_[u,v,u,v])),shape=(3*g.n,g.n))
+    return matrix, diags(1/diag), grad
+
+
 def solve_field(grid, charge, screen_nm):
-    """Grounded coarse box. Linear screening length zero disables self forces."""
     if not screen_nm or not charge.any():
         return np.zeros((grid.n,3))
-    shape = grid.shape
-    source = np.bincount(grid.parent,charge,minlength=grid.parents).reshape(shape)
-    source /= np.prod(grid.spacing)*epsilon_0
-    eig = np.full(shape,1/(screen_nm*1e-9)**2)
-    for axis,(n,d) in enumerate(zip(shape,grid.spacing[::-1])):
-        lam = (2*np.sin(np.pi*np.arange(1,n+1)/(2*(n+1)))/d)**2
-        eig += lam.reshape(tuple(n if j==axis else 1 for j in range(3)))
-    phi = idstn(dstn(source,type=1)/eig,type=1)
-    padded = np.pad(phi,1)
-    return -np.column_stack([np.gradient(padded,d,axis=2-i)[1:-1,1:-1,1:-1].ravel()[grid.parent]
-                             for i,d in enumerate(grid.spacing)])
+    cache = getattr(grid,'field_cache',None)
+    if cache is None or cache[0] is not grid.ids or cache[1] != screen_nm:
+        cache = grid.field_cache = (grid.ids,screen_nm,*field_operators(grid,screen_nm*1e-9))
+    matrix,pre,grad = cache[2:]
+    scale = np.max(np.abs(charge))
+    potential,info = cg(matrix,charge/scale,M=pre,rtol=1e-10,atol=0.,maxiter=1000)
+    if info:
+        raise ArithmeticError('Не сошлось решение уравнения Пуассона на AMR.')
+    potential *= scale/epsilon_0
+    return (grad@potential).reshape(-1,3)
 
 
 def contacts(pos, v, r, mass):
