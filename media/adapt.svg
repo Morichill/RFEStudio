@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="355" viewBox="0 0 960 355" role="img" aria-labelledby="title description">
+<title id="title">Распределение фотоэлектронов при рождении</title>
+<desc id="description">Из двух ветвей захвата в первом газе получены две группы во втором газе. В интервале от 0,5 до 0,75 эВ вес 288,74. От 1 до 1,5 эВ вес 523,54.</desc>
+<rect width="960" height="355" rx="18" fill="#10233e"/>
+<g font-family="Segoe UI,Arial,sans-serif" fill="#f3f8ff">
+<text x="36" y="46" font-size="26" font-weight="600">Энергия фотоэлектронов при рождении</text>
+<text x="36" y="79" font-size="17" fill="#b9cce3">Газ 2 · два канала захвата · суммарный вес электронов по интервалам</text>
+<g stroke="#38506b">
+<path d="M225 107V264M425 107V264M625 107V264M825 107V264"/>
+</g>
+<g font-size="20">
+<text x="36" y="150">0,50–0,75 эВ</text>
+<rect x="225" y="120" width="288.74" height="44" rx="4" fill="#53d5c1"/>
+<text x="528" y="150">288,74</text>
+<text x="36" y="227">1,00–1,50 эВ</text>
+<rect x="225" y="197" width="523.54" height="44" rx="4" fill="#ffbd62"/>
+<text x="763" y="227">523,54</text>
+</g>
+<g fill="#b9cce3" font-size="16" text-anchor="middle">
+<text x="225" y="284">0</text><text x="425" y="284">200</text><text x="625" y="284">400</text><text x="825" y="284">600</text>
+</g>
+<text x="36" y="326" font-size="16" fill="#b9cce3">Синтетическая смесь. Остальные четыре интервала пусты. Энергия измеряется до столкновений.</text>
+</g></svg>
