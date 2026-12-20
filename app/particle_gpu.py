@@ -189,7 +189,8 @@ class GPU:
                 from gas_gpu import KERNELS as GAS
                 from dense_gpu import KERNELS as DENSE
                 from quantum_gpu import KERNELS as QUANTUM
-                code += DENSE+QUANTUM+KERNELS+GAS
+                from afterpulse_gpu import KERNELS as AFTER
+                code += DENSE+QUANTUM+KERNELS+GAS+AFTER
                 if spatial:
                     from profile_gpu import KERNELS as PROFILES
                     code += PROFILES
@@ -207,7 +208,7 @@ class GPU:
             self.buffers = [new('MemObject', self.context, 1, size, None, method='Buffer') for size in sizes]
             if extended:
                 self.kernels = {name: new('Kernel', prog, name.encode())
-                                for name in ('laser', 'shield', 'react', 'spectrum', 'euler', 'rays3', 'subfaces')}
+                                for name in ('acoustic', 'dipoles', 'laser', 'shield', 'react', 'spectrum', 'euler', 'rays3', 'subfaces')}
                 if spatial:
                     self.kernels['profile_w'] = new('Kernel', prog, b'profile_w')
                 if angular:

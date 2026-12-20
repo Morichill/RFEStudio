@@ -22,6 +22,8 @@ def settings(options, layers):
         raise ValueError('Номер OpenCL GPU должен быть целым от 0 до 31.')
     _num(c.get('epsilon'), 'Излучательная способность', 0, 1)
     _num(c.get('grey'), 'Серое поглощение, м²/кг', 0, 1e10)
+    import afterpulse
+    afterpulse.validate(c)
     if 'volume' in c:
         import spectral
         spectral.validate(c['volume'], c['side']**2)
@@ -306,6 +308,7 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
     buried = False
     frames = [capture(0., x, v, mass, rho, temp, liquid, d, base)[0]]
     snapshots = set(np.linspace(0, len(weights)-1, 17, dtype=int))
+    heat_map = np.zeros((len(weights), n//nr)) if 'acoustic' in c else None
     for j, fraction in enumerate(weights):
         duration = times[j+1]-times[j]
         incident = fluence*(fraction/duration)
@@ -366,6 +369,11 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
                 energy += dt*loss-reserve
             decay = -np.expm1(-dt/(p['carrier_ns']*1e-9))
             energy += carriers*decay
+            if heat_map is not None:
+                source = carriers*decay
+                if fraction:
+                    source += dt*loss-reserve
+                heat_map[j] += source.reshape(nr, -1).sum(axis=0)/(nr*area)
             carriers *= 1-decay
             pairs *= 1-decay
 
@@ -504,7 +512,32 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
                       attached_pg=float(mass[tags == 0].sum()*1e15),
                       unresolved_pg=float(mass[tags == -1].sum()*1e15),
                       max_eddy_m2_s=float(eddy), max_compression=float(compression))
-    return dict(model='coupled', device=device, buffer_bytes=gpu.bytes if gpu else 0,
+    extra = {}
+    if heat_map is not None:
+        import afterpulse
+        signal = afterpulse.acoustic(c['acoustic'], times, dz[:n//nr], heat_map, gpu, report)
+        extra['acoustic'] = signal
+        if peak.max() > 0:
+            warnings.append('Плавление или абляция. Прямая линейная фотоакустика даёт только ориентировочную оценку.')
+        if signal['integral_error'] > .01:
+            warnings.append('Сигнал недоразрешён по времени. Сократите интервал остывания.')
+    if 'aerosol' in c:
+        import afterpulse
+        particles = afterpulse.aerosol(c['aerosol'], plume['volume']['escaped_pg']*1e-15,
+                                      nr*area, gas.atom, rho[0], p['tb'][0], p['vapor'][0],
+                                      ambient, gpu, report)
+        extra['aerosol'] = particles
+        if len(spec['layers']) > 1:
+            warnings.append('Для смешанного пара приняты параметры верхнего слоя.')
+        if particles['limited']:
+            warnings.append('Рост ограничен запасом пара. Проверьте сходимость при удвоении числа шагов.')
+        if particles['histogram']:
+            diameter = particles['histogram'][-1][0]
+            if np.pi*diameter/350 > .3 or diameter > particles['thickness_nm']:
+                warnings.append('Размер частиц велик для дипольной модели или толщины слоя. Спектр эффективной среды оценочный.')
+        else:
+            warnings.append('Осадка нет. Показан спектр чистой подложки.')
+    return dict(model='coupled', **extra, device=device, buffer_bytes=gpu.bytes if gpu else 0,
                 spray=spray_data, steps=steps, history=log, plasma=plume, warnings=warnings,
                 pulse_uJ=float(pulse*1e6), absorbed_uJ=float(absorbed*1e6),
                 peak_K=float(max_temp), speed_m_s=float(speed), energy_error=float(error),

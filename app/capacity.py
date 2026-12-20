@@ -57,7 +57,10 @@ def estimate(kind,d,nbytes=0):
                 # Python objects, JSON copies, sparse graph and pair scratch.
                 from spray import MAX_PARTICLES, MAX_PAIRS
                 ram += MAX_PARTICLES*32768 + MAX_PAIRS*512 + gpu
-                if 'volume' in controls:
+                if "acoustic" in controls or "aerosol" in controls:
+                    ram += 128*MiB
+                    disk += 8*MiB
+                if "volume" in controls:
                     grid3d = controls['volume']
                     voxels = grid3d['nz']*controls['side']**2
                     ram += 32*MiB + voxels*(2048+len(grid3d['bands'])*320)
