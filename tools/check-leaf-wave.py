@@ -63,7 +63,7 @@ def reflection():
             baseline = error
 
 
-def coupled(adapter,kinetic=False):
+def coupled(adapter,kinetic=False,closure=False):
     from tests.test_leaf_wave import short_case,ignore,processing
     scheduler = capacity.Scheduler(tempfile.gettempdir())
     spec,opt = short_case()
@@ -90,7 +90,7 @@ def coupled(adapter,kinetic=False):
     if kinetic==6:
         cfg['series']['neutral_gases'][1][3] = 3.
         cfg['series'].update(gas_auto=True,gas_memory_ns=.1,gas_local=True,
-            gas_independent=True,gas_tensor=True,gas_rates=True,gas_adaptive=True,gas_max_nodes=65,gas_local_te=True,gas_eedf=[.5,1.5,5.,20.],gas_sample=3,gas_photo_edges=[.1,.5,1.],
+            gas_eedf_cr=closure,gas_independent=True,gas_tensor=True,gas_rates=True,gas_adaptive=True,gas_max_nodes=65,gas_local_te=True,gas_eedf=[.5,1.5,5.,20.],gas_sample=3,gas_photo_edges=[.1,.5,1.],
             gas_stark=[[1,1.e16,12500.,1.3e5,.01,1.e16],[1,1.e16,12500.,1.6e5,400.,1.e16],[1,1.e16,12500.,2.e5,.01,1.e16]],
             gas_broadening=[[2.e-19,0.]]+[[2.e-19,.001]]*3,gas_photo=[[0.,1.e-20],[0.,1.e-20],[0.,0.]],gas_angle=.55,gas_continuum=[[1.e-20,2.e-20],[0.,0.],[3.e-20,0.]],gas_doppler=True,gas_prd=.6,gas_gamma=[.01,200.,150.,80.],
             gas_cascade=[[1,12000,.4],[1,8000,.2],[2,15000,.6]],gas_widths=[.1,650.,700.,450.],gas_nodes=9,gas_motion=True,alpha_m3s=1.e-8,gas_feedback=True,gas_opacity=[1.e-20,1.e-19,2.e-20,3.e-19],gas_velocity=[[300.,0.,0.],[-100.,0.,20.]],
@@ -143,10 +143,12 @@ def coupled(adapter,kinetic=False):
             print('AMR transfers',a['redistribution']['memory_remaps'],b['redistribution']['memory_remaps'],'continuum',a['continuum_heat_J'])
             print('adaptive',a['redistribution']['expansions'],a['redistribution']['electron_K'],a['photo_hist'])
             print('Line nodes',a['redistribution']['line_nodes'])
+            assert a['eedf_cr']==b['eedf_cr']==closure
+            assert b['redistribution']['history_bytes_per_leaf']==48*sum(b['redistribution']['line_nodes'])
             assert a['redistribution']['node_changes']>0
             assert len(a['electrons']['frames'])>1
             for x,y in zip(a['electrons']['frames'],b['electrons']['frames'],strict=True):
-                for key in ('tensor_K','principal_K','effective','anisotropy','temperature_se_K'):
+                for key in ('tensor_K','principal_K','effective','anisotropy','temperature_se_K','parallel_Pa','perpendicular_Pa'):
                     np.testing.assert_allclose(np.array(x[key],float),np.array(y[key],float),rtol=1.e-6,atol=2.e-6)
                 for r,t in zip(x['rates'],y['rates'],strict=True):
                     for key in ('coefficient_m3s','rate_m3s','se_m3s','events_s'):
@@ -301,3 +303,4 @@ if __name__=='__main__':
         coupled(adapter,4)
         coupled(adapter,5)
         coupled(adapter,6)
+        coupled(adapter,6,True)

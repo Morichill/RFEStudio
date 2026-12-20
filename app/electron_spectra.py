@@ -34,8 +34,10 @@ def validate(s):
     edges = s.get('gas_eedf',[])
     interval = s.get('gas_sample',1)
     local = s.get('gas_local_te',False)
-    if any(type(s.get(name,False))!=bool for name in ('gas_tensor','gas_rates','gas_independent')):
+    if any(type(s.get(name,False))!=bool for name in ('gas_tensor','gas_rates','gas_independent','gas_eedf_cr')):
         raise ValueError('Проверьте параметры диагностики электронов и сетки.')
+    if s.get('gas_eedf_cr') and not (s.get('gas_rates') and s.get('gas_lines')):
+        raise ValueError('Для связи ФРЭЭ с CR нужны линии газа и расчёт скоростей реакций.')
     if (s.get('gas_tensor') or s.get('gas_rates')) and not (edges or local):
         raise ValueError('Для тензора и скоростей укажите границы ФРЭЭ или включите локальную Tₑ.')
     if s.get('gas_independent') and not s.get('gas_max_nodes'):
@@ -104,13 +106,14 @@ class Diagnostics:
         self.time = self.step = 0
         self.frames = []
 
-    def observe(self,p,final=False):
+    def observe(self,p,final=False,dt=None):
         if not (self.local or self.edges.size):
             return
         save = final or self.step%self.interval==0
-        if not save and not self.local:
+        coupled = dt is not None and p.s.get('gas_eedf_cr')
+        if not save and not self.local and not coupled:
             return
-        extra = {} if save and (p.s.get('gas_tensor') or p.s.get('gas_rates')) else None
+        extra = {} if (save or coupled) and (p.s.get('gas_tensor') or p.s.get('gas_rates')) else None
         moments,hist = sample(p,self.edges if save else (),extra)
         if save:
             g = p.grid
@@ -119,7 +122,7 @@ class Diagnostics:
             cells = np.column_stack((centre,size,moments,hist.reshape(g.n,-1)))
             frame = dict(step=self.step,time_s=self.time,cells=cells.tolist(),bins=hist.sum(0).tolist())
             if extra:
-                frame.update(extra)
+                frame.update(extra,pic_seed=p.s.get('pic_seed',271828),pic_initial_seed=p.s.get('pic_initial_seed',271828))
             if self.frames and self.frames[-1]['step']==self.step:
                 self.frames[-1] = frame
             else:
@@ -127,6 +130,9 @@ class Diagnostics:
             # Retain the initial state plus the three most recent samples.
             if len(self.frames)>4:
                 self.frames.pop(1)
+        if coupled:
+            import electron_cr
+            electron_cr.advance(p.fluids,moments,extra,dt)
         return moments[:,4] if self.local else None
 
     def summary(self,p):

@@ -71,6 +71,7 @@ SPLIT = .5*np.tile(1-np.eye(3),(1,2))
 class LeafWave:
     def __init__(self,g,opt):
         self.g,self.opt = g,opt
+        self.bias_T = 0.
         self.faces = Faces(g,opt.get('pml',0))
         self.vol = g.volume
         wave = opt.get('probe_Vm',0.)*np.cos(2*np.pi*geometry(g)[:,2]/(g.shape[0]*g.spacing[2]))
@@ -129,6 +130,7 @@ class LeafWave:
         self.faces = Faces(g,self.opt.get('pml',0))
         if self.pic:
             self.pic.rebin(g)
+            self.pic.magnetic_T = self.u.sum(axis=1)[:,3:]/c+[0.,0.,self.bias_T]
             if self.stokes:
                 from face_ampere import Stokes
                 self.stokes = Stokes(self,extra)
@@ -153,6 +155,8 @@ class LeafWave:
         p = self.pic
         if p is not None:
             from neutral_gas import finish
+            if p.fluids:
+                p.magnetic_T = self.u.sum(axis=1)[:,3:]/c+[0.,0.,self.bias_T]
             finish(self,gas)
         if p is None or not self.opt.get('pic_heat'):
             return
@@ -220,6 +224,8 @@ class LeafWave:
             prepare(self.pic,gas)
             if self.pic.fluids:
                 self.neutral_state = self.pic.fluids
+                self.bias_T = cloud.opt['Bz']
+                self.pic.magnetic_T = self.u.sum(axis=1)[:,3:]/c+[0.,0.,cloud.opt['Bz']]
                 self.neutral_state.advance(dt,cloud.progress,gas.gpu)
             elif any(len(row)>10 for row in rows):
                 if self.neutral_state is None:

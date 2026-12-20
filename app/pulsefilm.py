@@ -92,7 +92,7 @@ def validate(cfg):
                 _num(s.get(key,default),key,lo,hi)
             if type(s.get('pic_slots',8)) is not int or not 2<=s.get('pic_slots',8)<=16:
                 raise ValueError('Резерв PIC требует от 2 до 16 мест на исходную пару.')
-            for key,default,bound in [('pic_seed',271828,2147483647),('gauss_steps',0,64)]:
+            for key,default,bound in [('pic_seed',271828,2147483647),('pic_initial_seed',271828,2147483647),('gauss_steps',0,64)]:
                 if type(s.get(key,default)) is not int or not 0<=s.get(key,default)<=bound:
                     raise ValueError('Проверьте число коррекций и начальное состояние PIC-MCC.')
             _num(s.get('pic_K',300.),'Температура PIC',0,1e6)

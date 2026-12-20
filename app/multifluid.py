@@ -216,6 +216,8 @@ class Fluids:
         self.impulse = np.zeros((len(self.q),3))
         self.starved = 0.
         self.events = np.zeros((len(self.edges),3))
+        self.cr_limited = 0
+        self.eedf_counts = np.zeros((len(self.edges),2))
         self.radiation = self.unresolved = 0.
         self.steps = 0
 
@@ -290,7 +292,8 @@ class Fluids:
     def advance(self,dt,progress,card=None):
         g = self.p.grid
         self.card,self.progress = card,progress
-        local_te = self.electron_diag.observe(self.p)
+        self.eedf_counts.fill(0.)
+        local_te = self.electron_diag.observe(self.p,dt=dt)
         self.electron_diag.step += 1
         self.electron_diag.time += dt
         time = dt
@@ -430,6 +433,13 @@ class Fluids:
         b = self.p.bath
         for i,(_,l,u,gap,*_) in enumerate(self.edges):
             start = 20+2*N+2*i
+            # Matrix events have already changed q before advection and emission.
+            # Only discrete MCC events still require a population update.
+            if self.p.s.get('gas_eedf_cr'):
+                a = self.eedf_counts[i]
+                self.events[i,:2] += a
+                w.cr_counts += a
+                w.cr_J += (a[0]-a[1])*gap
             counts = b[:,start:start+2]
             diff = counts[:,0]-counts[:,1]
             b[:,20+l] -= diff
@@ -495,7 +505,7 @@ class Fluids:
             components.append(dict(gas=j+1,atoms=g.volume@n,mass_kg=g.volume@q[:,0],
                 levels_cm=[self.levels[i][1] for i in ids],populations=(g.volume@q[:,5:]).tolist(),
                 fields=np.column_stack((n,v,p/(n*k),p)).tolist()))
-        return dict(self.budget(),electrons=self.electron_diag.summary(self.p),continuum_heat_J=self.continuum_heat.tolist(),
+        return dict(self.budget(),cr_limited=self.cr_limited,eedf_cr=bool(self.p.s.get('gas_eedf_cr')),electrons=self.electron_diag.summary(self.p),continuum_heat_J=self.continuum_heat.tolist(),
                     photo_edges_eV=self.photo_edges.tolist(),
                     photo_hist=self.photo_hist.tolist() if self.photo_edges.size else [],
                     photo_counts=self.photo_counts.tolist(),photo_energy_J=self.photo_energy.tolist(),

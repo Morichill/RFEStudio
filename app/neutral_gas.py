@@ -139,7 +139,7 @@ def sample(p,idx,cell,energy,speed,h,rand,active,atoms=None):
         if p.edges:
             up,down = np.zeros_like(energy),np.zeros_like(energy)
             for species,l,u,delta,forward,reverse,_ in p.edges:
-                if species==j:
+                if species==j and not p.s.get('gas_eedf_cr'):
                     scale = 1./(p.grid.volume[cell]*np.maximum(energy,1.e-60))
                     up += (energy>delta)*p.bath[cell,20+l]*forward*scale
                     down += p.bath[cell,20+u]*reverse*scale

@@ -3,9 +3,40 @@ import numpy as np
 from scipy.constants import e,k,m_e
 
 KERNELS = r"""
+// Cyclic Jacobi rotations avoid cancellation near repeated eigenvalues.
+__kernel void principal_temperature(__global double *raw,int pitch,int cells){
+    int i=get_global_id(0);
+    __global double *r=raw+i*pitch;
+    double a[9]={r[1],r[4],r[5],r[4],r[2],r[6],r[5],r[6],r[3]};
+    for(int sweep=0;sweep<10;sweep++){
+        int changed=0;
+        for(int p=0;p<2;p++)for(int q=p+1;q<3;q++){
+            int k=3-p-q;
+            double b=a[3*p+q],x=a[4*p],y=a[4*q];
+            if(fabs(b)<=2.e-16*(fabs(x)+fabs(y)))continue;
+            double delta=.5*(y-x),t=b/(delta+copysign(hypot(delta,b),delta));
+            double c=1./sqrt(1.+t*t),s=c*t;
+            a[4*p]=x-t*b;a[4*q]=y+t*b;
+            a[3*p+q]=a[3*q+p]=0.;
+            double u=a[3*k+p],v=a[3*k+q];
+            a[3*k+p]=a[3*p+k]=c*u-s*v;
+            a[3*k+q]=a[3*q+k]=s*u+c*v;
+            changed=1;
+        }
+        if(!changed)break;
+    }
+    double lo=fmin(a[0],a[4]),hi=fmax(a[0],a[4]);
+    vstore3((double3)(fmin(lo,a[8]),fmax(lo,fmin(hi,a[8])),fmax(hi,a[8])),i,raw+cells*pitch);
+}
+__kernel void cr_rescale(__global double *D,__global const double *G,__global const double *state){
+    __global double *particle=D+16*get_global_id(0);
+    if(!particle[6])return;
+    double4 row=vload4(cell_of(G,vload3(0,particle)),state);
+    if(row.w!=1.)vstore3(row.xyz+row.w*(vload3(1,particle)-row.xyz),1,particle);
+}
 __kernel void kinetic_stats(__global const double *D,__global const double *G,
     __global const double *mom,__global const double *xs,__global const double *params,
-    __global double *out,int channels,int gases,double mass){
+    __global double *out,int channels,int gases,double mass,int variance){
     int id=get_global_id(0);
     __global const double *p=D+16*id;
     if(!p[6])return;
@@ -14,10 +45,14 @@ __kernel void kinetic_stats(__global const double *D,__global const double *G,
     __global double *r=out+(8+2*channels)*i;
     double3 v=vload3(1,p),d=v-vload3(0,a+1)/a[0];
     double w=p[15],q=dot(d,d);
-    accumulate(r,w*w);
-    accumulate(r+1,w*d.x*d.x);accumulate(r+2,w*d.y*d.y);accumulate(r+3,w*d.z*d.z);
-    accumulate(r+4,w*d.x*d.y);accumulate(r+5,w*d.x*d.z);accumulate(r+6,w*d.y*d.z);
-    accumulate(r+7,w*q*q);
+    if(!variance){
+        accumulate(r,w*w);
+        accumulate(r+1,w*d.x*d.x);accumulate(r+2,w*d.y*d.y);accumulate(r+3,w*d.z*d.z);
+        accumulate(r+4,w*d.x*d.y);accumulate(r+5,w*d.x*d.z);accumulate(r+6,w*d.y*d.z);
+    }else{
+        double diff=q-a[4]/a[0];
+        accumulate(r+7,w*diff*diff);
+    }
     for(int j=0;j<channels;j++){
         __global const double *b=params+5*j;
         double3 u=v-vload3(i*gases+(int)b[0],params+5*channels);
@@ -26,8 +61,11 @@ __kernel void kinetic_stats(__global const double *D,__global const double *G,
         double sigma=kind<3?section(xs+(int)b[2],kind,E/QE):
             (kind==3&&E<=b[3]?0.:b[4]/fmax(E,1.e-60));
         double value=sigma*speed;
-        accumulate(r+8+2*j,w*value);
-        accumulate(r+9+2*j,w*value*value);
+        if(!variance)accumulate(r+8+2*j,w*value);
+        else{
+            double diff=value-r[8+2*j]/a[0];
+            accumulate(r+9+2*j,w*diff*diff);
+        }
     }
 }
 """
@@ -53,14 +91,14 @@ def channels(p):
         yield f'G{j+1} CR{i+1} down',(j,4,0,gap,down),q[:,5+u-first]
 
 
-def cpu(p,cell,v,w,dv,params,gas,raw):
+def cpu(p,cell,v,w,dv,params,gas,raw,mom):
     import lxcat
     def add(col,weight):
         raw[:,col] = np.bincount(cell,weight,minlength=len(raw))
     add(0,w*w)
     for col,(a,b) in enumerate(((0,0),(1,1),(2,2),(0,1),(0,2),(1,2)),1):
         add(col,w*dv[:,a]*dv[:,b])
-    add(7,w*np.sum(dv*dv,axis=1)**2)
+    add(7,w*(np.sum(dv*dv,axis=1)-mom[cell,4]/mom[cell,0])**2)
     for j,(g,kind,offset,gap,coef) in enumerate(params):
         speed = np.linalg.norm(v-gas[cell,g],axis=1)
         energy = .5*m_e*speed**2
@@ -70,7 +108,7 @@ def cpu(p,cell,v,w,dv,params,gas,raw):
             sigma = np.where((kind==4)|(energy>gap),coef/np.maximum(energy,1.e-60),0.)
         value = speed*sigma
         add(8+2*j,w*value)
-        add(9+2*j,w*value**2)
+        add(9+2*j,w*(value-raw[cell,8+2*j]/mom[cell,0])**2)
 
 
 def measure(p,mom,with_rates,cpu_state):
@@ -88,12 +126,17 @@ def measure(p,mom,with_rates,cpu_state):
             card.upload(src,np.concatenate((np.ravel(params),gas.ravel())),'kinetic_stats')
         xs = card.resident('pic_xs',p.xs,lambda:p.xs)
         launch(card,'gas_zero',raw.size,dst)
-        launch(card,'kinetic_stats',len(p.data),P(card.static['pic_pairs']),geometry(p),
-               P(card.static['electron_fields']),xs,src,dst,I(len(rows)),
-               I(gas.shape[1] if rows else 0),ct.c_double(m_e))
-        card.read(dst,0,raw,'kinetic_stats')
+        for variance in (0,1):
+            launch(card,'kinetic_stats',len(p.data),P(card.static['pic_pairs']),geometry(p),
+                   P(card.static['electron_fields']),xs,src,dst,I(len(rows)),
+                   I(gas.shape[1] if rows else 0),ct.c_double(m_e),I(variance))
+        pitch = raw.shape[1]
+        launch(card,'principal_temperature',n,dst,I(pitch),I(n))
+        packed = np.empty(raw.size+3*n)
+        card.read(dst,0,packed,'kinetic_stats')
+        raw = packed[:-3*n].reshape(n,pitch)
     else:
-        cpu(p,*cpu_state,params,gas,raw)
+        cpu(p,*cpu_state,params,gas,raw,mom)
     if not np.isfinite(raw).all():
         raise ArithmeticError('Недопустимый момент ФРЭЭ.')
     w = mom[:,0]
@@ -101,26 +144,40 @@ def measure(p,mom,with_rates,cpu_state):
     raw[:,1:] /= np.where(w>0,w,1.)[:,None]
     tensor = raw[:,1:7]*(m_e/k)
     T = tensor[:,:3].sum(1)/3
-    matrix = tensor[:,[0,3,4,3,1,5,4,5,2]].reshape(-1,3,3)
-    eig = np.maximum(0.,np.linalg.eigvalsh(matrix))
+    if p.gpu:
+        eig = packed[-3*n:].reshape(n,3)*(m_e/k)/np.where(w>0,w,1.)[:,None]
+        if not np.isfinite(eig).all():
+            raise ArithmeticError('Ошибка диагонализации тензора на GPU.')
+    else:
+        matrix = tensor[:,[0,3,4,3,1,5,4,5,2]].reshape(-1,3,3)
+        eig = np.linalg.eigvalsh(matrix)
+    eig = np.maximum(0.,eig)
     trace = eig.sum(1)
     valid = neff>1.+1.e-9
     anis = np.divide(eig[:,2]-eig[:,0],trace,out=np.zeros(n),where=valid&(trace>1.e-16))
-    def se(mean,square):
-        variance = square-mean**2
-        # Roundoff in the two raw moments can mimic scatter for monoenergetic samples.
-        variance = np.where(variance>64*np.finfo(float).eps*square,variance,0.)
+    def se(mean,variance):
+        variance = np.where(variance>(64*np.finfo(float).eps*mean)**2,variance,0.)
         return np.sqrt(variance/np.maximum(neff-1.,1.e-9))
     def nullable(x):
         return [float(a) if ok else None for a,ok in zip(x,valid)]
     result = dict(tensor_K=tensor.tolist(),principal_K=eig.tolist(),anisotropy=anis.tolist(),
                   effective=neff.tolist(),temperature_se_K=nullable(se(T,raw[:,7]*(m_e/(3*k))**2)))
+    field = getattr(p,'magnetic_T',None)
+    if field is not None:
+        norm = np.linalg.norm(field,axis=1)
+        x,y,z = np.divide(field,norm[:,None],out=np.zeros_like(field,dtype=float),where=norm[:,None]>0).T
+        projected = (tensor*np.column_stack((x*x,y*y,z*z,2*x*y,2*x*z,2*y*z))).sum(1)
+        pressure = k*w/p.grid.volume
+        def defined(values):
+            return [float(max(0.,v)) if ok else None for v,ok in zip(values,valid&(norm>0))]
+        result.update(B_T=field.tolist(),parallel_Pa=defined(pressure*projected),
+                      perpendicular_Pa=defined(.5*pressure*(tensor[:,:3].sum(1)-projected)))
     if rows:
         rates = []
         for j,(label,_,density) in enumerate(rows):
-            mean,square = raw[:,8+2*j:10+2*j].T
+            mean,variance = raw[:,8+2*j:10+2*j].T
             R = mean*density*(w/p.grid.volume)
-            rates.append(dict(channel=label,coefficient_m3s=mean.tolist(),se_m3s=nullable(se(mean,square)),
+            rates.append(dict(channel=label,coefficient_m3s=mean.tolist(),se_m3s=nullable(se(mean,variance)),
                               rate_m3s=R.tolist(),events_s=float(np.sum(R*p.grid.volume))))
         result['rates'] = rates
     return result

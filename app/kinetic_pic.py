@@ -59,7 +59,7 @@ class Kinetic:
         if not self.mcc:
             self.rates.fill(0.)
         self.threshold = s.get('threshold_eV',15.)*e
-        init = Electrons(g,ne,np.full(g.n,s.get('pic_K',300.)),s.get('ppc',8))
+        init = Electrons(g,ne,np.full(g.n,s.get('pic_K',300.)),s.get('ppc',8),s.get('pic_initial_seed',271828))
         self.n = len(init.w)
         self.slots = s.get('pic_slots',8) if self.mcc and neutral_gas.births(s) else 1
         self.data = np.zeros((self.n*self.slots,16))

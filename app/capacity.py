@@ -96,9 +96,11 @@ def estimate(kind,d,nbytes=0):
                                     if series.get('gas_eedf') or series.get('gas_local_te'):
                                         cols = 13+2*len(series.get('gas_eedf',[]))
                                         if series.get('gas_rates') or series.get('gas_tensor'):
-                                            cols += 18
+                                            cols += 24
                                         if series.get('gas_rates'):
                                             channels = 3*len(series['neutral_gases'])+2*len(series.get('gas_lines',[]))
+                                            if series.get('gas_eedf_cr'):
+                                                ram += 128*min(512,leaves)*(2*len(series['gas_lines'])+1)**2+leaves*channels*128
                                             cols += 3*channels
                                             disk += 4096*channels*series['shots']
                                         snapshots = (leaves+1)*cols*4*series['shots']

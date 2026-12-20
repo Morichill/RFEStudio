@@ -17,8 +17,8 @@ def locate(g,x):
 
 
 class Electrons:
-    def __init__(self,g,ne,temperature,ppc):
-        rng = np.random.default_rng(271828)
+    def __init__(self,g,ne,temperature,ppc,seed=271828):
+        rng = np.random.default_rng(seed)
         cell = np.repeat(np.flatnonzero(ne>0),ppc)
         self.w = ne[cell]*g.volume[cell]/ppc
         leaves = g.cells[cell]

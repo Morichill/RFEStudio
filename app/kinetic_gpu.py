@@ -6,7 +6,7 @@ from particle_gpu import I,P,S,U,check
 
 from photo_pairs import KERNELS as PHOTO_KERNELS
 
-NAMES = ('kinetic_stats','stark_eval','stark_bounds','electron_mean','electron_variance','photo_add','hist_expand','photo_count','photo_scan','line_local','line_bounds','pic_photo','pic_bath_init','hist_move','hist_flux','hist_mix','gas_zero','gas_norm','pic_sources','pic_reduce','gas_spectrum','gas_photons','pic_attenuate','pic_moments','pic_stokes','pic_reconstruct','pic_group','pic_pairs_step','pic_clear','pic_bin','pic_push','pic_kick','pic_residual','pic_correct')
+NAMES = ('principal_temperature','cr_rescale','kinetic_stats','stark_eval','stark_bounds','electron_mean','electron_variance','photo_add','hist_expand','photo_count','photo_scan','line_local','line_bounds','pic_photo','pic_bath_init','hist_move','hist_flux','hist_mix','gas_zero','gas_norm','pic_sources','pic_reduce','gas_spectrum','gas_photons','pic_attenuate','pic_moments','pic_stokes','pic_reconstruct','pic_group','pic_pairs_step','pic_clear','pic_bin','pic_push','pic_kick','pic_residual','pic_correct')
 KERNELS = PHOTO_KERNELS + r"""
 // Upload only densities, level populations and the neutral velocity moments.
 // Collision counters and reservation slots always start at zero after prepare().
@@ -307,7 +307,7 @@ inline double4 channels(__global const double *cfg,__global const double *xs,
     double density=density_at(cfg,pool,j);
     if(cfg[57]<0&&line_count(cfg)>0){
         double up=0.,down=0.,scale=1./(V*fmax(en,1.e-60));
-        for(int r=0;r<line_count(cfg);r++){
+        for(int r=0;cfg[58]>=0&&r<line_count(cfg);r++){
             __global const double *q=xs+(int)cfg[58]+7*r;
             if((int)q[0]!=j)continue;
             if(en>q[3])up+=pool[20+(int)q[1]]*q[4]*scale;
@@ -401,7 +401,7 @@ __kernel void pic_push(__global double *D,__global double *A,__global const doub
                             linked=1;accepted=0;
                             int N=pic_levels(cfg);
                             double ticket=choice-ion-(level?excite:0.),scale=1./(V*fmax(en,1.e-60));
-                            for(int r=0;r<line_count(cfg);r++){
+                            for(int r=0;cfg[58]>=0&&r<line_count(cfg);r++){
                                 __global const double *q=xs+(int)cfg[58]+7*r;
                                 if((int)q[0]!=kind||(!level&&en<=q[3]))continue;
                                 int src=20+(int)q[1+level];
@@ -884,6 +884,8 @@ def advance(wave,card,cloud,h,groups,external):
                 p.line,p.gap,p.ratio_cr,p.targets.ravel()]
     if p.fluids:
         cfg[57:60] = -p.stride,len(p.xs)-7*len(p.edges),len(p.fluids.levels)
+        if p.s.get('gas_eedf_cr'):
+            cfg[58] = -1
         if p.feedback:
             cfg[59] = -1-cfg[59]
     rows = np.zeros((g.n,32))
