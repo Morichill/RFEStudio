@@ -15,7 +15,7 @@ def validate(cfg):
     for key, low, high in [('shots',1,32),('bins',3,16),('tracers',0,128)]:
         if type(s.get(key)) is not int or not low <= s[key] <= high:
             raise ValueError(f'{key} — целое от {low} до {high}.')
-    for name in ('continue_plume','feedback','backheat','recycle','separate','em','burst','gpu_field','coherent','maxwell','leaf_wave','pic','wall_diffusion'):
+    for name in ('continue_plume','feedback','backheat','recycle','separate','em','burst','gpu_field','coherent','maxwell','leaf_wave','pic','wall_diffusion','ions','mcc','field_amr','wall_fitted'):
         if type(s.get(name,False)) is not bool:
             raise ValueError('Проверьте параметры переноса факела и обратной связи.')
     if 'powers' in s:
@@ -38,6 +38,14 @@ def validate(cfg):
                 raise ValueError('Укажите фазу и угол поляризации для каждого импульса.')
             for x in s[key]:
                 _num(x,key,-360000,360000)
+    if s.get('wall_fitted') and not s.get('wall_diffusion'):
+        raise ValueError('Для уточнённого потока включите диффузию у стенки.')
+    if s.get('field_amr') and not s.get('leaf_wave'):
+        raise ValueError('Уточнение по полю требует волн на AMR.')
+    if (s.get('ions') or s.get('mcc')) and not s.get('pic'):
+        raise ValueError('Для ионов и столкновений включите PIC.')
+    if s.get('mcc') and not s.get('ions'):
+        raise ValueError('Для PIC-MCC включите подвижные ионы.')
     if s.get('wall_diffusion') and not s.get('separate'):
         raise ValueError('Для пристеночной диффузии нужны отдельные скорости.')
     if s.get('pic') and not s.get('leaf_wave'):
@@ -52,6 +60,15 @@ def validate(cfg):
         if s.get('pic'):
             if type(s.get('ppc',8)) is not int or s.get('ppc',8) not in range(2,65,2):
                 raise ValueError('PIC требует от 2 до 64 макрочастиц на ячейку, чётное число.')
+            for key,default,lo,hi in [('ion_u',40.,1,300),('ion_K',300.,0,1e7),
+                    ('neutral_m3',0.,0,1e29),('elastic_m2',0.,0,1e-14),('cx_m2',0.,0,1e-14),
+                    ('impact_m2',0.,0,1e-14),('alpha_m3s',0.,0,1e-8),('threshold_eV',15.,.01,1e4)]:
+                _num(s.get(key,default),key,lo,hi)
+            if type(s.get('pic_slots',8)) is not int or not 2<=s.get('pic_slots',8)<=16:
+                raise ValueError('Резерв PIC требует от 2 до 16 мест на исходную пару.')
+            for key,default,bound in [('pic_seed',271828,2147483647),('gauss_steps',0,64)]:
+                if type(s.get(key,default)) is not int or not 0<=s.get(key,default)<=bound:
+                    raise ValueError('Проверьте число коррекций и начальное состояние PIC-MCC.')
             _num(s.get('pic_K',300.),'Температура PIC',0,1e6)
             _num(s.get('seed_ne',0.),'Начальная концентрация PIC',0,1e27)
     if s.get('maxwell'):

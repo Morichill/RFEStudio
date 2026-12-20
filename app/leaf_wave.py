@@ -3,7 +3,7 @@ import numpy as np
 from scipy.constants import c,e,m_e,epsilon_0
 from scipy.sparse import csr_matrix
 from maxwell import material,driven
-from electron_pic import Electrons
+from kinetic_pic import Kinetic,relax
 
 
 def geometry(g):
@@ -87,7 +87,7 @@ class LeafWave:
 
     def restart(self):
         self.start = self.energy()
-        self.heat = self.work = self.removed = self.phase = self.wave_loss = 0.
+        self.heat = self.work = self.removed = self.phase = self.wave_loss = self.correction = 0.
         self.steps = 0
         self.j = np.zeros_like(self.q)
         self.history = []
@@ -122,7 +122,7 @@ class LeafWave:
         if pic and self.pic is None:
             ne = np.full(g.n,s['seed_ne'],dtype=float) if s.get('seed_ne') else gas.ne
             if ne.any():
-                self.pic = Electrons(g,ne,np.full(g.n,s.get('pic_K',300.)),s.get('ppc',8))
+                self.pic = Kinetic(g,ne,s)
         omega = np.sqrt(gas.ne*(e**2/(m_e*epsilon_0)))
         freq = omega.max()
         if pic:
@@ -148,6 +148,13 @@ class LeafWave:
             absent = omega==0
             self.removed += .5*epsilon_0*(self.vol[absent]@(self.q[absent]**2).sum(axis=1))
             self.q[absent] = 0.
+        if self.pic and gas.gpu:
+            from kinetic_gpu import advance
+            advance(self,gas.gpu,cloud,h,groups,external)
+            field = self.u.sum(axis=1)
+            if not np.isfinite(field).all():
+                raise ArithmeticError('Неустойчивое поле PIC на GPU.')
+            return field[:,:3].copy(),field[:,3:]/c
         nu = gas.cfg['collision_Hz']
         coeff = np.column_stack((material(omega,nu,h/2),driven(omega,nu,h/2))).T[:,:,None]
         heat = np.zeros(g.n)
@@ -165,6 +172,10 @@ class LeafWave:
             self.u = self.faces.propagate(self.u,h/count,count,gas.gpu,cloud.progress if count>=64 else None)
             self.wave_loss += before-self.energy()
             heat += self.local(coeff,kick)
+            if self.pic:
+                start = self.energy()
+                relax(self,self.pic,s.get('gauss_steps',0))
+                self.correction += self.energy()-start
         if not pic:
             self.j = self.q*(epsilon_0*omega[:,None])
             heat = np.maximum(0.,heat)
@@ -190,15 +201,21 @@ class LeafWave:
         rho = epsilon_0*np.trace(grad,axis1=1,axis2=2)
         flux = np.cross(E,B)*(epsilon_0*c*c)
         end = self.energy()
-        residual = self.start+self.work-end-self.heat-self.removed-self.wave_loss
-        error = abs(residual)/max(self.start+abs(self.work),end+self.heat+abs(self.wave_loss)+abs(self.removed),1e-200)
+        residual = self.start+self.work+self.correction-end-self.heat-self.removed-self.wave_loss
+        error = abs(residual)/max(self.start+abs(self.work)+abs(self.correction),end+self.heat+abs(self.wave_loss)+abs(self.removed),1e-200)
         if not np.isfinite(error) or error>1e-6:
             raise ArithmeticError('Нарушен баланс электромагнитной энергии на AMR.')
         p = self.pic
         return dict(history=self.history,shape=list(g.shape),phase_step=float(self.phase),
                     initial_J=self.start,final_J=end,work_J=self.work,heat_J=self.heat,
                     removed_J=self.removed,error=error,wave_loss_J=self.wave_loss,steps=self.steps,
-                    pic_count=int(p.active.sum()) if p else 0,continuity=p.error if p else 0.,
-                    kinetic_J=p.kinetic() if p else 0.,crossings=p.crossings if p else 0,
+                    pic_count=p.count if p else 0,ion_count=p.ion_count if p else 0,
+                    ion_J=p.ki if p else 0.,events=p.events.tolist() if p else [0]*5,
+                    gauss_before=p.before if p else 0.,gauss_after=p.after if p else 0.,
+                    correction_J=self.correction,pic_gpu=bool(p and p.gpu is not None),
+                    continuity=p.error if p else 0.,
+                    kinetic_J=p.ke if p else 0.,crossings=p.crossings if p else 0,
                     cells=np.column_stack((geometry(g),np.array(g.width).T)).tolist(),
-                    fields=np.column_stack((E,B,self.j,flux,rho,p.charge/self.vol if p else np.zeros(g.n))).tolist())
+                    fields=np.column_stack((E,B,self.j,flux,rho,p.charge/self.vol if p else np.zeros(g.n),
+                                            p.electrons/self.vol if p else np.zeros(g.n),
+                                            p.background/self.vol if p else np.zeros(g.n))).tolist())

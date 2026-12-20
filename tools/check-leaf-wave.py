@@ -63,11 +63,15 @@ def reflection():
             baseline = error
 
 
-def coupled(adapter):
+def coupled(adapter,kinetic=False):
     from tests.test_leaf_wave import short_case,ignore,processing
     scheduler = capacity.Scheduler(tempfile.gettempdir())
     spec,opt = short_case()
     cfg = opt['coupled']
+    if kinetic:
+        cfg['series'].update(ions=True,mcc=True,ion_K=500.,ion_u=40.,neutral_m3=1.e26,
+            elastic_m2=3.e-20,cx_m2=1.e-15,impact_m2=2.e-20,alpha_m3s=1.e-10,threshold_eV=5.,
+            pic_K=2.e5,seed_ne=1.e23,gauss_steps=3,field_amr=True)
     cfg.update(device='GPU',adapter=adapter)
     _,token = scheduler.check(capacity.estimate('processing',dict(project=spec,options=opt)),hold=True)
     try:
@@ -76,9 +80,9 @@ def coupled(adapter):
             cfg['device'] = device
             t = perf_counter()
             m = processing.solve(spec,opt,ignore)['series']['records'][0]['maxwell']
-            print(device,'seconds',perf_counter()-t,'particles',m['pic_count'],'continuity',m['continuity'])
+            print(device,'seconds',perf_counter()-t,'particles',m['pic_count'],'continuity',m['continuity'],'events',m['events'],'Gauss',m['gauss_before'],m['gauss_after'])
             pair.append(m)
-        for key in ('fields','history','kinetic_J','pic_count','crossings','cells'):
+        for key in ('fields','history','kinetic_J','ion_J','pic_count','ion_count','crossings','cells','events'):
             a,b = [np.asarray(m[key]) for m in pair]
             np.testing.assert_allclose(a,b,atol=1.e-25 if key=='kinetic_J' else 1.e-10,rtol=1.e-7)
         diff = np.abs(np.subtract(pair[0]['fields'],pair[1]['fields']))
@@ -137,3 +141,4 @@ if __name__=='__main__':
         scheduler.release(token)
     if adapter is not None:
         coupled(adapter)
+        coupled(adapter,True)

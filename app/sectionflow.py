@@ -51,6 +51,15 @@ def wall_velocity(speed,diffusion,distance):
     return divide(speed*diffusion,diffusion+speed*distance)
 
 
+def fitted_wall(speed,diffusion,distance,outward):
+    """Robin capture plus advective outflow for a steady half-cell profile."""
+    distance = np.broadcast_to(distance,diffusion.shape)
+    pe = divide(outward*distance,diffusion)
+    resistance = divide(-np.expm1(-pe),outward)
+    resistance = np.where(outward>0,resistance,divide(distance,diffusion))
+    return outward+np.where(diffusion>0,speed*np.exp(-pe)/(1+speed*resistance),0.)
+
+
 def transport(cloud,g,dt,diffusion):
     """One sparse block-diagonal gather for all diameters and six inventories."""
     bins = cloud.pop
@@ -64,7 +73,10 @@ def transport(cloud,g,dt,diffusion):
     speed = .5*(l+r)
     wall = np.maximum(0.,g.sign[:,None]*l)
     speed_wall = cloud.aero['deposit']
-    if bins.s.get('wall_diffusion'):
+    if bins.s.get('wall_fitted'):
+        wall[g.wall] = fitted_wall(speed_wall,diffusion[i[g.wall]],.5*g.length[i[g.wall],None],wall[g.wall])
+        speed_wall = 0.
+    elif bins.s.get('wall_diffusion'):
         speed_wall = wall_velocity(speed_wall,diffusion[i[g.wall]],.5*g.length[i[g.wall],None])
     wall[g.wall] += speed_wall
     out = np.where(inside[:,None],np.maximum(0.,speed)+diff,wall)
@@ -78,6 +90,12 @@ def transport(cloud,g,dt,diffusion):
     total = np.zeros((n,b))
     np.add.at(total,src,f)
     cloud.limited += int(np.any((total>.5)&(bins.data[:,:,0]>0)))
+    steps = 1
+    if bins.s.get('wall_fitted'):
+        fastest = np.max(total,where=bins.data[:,:,0]>0,initial=0.)
+        steps = min(32,max(1,int(np.ceil(fastest/.25))))
+        total /= steps
+        f /= steps
     weights = f*divide(-np.expm1(-total),total)[src]
     row = np.arange(n*b)
     col = np.arange(b)
@@ -86,6 +104,12 @@ def transport(cloud,g,dt,diffusion):
                      shape=((n+g.nr+1)*b,n*b))
     values = np.concatenate((bins.data,bins.momentum),axis=2)
     moved = gather(mat,values.reshape(-1,6),cloud.gpu).reshape(-1,b,6)
+    for substep in range(1,steps):
+        if substep%8==0 and cloud.progress:
+            cloud.progress()
+        other = gather(mat,moved[:n].reshape(-1,6),cloud.gpu).reshape(-1,b,6)
+        other[n:] += moved[n:]
+        moved = other
     bins.data,bins.momentum = moved[:n,:,:3].copy(),moved[:n,:,3:].copy()
     bins.deposit += moved[n:-1,:,:3]
     cloud.mom = bins.data.sum(axis=1)

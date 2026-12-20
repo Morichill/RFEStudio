@@ -49,9 +49,9 @@ def estimate(kind,d,nbytes=0):
                 disk += 32*MiB + cells*512
             if 'coupled' in options:
                 from coupled import settings
-                from particle_gpu import RESERVE
+                from particle_gpu import RESERVE,pic_buffers
                 controls, _, plasma = settings(options, layers)
-                gpu = RESERVE if controls['device']=='GPU' else 0
+                gpu = RESERVE+sum(pic_buffers(controls).values()) if controls['device']=='GPU' else 0
                 label = 'Связанный 3D · SPH и излучение'
                 # No r,z solver or pressure projection. Include 18 frames,
                 # Python objects, JSON copies, sparse graph and pair scratch.
@@ -89,7 +89,7 @@ def estimate(kind,d,nbytes=0):
                             series = controls.get('series',{})
                             if series.get('leaf_wave'):
                                 particles = series.get('ppc',8) if series.get('pic') else 0
-                                ram += leaves*(12288+particles*1024+series['shots']*2800)
+                                ram += leaves*(12288+particles*1024*(series.get('pic_slots',8) if series.get('mcc') and series.get('impact_m2',0) else 1)+series['shots']*2800)
                                 disk += leaves*series['shots']*900
                             angles = spatial['angular']['directions']
                             ram += 32*MiB + leaves*(8192+angles*(512+bands*96)+bands*224)

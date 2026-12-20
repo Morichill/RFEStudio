@@ -95,16 +95,40 @@ class Octree:
             return values[self.ray]
         return reduce_cells(values*self.weight[self.bottom], self.ray, self.nr)
 
-    def refinement(self, gas):
+    def wave_score(self,gas):
+        from scipy.constants import epsilon_0,k,e
+        wave = getattr(getattr(gas,'cloud',None),'maxwell',None)
+        if not getattr(wave,'opt',{}).get('field_amr'):
+            return None
+        score = np.zeros(self.n)
+        i,j = self.a[~self.open],self.b[~self.open]
+        values = wave.u.sum(axis=1)
+        size = np.linalg.norm(values,axis=1).max()
+        if size>0:
+            jump = np.linalg.norm(values[i]-values[j],axis=1)/size
+            np.maximum.at(score,i,jump)
+            np.maximum.at(score,j,jump)
+        if wave.pic:
+            # Thermal scale is a reference, not a temperature inferred from drift.
+            T = wave.opt.get('pic_K',300.)
+            density = wave.pic.electrons/self.volume
+        else:
+            T,density = gas.temp,gas.ne
+        ratio = np.max(self.width,axis=0)*e*np.sqrt(density/(epsilon_0*k*np.maximum(T,1.)))
+        # Saturate gradually so the densest regions retain priority.
+        return np.maximum(score,np.where(ratio>1.,self.threshold+ratio/(1.+ratio),0.))
+
+    def refinement(self, gas, wave_score=None):
         # Mark both sides of each jump at finest-lattice resolution. A requested
         # split requires its ancestors and at least the parent scale across faces.
         size = self.ids.shape
-        scores = np.zeros(size)
+        scores = np.zeros(size) if wave_score is None else wave_score[self.ids]
         fields = (gas.mass/self.length, gas.pressure)
         if gas.gpu and (self.ids.size+2*self.n)*8 <= gas.gpu.sizes[0]:
             norm = np.column_stack([v/max(v.max(),1e-99) for v in fields])
-            scores = gas.gpu.run('refine_score',self.ids.size,list(size[::-1]),
+            hydrodynamic = gas.gpu.run('refine_score',self.ids.size,list(size[::-1]),
                                  [self.ids,norm],self.ids.size).reshape(size)
+            np.maximum(scores,hydrodynamic,out=scores)
             fields = ()
         for field in fields:
             fine = field[self.ids]/max(field.max(), 1e-99)
@@ -154,7 +178,7 @@ class Octree:
         return marks
 
     def adapt(self, gas, scheduled=False):
-        if not self.limit or not gas.mass.any():
+        if not self.limit:
             return
         if getattr(self,'idle',False) and not scheduled:
             return
@@ -162,14 +186,19 @@ class Octree:
             self.attempts += 1
         if not scheduled and (self.attempts-1) % self.interval:
             return
+        wave_score = self.wave_score(gas)
+        if wave_score is None and not gas.mass.any():
+            return
         if self.depth > 1:
-            marks = self.refinement(gas)
+            marks = self.refinement(gas,wave_score)
             if marks != self.marks:
                 self.remap(gas, marks)
                 self.history.append([self.attempts, *[float(w.min()*1e6) for w in self.width],
                                      len(marks), self.n])
             return
         score = np.zeros(self.parents)
+        if wave_score is not None:
+            np.maximum.at(score,self.parent,wave_score)
         connected = ~self.open
         a, b = self.a[connected], self.b[connected]
         for field in (gas.mass/self.length, gas.pressure):

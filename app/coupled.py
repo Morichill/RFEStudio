@@ -213,8 +213,9 @@ def solve(spec, options, report):
         if c['device'] == 'GPU':
             from particle_gpu import GPU
             report(0, 'Подготовка OpenCL FP64')
+            from particle_gpu import pic_buffers
             gpu = GPU(c['adapter'], len(geometry[1]), 'volume' in c, 'spatial' in c.get('volume', {}),
-                      'angular' in c.get('volume', {}).get('spatial', {}))
+                      'angular' in c.get('volume', {}).get('spatial', {}),pic=pic_buffers(c))
         if 'series' not in c:
             return evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report)
         from pulsefilm import Film
@@ -673,6 +674,8 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
             if cloud.maxwell is not None:
                 result_em = cloud.maxwell.result()
                 extra['carry']['maxwell'] = result_em
+                if result_em.get('events',[0]*5)[4]:
+                    warnings.append('Не все рождения PIC помещаются в резерв вторичных пар. Результат ионизации занижен.')
                 if film.cfg.get('pic') and not result_em['pic_count']:
                     warnings.append('Нет активных электронов PIC. Проверьте начальную плотность и выход частиц из области.')
                 if result_em['phase_step']>.5:

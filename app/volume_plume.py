@@ -250,6 +250,8 @@ class VolumePlume(KineticPlume):
         if not (vapor.any() or self.mass.any()):
             if self.cloud is not None:
                 self.cloud.step(self, dt)
+                if getattr(getattr(self.cloud,'maxwell',None),'opt',{}).get('field_amr'):
+                    self.grid.adapt(self)
             return
         face = self.grid.bottom if self.local else slice(0, self.nr)
         self.supplied += vapor.sum()

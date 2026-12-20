@@ -144,8 +144,21 @@ def devices(cl):
                 yield device, info(0x102c)+' '+info(0x102b), info(0x101f, True), info(0x1010, True)
 
 
+def pic_buffers(cfg):
+    if not cfg.get('series',{}).get('pic'):
+        return {}
+    from spatial import angular_limit
+    vol,s = cfg['volume'],cfg['series']
+    n = vol['nz']*cfg['side']**2
+    leaves = angular_limit(vol['spatial'],n)
+    pairs = leaves*s.get('ppc',8)*(s.get('pic_slots',8) if s.get('mcc') and s.get('impact_m2',0) else 1)
+    depth = vol['spatial']['angular'].get('depth',1)
+    return dict(pic_pairs=pairs*128,pic_rows=leaves*256,pic_args=128,
+                pic_grid=8*(10+5*leaves+n*8**depth))
+
+
 class GPU:
-    def __init__(self, index, maximum, extended=False, spatial=False, angular=False):
+    def __init__(self, index, maximum, extended=False, spatial=False, angular=False, pic=None):
         try:
             self.cl = library()
         except OSError as exc:
@@ -167,11 +180,13 @@ class GPU:
             extra = (15*2**20, 20*2**20, 12*2**20)
         # One AMR generation per device. No allocation per time step.
         self.static_sizes = dict(poisson=4<<20, ordinates=7<<20, gas_rays=4<<20, subfaces=1<<20, eos=128<<10) if angular else {}
+        self.static_sizes.update(pic or {})
         self.pending = []
         self.binning = None
         self.owners = {}
         self.bytes = sum(sizes+extra)+sum(self.static_sizes.values())
-        if max(sizes+extra) > largest or self.bytes > RESERVE or RESERVE > total:
+        budget = RESERVE+sum((pic or {}).values())
+        if max((*sizes,*extra,*self.static_sizes.values())) > largest or self.bytes > budget or budget > total:
             raise ValueError('Недостаточно памяти выбранного GPU.')
         err = I()
         def new(kind, *args, method=None):
@@ -204,6 +219,9 @@ class GPU:
                     from angular_gpu import KERNELS as ANGULAR
                     from excitation_gpu import KERNELS as CR
                     code += ANGULAR+CR
+            if pic:
+                from kinetic_gpu import NAMES,KERNELS as PIC
+                code += PIC
             source = ct.c_char_p(code.encode())
             prog = new('Program', self.context, 1, ct.byref(source), None, method='ProgramWithSource')
             if cl.clBuildProgram(prog, 0, None, None, None, None):
@@ -215,6 +233,9 @@ class GPU:
             if extended:
                 self.kernels = {name: new('Kernel', prog, name.encode())
                                 for name in ('leaf_stage','mw_local','mw_dft','mw_mode','poisson_step', 'paint_leaves', 'screen_optics', 'solid_wave', 'gather_map', 'refine_score', 'parcel', 'parcel_bins', 'nano_growth', 'nano_flux', 'acoustic', 'dipoles', 'laser', 'shield', 'react', 'spectrum', 'euler', 'rays3', 'subfaces')}
+                if pic:
+                    for name in NAMES:
+                        self.kernels[name] = new('Kernel', prog, name.encode())
                 if spatial:
                     self.kernels['profile_w'] = new('Kernel', prog, b'profile_w')
                 if angular:
