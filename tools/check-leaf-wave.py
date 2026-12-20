@@ -88,7 +88,9 @@ def coupled(adapter,kinetic=False):
             [6.e25,2.e-20,2.e-20,6.,1.e-16,3.e-16,4.e-16,.008,.1,.7]],
             neutral_tables=[dict(zip(lxcat.CHANNELS[:3],blocks)),{}])
     if kinetic==6:
-        cfg['series'].update(gas_auto=True,gas_angle=.55,gas_continuum=[[1.e-20,2.e-20],[3.e-20,0.]],gas_doppler=True,gas_prd=.6,gas_gamma=[100.,200.,150.,80.],
+        cfg['series']['neutral_gases'][1][3] = 3.
+        cfg['series'].update(gas_auto=True,gas_memory_ns=.1,gas_local=True,
+            gas_broadening=[[2.e-19,.001]]*4,gas_photo=[[0.,1.e-20],[0.,0.]],gas_angle=.55,gas_continuum=[[1.e-20,2.e-20],[3.e-20,0.]],gas_doppler=True,gas_prd=.6,gas_gamma=[100.,200.,150.,80.],
             gas_cascade=[[1,12000,.4],[2,15000,.6]],gas_widths=[600.,650.,700.,450.],gas_nodes=9,gas_motion=True,alpha_m3s=1.e-8,gas_feedback=True,gas_opacity=[1.e-20,1.e-19,2.e-20,3.e-19],gas_velocity=[[300.,0.,0.],[-100.,0.,20.]],
             gas_lines=[[1,0,8000,1,3,1.e8,200],[1,0,12000,1,5,2.e8,250],
                        [2,0,10000,1,3,1.e8,210],[2,10000,15000,3,5,1.e8,400]])
@@ -137,13 +139,14 @@ def coupled(adapter,kinetic=False):
             assert transfer.sum()>transfer.trace() and sum(a['returned'])>0
             assert sum(a['cascade_atoms'])>0 and 0<a['free_bound_J']<a['capture_binding_J']
             print('AMR transfers',a['redistribution']['memory_remaps'],b['redistribution']['memory_remaps'],'continuum',a['continuum_heat_J'])
+            assert np.sum(a['photo_counts'])>0
             assert np.sum(a['continuum_heat_J'])>0
             assert a['redistribution']['memory_remaps']==b['redistribution']['memory_remaps']>0
             print('Coherent photons',a['redistribution']['coherent_photons'])
             assert sum(a['redistribution']['coherent_photons'])>0
-            for key in ('transfer','heat_J','spectrum','coherent_photons','directional_escape','widths_cm'):
+            for key in ('transfer','heat_J','spectrum','coherent_photons','directional_escape','widths_cm','local_widths_cm','memory_steps'):
                 np.testing.assert_allclose(a['redistribution'][key],b['redistribution'][key],rtol=1.e-7,atol=1.e-32)
-            for key in ('continuum_heat_J','continuum_emitted_J','cascade_atoms','free_bound_J','capture_binding_J','events','ionized','returned','reabsorbed','impulse_Ns'):
+            for key in ('photo_counts','photo_energy_J','photo_excess_J','continuum_heat_J','continuum_emitted_J','cascade_atoms','free_bound_J','capture_binding_J','events','ionized','returned','reabsorbed','impulse_Ns'):
                 np.testing.assert_allclose(a[key],b[key],rtol=1.e-8,atol=1.e-32)
             for x,y in zip(a['components'],b['components']):
                 for key in ('fields','populations'):

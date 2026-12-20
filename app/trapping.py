@@ -80,6 +80,15 @@ def deposit_continuum(f,emit,cross):
     g = f.p.grid
     density = np.column_stack([q[:,0]/m for q,m in zip(f.q,f.p.masses)])
     kappa = cross@density.T
+    photo = f.p.s.get('gas_photo')
+    if photo:
+        from scipy.constants import e
+        from photo_pairs import ionize
+        threshold = np.array([row[3]*e for row in f.p.s['neutral_gases']])
+        photons = np.array([threshold[j]-f.energy[target] for j,target,_ in f.capture_levels])
+        sigma = np.asarray(photo)*(photons[:,None]>=threshold[None,:])
+        ground = np.maximum(0.,np.column_stack([f.p.bath[:,20+ids[0]] for ids in f.indices]))/g.volume[:,None]
+        kappa += sigma@ground.T
     if f.progress:
         f.progress()
     if f.card:
@@ -98,5 +107,8 @@ def deposit_continuum(f,emit,cross):
         energy = lost*share
         heat[:,j] = energy.sum(axis=1)
         q[:,4] += energy.sum(axis=0)/g.volume
+        if photo:
+            portion = np.divide(sigma[:,j,None]*ground[:,j],kappa,out=np.zeros_like(kappa),where=kappa>0)
+            ionize(f,j,lost*portion,photons,threshold[j])
         primitive(q)
     return heat

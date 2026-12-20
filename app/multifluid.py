@@ -43,11 +43,23 @@ def validate(s):
         raise ValueError('Проверьте σ, полуширины γ и долю когерентного рассеяния от 0 до 1.')
     if not isinstance(cascade,list) or cascade and not (lines and feedback):
         raise ValueError('Для каскадов нужны обратная связь и таблица переходов.')
-    continuum = s.get('gas_continuum',[])
-    if (not isinstance(continuum,list) or continuum and (len(continuum)!=len(cascade) or len(cascade)>16
-            or any(not isinstance(row,list) or len(row)!=len(s.get('neutral_gases',[]))
-                   or any(type(x) not in (float,int) or not 0<=x<=1.e-12 for x in row) for row in continuum))):
-        raise ValueError('Континуум требует до 16 строк захвата и по одному сечению на газ в каждой строке.')
+    lifetime = s.get('gas_memory_ns',0.)
+    if type(lifetime) not in (int,float) or not 0<=lifetime<=1.e15 or lifetime and not prd:
+        raise ValueError('Для частотной памяти требуется PRD и неотрицательное время корреляции.')
+    local = s.get('gas_local',False)
+    broad = s.get('gas_broadening',[])
+    if (type(local)!=bool or local and not auto or not isinstance(broad,list)
+            or broad and (not local or len(broad)!=len(lines)
+            or any(not isinstance(row,list) or len(row)!=2
+                   or any(type(x) not in (float,int) or not 0<=x<=limit
+                          for x,limit in zip(row,(1.e-12,1.e6))) for row in broad))):
+        raise ValueError('Локальный расчёт требует автоширин и пары коэффициентов на линию либо пустой таблицы.')
+    for key in ('gas_continuum','gas_photo'):
+        continuum = s.get(key,[])
+        if (not isinstance(continuum,list) or continuum and (len(continuum)!=len(cascade) or len(cascade)>16
+                or any(not isinstance(row,list) or len(row)!=len(s.get('neutral_gases',[]))
+                       or any(type(x) not in (float,int) or not 0<=x<=1.e-12 for x in row) for row in continuum))):
+            raise ValueError('Континуум требует до 16 строк захвата и по одному сечению на газ в каждой строке.')
     if not lines and not drift:
         return
     gases = s.get('neutral_gases',[])
@@ -185,6 +197,9 @@ class Fluids:
         self.captured = np.zeros(len(self.capture_levels))
         self.binding = self.continuum = 0.
         self.continuum_heat = np.zeros((len(self.capture_levels),len(self.q)))
+        self.photo_counts = np.zeros_like(self.continuum_heat)
+        self.photo_energy = np.zeros_like(self.continuum_heat)
+        self.photo_excess = np.zeros(len(self.q))
         self.continuum_emitted = np.zeros(len(self.capture_levels))
         self.start = self.totals()
         self.reabsorbed = np.zeros(len(self.edges))
@@ -328,12 +343,14 @@ class Fluids:
                     self.absorbed_J += absorbed.sum()*gap
                     escaped -= absorbed.sum()
                 self.radiation += max(0.,escaped)*gap
-        if self.spectrum and not source.any():
+        if self.spectrum and not source.any() and not self.spectrum.lifetime:
             self.spectrum.forget()
-        if self.spectrum and source.any():
+        if self.spectrum and (source.any() or self.spectrum.lifetime or self.spectrum.local):
+            from local_lines import gas_fields
             kappa = np.column_stack([b[:,20+l]/g.volume*opacity[i] for i,(_,l,*_) in enumerate(self.edges)])
             velocity = [q[:,1:4]/q[:,:1] for q in self.q]
             received,thermal,escaped = self.spectrum.solve(g,source,kappa,card,progress,
+                dt=dt,fields=gas_fields(self) if self.spectrum.local else None,
                 velocity=velocity,upper=b[:,[20+edge[2] for edge in self.edges]])
             self.radiation += escaped
             for i,(j,l,u,gap,*_) in enumerate(self.edges):
@@ -412,6 +429,8 @@ class Fluids:
             V = self.p.grid.volume
             self.starved += b[:,0].sum()
             cross = self.p.s.get('gas_continuum')
+            if not cross and self.p.s.get('gas_photo'):
+                cross = [[0.]*len(self.q) for _ in self.capture_levels]
             emit = np.zeros((len(self.capture_levels),len(V))) if cross else None
             for j,(q,ids) in enumerate(zip(self.q,self.indices)):
                 pool = self.pool(j)
@@ -442,9 +461,10 @@ class Fluids:
                 primitive(q)
             if cross and emit.any():
                 from trapping import deposit_continuum
+                old_photo = self.photo_energy.sum()
                 heat = deposit_continuum(self,emit,np.asarray(cross))
                 self.continuum_heat += heat
-                self.continuum -= heat.sum()
+                self.continuum -= heat.sum()+(self.photo_energy.sum()-old_photo)
         for q,ids in zip(self.q,self.indices):
             q[:,5:] = np.maximum(0.,b[:,20+ids])/self.p.grid.volume[:,None]
 
@@ -464,6 +484,8 @@ class Fluids:
                 levels_cm=[self.levels[i][1] for i in ids],populations=(g.volume@q[:,5:]).tolist(),
                 fields=np.column_stack((n,v,p/(n*k),p)).tolist()))
         return dict(self.budget(),continuum_heat_J=self.continuum_heat.tolist(),
+                    photo_counts=self.photo_counts.tolist(),photo_energy_J=self.photo_energy.tolist(),
+                    photo_excess_J=self.photo_excess.tolist(),
                     continuum_emitted_J=self.continuum_emitted.tolist(),cascade_atoms=self.captured.tolist(),redistribution=self.spectrum.summary() if self.spectrum else {},
                     reabsorbed=self.reabsorbed.tolist(),absorbed_J=self.absorbed_J,
                     ionized=self.ionized.tolist(),returned=self.returned.tolist(),impulse_Ns=self.impulse.tolist(),starved=self.starved,

@@ -160,7 +160,12 @@ def pic_buffers(cfg):
     if s.get('gas_lines') or s.get('gas_velocity'):
         if s.get('gas_widths') or s.get('gas_auto'):
             L = len(s['gas_lines'])
-            if s.get('gas_doppler') or s.get('gas_prd'):
+            if s.get('gas_local'):
+                from local_lines import TABLE_BYTES
+                topology.update(line_voigt=TABLE_BYTES,line_params=8*L*7,line_fields=8*leaves*L*6)
+            if s.get('gas_memory_ns'):
+                topology['line_rates'] = 16*L
+            if s.get('gas_doppler') or s.get('gas_prd') or s.get('gas_local'):
                 topology['gas_shape'] = 8*L*4099
             if s.get('gas_prd'):
                 topology['gas_offsets'] = 8*L

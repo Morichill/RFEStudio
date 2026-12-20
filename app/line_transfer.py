@@ -1,5 +1,6 @@
-"""Advected, one-interval partial redistribution. All spectral coordinates are cm^-1."""
+"""Advected, time-dependent partial redistribution. All spectral coordinates are cm^-1."""
 import numpy as np
+import local_lines
 from scipy.constants import c,h
 from scipy.special import voigt_profile
 
@@ -65,8 +66,13 @@ def prepare(spec,g,upper,velocity):
             raise ValueError('Доплеровский сдвиг выходит за рабочую область. Расширьте спектральное окно.')
     factor = np.zeros((n,L))
     if spec.prd and spec.history is not None:
-        factor = np.divide(spec.prd,np.maximum(upper,spec.previous),
-                           out=factor,where=spec.previous>0)
+        tagged = spec.previous
+        if spec.lifetime:
+            levels = spec.rates[:,0]
+            tagged = tagged@(levels[:,None]==levels[None,:])
+            spec.limit = np.divide(upper,tagged,out=np.ones_like(upper),where=tagged>upper)
+        factor = np.divide(spec.prd*spec.decor,np.maximum(upper,tagged),
+                           out=factor,where=(spec.previous>0)&(upper>0))
     return shift,factor
 
 
@@ -75,6 +81,9 @@ def directional(spec,g,source,opacity,shift,factor,values,matrix,out,progress):
     N = spec.nodes
     history = spec.history
     fresh = np.zeros((n,L,spec.directions,N)) if spec.prd else None
+    if spec.lifetime and history is not None:
+        survival = spec.limit*spec.decor*np.exp(-spec.dt*spec.rates[:,1])
+        np.multiply(history,survival[:,:,None,None],out=fresh)
     x = np.linspace(-4.,4.,N)
     volume = 6*g.cells[:,3]**3
     for d in range(3):
@@ -84,10 +93,13 @@ def directional(spec,g,source,opacity,shift,factor,values,matrix,out,progress):
             for j in range(L):
                 if not source[:,j].any():
                     continue
-                rate = lookup(spec.tables[j,2:],x-off[:,j,None])
+                if spec.local:
+                    rate = local_lines.shape(x-off[:,j,None],spec.ratio[:,j,None],spec.mix[:,j,None])
+                else:
+                    rate = lookup(spec.tables[j,2:],x-off[:,j,None])
                 rate[:,[0,-1]] *= .5
                 rate /= rate.sum(axis=1,keepdims=True)
-                if not spec.doppler:
+                if not (spec.doppler or spec.local):
                     rate[:] = spec.bands[j*N:j*N+N,1]
                 if history is not None:
                     rate *= 1-factor[:,j,None]*spec.previous[:,j,None]
@@ -104,8 +116,11 @@ def directional(spec,g,source,opacity,shift,factor,values,matrix,out,progress):
                     emitted = source[:,j]*rate[:,k]
                     values[:,2,j] += emitted*((nu-spec.centres[j])*UNIT/6)
                     z = (nu-spec.centres)/spec.scale-off
-                    partial = np.column_stack([opacity[:,l]*lookup(spec.tables[l,2:],z[:,l]) for l in range(L)])
-                    if not spec.doppler:
+                    if spec.local:
+                        partial = opacity*local_lines.shape(z,spec.ratio,spec.mix)
+                    else:
+                        partial = np.column_stack([opacity[:,l]*lookup(spec.tables[l,2:],z[:,l]) for l in range(L)])
+                    if not (spec.doppler or spec.local):
                         partial = opacity*spec.bands[index,2:2+L]
                     total = partial.sum(axis=1)
                     tau = total*g.spacing[d]/g.factor
@@ -136,7 +151,7 @@ def directional(spec,g,source,opacity,shift,factor,values,matrix,out,progress):
     spec.history = fresh
 
 
-KERNELS = r"""
+KERNELS = local_lines.KERNELS + r"""
 __kernel void gas_zero(__global double *v){v[get_global_id(0)]=0.;}
 
 inline double profile_at(__global const double *t,double x){
@@ -148,11 +163,15 @@ inline double profile_at(__global const double *t,double x){
 
 // Normalise both propagation directions independently on the finite grid.
 __kernel void gas_norm(__global const double *src,__global const double *tab,
-                       __global double *norm,int L,int N){
+                       __global double *norm,int L,int N,int variable,
+                       __global const double *v,__global const double *field){
     int id=get_global_id(0),i=id/6,d=id%6;
     double shift=src[6*i+2+d/2]*(d%2?-1.:1.),sum=0.;
     __global const double *t=tab+4099*(i%L)+2;
-    for(int k=0;k<N;k++)sum+=(k==0||k==N-1?.5:1.)*profile_at(t,k*8./(N-1)-4.-shift);
+    for(int k=0;k<N;k++){
+        double x=k*8./(N-1)-4.-shift;
+        sum+=(k==0||k==N-1?.5:1.)*(variable?variable_voigt(v,field+6*i,x):profile_at(t,x));
+    }
     norm[id]=1./sum;
 }
 """

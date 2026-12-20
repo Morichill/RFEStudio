@@ -46,11 +46,23 @@ __kernel void hist_flux(__global const double *src,__global double *dst,
 
 // Local count and coherent fraction never need a separate readback.
 __kernel void hist_mix(__global const double *src,__global const double *hist,
-        __global double *norm,__global double *out,int cells,int L,int bins,double p){
+        __global double *norm,__global double *out,int cells,int L,int bins,double p,
+        __global double *next,__global const double *rates,int retain,double dt,double decor){
+
     int i=get_global_id(0);
     double total=0.;
     for(int b=0;b<bins;b++)total+=hist[i*bins+b];
-    double f=total>0.?p/fmax(src[6*i+5],total):0.;
+    double available=src[6*i+5],tagged=total;
+    if(retain){
+        for(int j=0;j<L;j++){
+            if(j==i%L||rates[2*j]!=rates[2*(i%L)])continue;
+            int start=(i/L*L+j)*bins;
+            for(int b=0;b<bins;b++)tagged+=hist[start+b];
+        }
+        double survival=decor*exp(-dt*rates[2*(i%L)+1])*(tagged>available?available/tagged:1.);
+        for(int b=0;b<bins;b++)next[i*bins+b]=hist[i*bins+b]*survival;
+    }
+    double f=total>0.&&available>0.?p*decor/fmax(available,tagged):0.;
     norm[6*cells*L+2*i]=f;
     norm[6*cells*L+2*i+1]=f*total;
     accumulate(out+3*cells*L+L*L+i%L,src[6*i]*f*total);

@@ -92,6 +92,8 @@ def audit(w):
     unheated = 0. if w.opt.get('pic_heat') else capture+excite+gain
     transfer = p.fluids.exchange_J if getattr(p,'feedback',False) else 0.
     sinks = transfer+neutral+stage+routed+side+unheated-gain+w.cr_J+w.pml_J
+    if getattr(p,'feedback',False):
+        sinks -= p.fluids.photo_energy.sum()
     # Work on particles is measured at Boris, independently of field kicks.
     exchange = work-bias+w.work-w.dust_work
     numerical = (w.wave_loss+w.removed-w.pml_J) if w.stokes else 0.

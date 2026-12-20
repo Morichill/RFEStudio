@@ -3,6 +3,7 @@ import numpy as np
 from line_transfer import UNIT,profiles,directional,prepare,KERNELS
 
 import photon_memory
+import local_lines
 
 KERNELS += photon_memory.KERNELS
 KERNELS += r"""
@@ -10,7 +11,8 @@ __kernel void gas_spectrum(__global const double *ids,__global const double *box
         __global const double *src,__global const double *bands,__global double *out,
         int nx,int ny,int nz,double dx,double dy,double dz,int cells,int lines,
         int rays,int nodes,int first,__global const double *tab,__global const double *norm,
-        __global const double *old,__global double *next,int moving,int prd,int remember,double angle){
+        __global const double *old,__global double *next,int moving,int prd,int remember,double angle,
+        int variable,__global const double *voigt,__global const double *field){
     int dirs=angle==0.?1:6;
     int id=get_global_id(0),t=id%rays,b=first+id/rays,j=b/nodes,k=b%nodes;
     __global const double *r=bands+b*(2+2*lines);
@@ -30,7 +32,8 @@ __kernel void gas_spectrum(__global const double *ids,__global const double *box
                 __global const double *q=src+(moving||prd?6:2)*i*lines;
                 if(moving){
                     double x=k*8./(nodes-1)-4.-sgn*q[6*j+2+d];
-                    weight=(k==0||k==nodes-1?.5:1.)*profile_at(tab+4099*j+2,x)*norm[6*ij+2*d+side];
+                    double shape=variable?variable_voigt(voigt,field+6*ij,x):profile_at(tab+4099*j+2,x);
+                    weight=(k==0||k==nodes-1?.5:1.)*shape*norm[6*ij+2*d+side];
                 }
                 if(remember){
                     __global const double *mix=norm+6*cells*lines+2*ij;
@@ -51,7 +54,8 @@ __kernel void gas_spectrum(__global const double *ids,__global const double *box
                     double a=r[2+m];
                     if(moving){
                         __global const double *line=tab+4099*m;
-                        a=profile_at(line+2,(r[0]-line[0])/line[1]-sgn*q[6*m+2+d]);
+                        double x=(r[0]-line[0])/line[1]-sgn*q[6*m+2+d];
+                        a=variable?variable_voigt(voigt,field+6*(i*lines+m),x):profile_at(line+2,x);
                     }
                     partial[m]=(moving||prd?q[6*m+1]:q[lines+m])*a;
                     kappa+=partial[m];
@@ -79,7 +83,7 @@ __kernel void gas_spectrum(__global const double *ids,__global const double *box
             }
             int base=3*cells*lines+lines*lines+lines;
             accumulate(out+base+2*d+side,photons);
-            accumulate(out+base+6+b,photons);
+            accumulate(out+base+6+6*lines+b,photons);
         }
     }
 }
@@ -89,6 +93,7 @@ __kernel void gas_spectrum(__global const double *ids,__global const double *box
 class Spectrum:
     def __init__(self,s,edges,masses=None):
         from line_transfer import widths
+        original = s
         s = widths(s,edges,masses)
         self.widths = np.column_stack((s['gas_widths'],s['gas_gamma'])).tolist()
         self.angle = s.get('gas_angle',0.)
@@ -100,6 +105,13 @@ class Spectrum:
         self.prd = s.get('gas_prd',0.)
         self.doppler = s.get('gas_doppler',False)
         self.scale,self.bands,self.tables = profiles(s,self.centres,self.nodes)
+        self.lifetime = s.get('gas_memory_ns',0.)*1.e-9
+        if self.lifetime:
+            self.rates = np.array([(u,sum(r[6] for r in edges if r[2]==u)) for _,_,u,*_ in edges],float)
+        self.local = s.get('gas_local',False)
+        if self.local:
+            self.params = local_lines.constants(self,original,masses)
+            self.grid_ready = False
         self.forget()
         self.restart()
 
@@ -110,6 +122,8 @@ class Spectrum:
     def restart(self):
         self.angular = np.zeros(6)
         self.remaps = 0
+        self.bounds = None
+        self.memory_steps = 0
         self.escaped = np.zeros(len(self.bands))
         self.transfer = np.zeros((len(self.centres),)*2)
         self.heat = np.zeros(len(self.centres))
@@ -119,22 +133,41 @@ class Spectrum:
         return dict(transfer=self.transfer.tolist(),heat_J=self.heat.tolist(),
                     spectrum=np.column_stack((self.bands[:,0],self.escaped)).tolist(),
                     nodes=self.nodes,widths_cm=self.widths,memory_remaps=self.remaps,
-                    directional_escape=self.angular.tolist() if self.doppler or self.prd else [],
+                    memory_steps=self.memory_steps,local_widths_cm=[] if self.bounds is None else self.bounds.tolist(),
+                    directional_escape=self.angular.tolist() if self.doppler or self.local or self.prd else [],
                     coherent_photons=self.coherent.tolist())
 
-    def solve(self,g,source,opacity,card,progress,velocity=None,upper=None):
+    def solve(self,g,source,opacity,card,progress,velocity=None,upper=None,dt=0.,fields=None):
         L = len(self.centres)
         if self.prd:
             if getattr(self,'geometry',None) is not g.ids or getattr(self,'device',None) is not card:
                 self.forget()
             self.geometry,self.device = g.ids,card
             self.vol = g.volume
-        output = np.zeros(3*g.n*L+L*L+L+6+len(self.bands))
+        self.dt = dt
+        self.decor = np.exp(-dt/self.lifetime) if self.lifetime else 1.
+        if self.lifetime and self.previous is not None:
+            self.memory_steps += 1
+        output = np.zeros(3*g.n*L+L*L+L+6+6*L+len(self.bands))
         values = output[:3*g.n*L].reshape(g.n,3,L)
         received,thermal = values[:,0],values[:,1]
         matrix = output[3*g.n*L:3*g.n*L+L*L].reshape(L,L)
         out = output[-len(self.bands):]
-        dynamic = bool(self.doppler or self.prd)
+        variable = self.doppler or self.local
+        dynamic = bool(variable or self.prd)
+        if self.local and not self.grid_ready:
+            # Freeze the laboratory grid only after including pressure broadening.
+            _,_,limits = local_lines.evaluate(self,fields)
+            sigma,gamma = limits[:,1],limits[:,3]
+            if np.any(4*np.hypot(sigma,gamma)>=self.centres):
+                raise ValueError('Уширение выводит спектральное окно за нулевую частоту.')
+            window = dict(gas_widths=sigma,gas_gamma=gamma.tolist())
+            self.scale,self.bands,self.tables = profiles(window,self.centres,self.nodes)
+            self.params[:,6] = self.scale
+            self.widths = np.column_stack((sigma,gamma)).tolist()
+            self.grid_ready = True
+        if self.local and not card:
+            self.ratio,self.mix,bounds = local_lines.evaluate(self,fields)
         if dynamic:
             shift,factor = prepare(self,g,upper,velocity)
             if self.history is not None:
@@ -151,14 +184,17 @@ class Spectrum:
             tab = card.resident('gas_shape',self.tables,lambda:self.tables) if dynamic else coeff
             card.upload(src,data,'gas_spectrum')
             launch(card,'gas_zero',output.size,dst)
-            if self.doppler:
-                launch(card,'gas_norm',6*g.n*L,src,tab,norm,I(L),I(self.nodes))
+            v,field = local_lines.device(self,card,g,fields,dst) if self.local else (tab,tab)
+            if variable:
+                launch(card,'gas_norm',6*g.n*L,src,tab,norm,I(L),I(self.nodes),I(int(self.local)),v,field)
             old = new = norm
             if self.prd:
                 old,new = photon_memory.buffers(self,card)
                 launch(card,'gas_zero',g.n*L*self.bins,new)
                 if self.previous is not None:
-                    launch(card,'hist_mix',g.n*L,src,old,norm,dst,I(g.n),I(L),I(self.bins),ct.c_double(self.prd))
+                    rates = card.resident('line_rates',self.rates,lambda:self.rates) if self.lifetime else tab
+                    launch(card,'hist_mix',g.n*L,src,old,norm,dst,I(g.n),I(L),I(self.bins),ct.c_double(self.prd),
+                           new,rates,I(int(bool(self.lifetime))),ct.c_double(dt),ct.c_double(self.decor))
             rays = g.ids.size//min(g.ids.shape)
             for first in range(0,len(out),32):
                 if progress:
@@ -166,11 +202,14 @@ class Spectrum:
                 launch(card,'gas_spectrum',rays*min(32,len(out)-first),P(card.static['amr_ids']),
                        P(card.static['amr_cells']),src,coeff,dst,*map(I,g.ids.shape[::-1]),
                        *map(ct.c_double,g.spacing/g.factor),I(g.n),I(L),I(rays),I(self.nodes),I(first),
-                       tab,norm,old,new,I(int(self.doppler)),I(int(bool(self.prd))),I(int(self.previous is not None)),ct.c_double(self.angle))
+                       tab,norm,old,new,I(int(variable)),I(int(bool(self.prd))),I(int(self.previous is not None)),ct.c_double(self.angle),
+                       I(int(self.local)),v,field)
             card.read(dst,0,output,'gas_spectrum')
             offset = 3*g.n*L+L*L
             self.coherent += output[offset:offset+L]
             self.angular += output[offset+L:offset+L+6]
+            if self.local:
+                bounds = output[offset+L+6:offset+L+6+6*L].reshape(L,6)
             self.slot = 1-self.slot
         elif dynamic:
             directional(self,g,source,opacity,shift,factor,values,matrix,out,progress)
@@ -195,8 +234,14 @@ class Spectrum:
         balance = matrix.sum(axis=1)+out.reshape(L,-1).sum(axis=1)
         if not np.isfinite(output).all() or not np.allclose(balance,source.sum(axis=0),rtol=1.e-9,atol=1.e-30):
             raise ArithmeticError('Не замыкается спектральный баланс фотонов.')
+        if self.local:
+            if self.bounds is None:
+                self.bounds = bounds.copy()
+            else:
+                self.bounds[:,[0,2]] = np.minimum(self.bounds[:,[0,2]],bounds[:,[0,2]])
+                self.bounds[:,[1,3,4,5]] = np.maximum(self.bounds[:,[1,3,4,5]],bounds[:,[1,3,4,5]])
         if self.prd:
-            self.previous = True if card else received.copy()
+            self.previous = True if card else self.history.sum(axis=(2,3))
         self.emission = values[:,2].sum(axis=0)
         thermal -= values[:,2]
         self.transfer += matrix

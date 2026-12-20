@@ -4,8 +4,10 @@ import numpy as np
 from scipy.constants import c,e,m_e,epsilon_0
 from particle_gpu import I,P,S,U,check
 
-NAMES = ('pic_bath_init','hist_move','hist_flux','hist_mix','gas_zero','gas_norm','pic_sources','pic_reduce','gas_spectrum','gas_photons','pic_attenuate','pic_moments','pic_stokes','pic_reconstruct','pic_group','pic_pairs_step','pic_clear','pic_bin','pic_push','pic_kick','pic_residual','pic_correct')
-KERNELS = r"""
+from photo_pairs import KERNELS as PHOTO_KERNELS
+
+NAMES = ('line_local','line_bounds','pic_photo','pic_bath_init','hist_move','hist_flux','hist_mix','gas_zero','gas_norm','pic_sources','pic_reduce','gas_spectrum','gas_photons','pic_attenuate','pic_moments','pic_stokes','pic_reconstruct','pic_group','pic_pairs_step','pic_clear','pic_bin','pic_push','pic_kick','pic_residual','pic_correct')
+KERNELS = PHOTO_KERNELS + r"""
 // Upload only densities, level populations and the neutral velocity moments.
 // Collision counters and reservation slots always start at zero after prepare().
 __kernel void pic_bath_init(__global const double *packed,__global double *bath,
@@ -792,18 +794,33 @@ def collect(p,rows,stats):
     p.error = max(p.error,float(rows[:,22].sum()/(e*p.total)))
 
 
+def read_moments(card,p,A,X,rows,stats):
+    g = p.grid
+    tmp = P(card.scratch[2])
+    if g.n>1:
+        buf = np.empty(65+12*g.n)
+        launch(card,'pic_reduce',max(65,g.n),A,X,tmp,I(g.n))
+        card.read(tmp,0,buf,'pic_reduce')
+        rows[0],stats[0] = buf[:32],buf[32:65]
+        local = buf[65:].reshape(-1,12)
+        rows[:,[0,1,2,3,4,6,7,24,25,31]] = local[:,:10]
+        stats[:,12:14] = local[:,10:]
+    else:
+        card.read(A,0,rows,'pic_push')
+        card.read(X,0,stats,'pic_bin')
+    collect(p,rows,stats)
+
+
 def refresh(p):
     card = p.gpu
     D,A = (P(card.static[k]) for k in ('pic_pairs','pic_rows'))
     rows = np.zeros((p.grid.n,32))
-    card.upload(A,rows.copy(),'pic_bin')
+    launch(card,'gas_zero',rows.size,A)
     X = P(card.static['pic_stats'])
     stats = np.zeros((p.grid.n,33))
-    card.upload(X,stats.copy(),'pic_bin')
+    launch(card,'gas_zero',stats.size,X)
     launch(card,'pic_bin',len(p.data),D,A,geometry(p),I(0),P(card.static['pic_args']),X)
-    card.read(A,0,rows,'pic_bin')
-    card.read(X,0,stats,'pic_bin')
-    collect(p,rows,stats)
+    read_moments(card,p,A,X,rows,stats)
 
 
 def batch_size(leaves,pairs,groups,gauss,faces):
@@ -916,18 +933,7 @@ def advance(wave,card,cloud,h,groups,external):
     if fv:
         import weakref
         card.owners['pic_live'] = weakref.ref(wave.u)
-    if g.n>1:
-        buf = np.empty(65+12*g.n)
-        launch(card,'pic_reduce',max(65,g.n),A,X,tmp,I(g.n))
-        card.read(tmp,0,buf,'pic_reduce')
-        rows[0],stats[0] = buf[:32],buf[32:65]
-        local = buf[65:].reshape(-1,12)
-        rows[:,[0,1,2,3,4,6,7,24,25,31]] = local[:,:10]
-        stats[:,12:14] = local[:,10:]
-    else:
-        card.read(A,0,rows,'pic_push')
-        card.read(X,0,stats,'pic_bin')
-    collect(p,rows,stats)
+    read_moments(card,p,A,X,rows,stats)
     if p.mcc:
         species = len(p.fluids.q) if p.feedback else 0
         edges = len(p.edges)
