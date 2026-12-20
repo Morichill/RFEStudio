@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 318" width="960" height="318" role="img" aria-labelledby="title desc">
+<title id="title">Энергия континуума при конкуренции нагрева и фотоионизации</title>
+<desc id="desc">Из 0,90035 фемтоджоуля на нагрев ушло 0,67798, на образование пар 0,18875, за границу вышло 0,03362.</desc>
+<rect width="960" height="318" rx="18" fill="#10233e"/>
+<g font-family="Segoe UI,Arial,sans-serif" fill="#f3f8ff">
+<text font-size="25" font-weight="600" x="36" y="46">Куда уходит энергия рекомбинации</text>
+<text font-size="17" x="36" y="78" fill="#b9cce3">Две ветви захвата · два газа · излучено 0,90035 фДж</text>
+<rect x="36" y="105" width="668.7" height="43" fill="#50d5c1"/>
+<rect x="704.7" y="105" width="186.1" height="43" fill="#ffbd62"/>
+<rect x="890.8" y="105" width="33.2" height="43" fill="#8bb8ff"/>
+<g font-size="18">
+<text x="36" y="187" fill="#50d5c1">Нагрев газа</text>
+<text x="348" y="187" fill="#ffbd62">Фотоионизация</text>
+<text x="660" y="187" fill="#8bb8ff">Выход из объёма</text>
+</g>
+<g font-size="24" font-weight="600">
+<text x="36" y="221">0,67798 фДж</text>
+<text x="348" y="221">0,18875 фДж</text>
+<text x="660" y="221">0,03362 фДж</text>
+</g>
+<path d="M36 248H924" stroke="#35516f"/>
+<text x="36" y="284" font-size="17" fill="#b9cce3">В кинетическую энергию пар перешло 0,02753 фДж из доли фотоионизации.</text>
+</g></svg>
