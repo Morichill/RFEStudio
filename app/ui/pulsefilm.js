@@ -79,7 +79,9 @@ export function seriesInput(cfg,val,check){
  ${check('gas_feedback','Ионизация, возврат атомов и обмен импульсом с PIC · нужны подвижные ионы',s?.gas_feedback)}
  <label>Повторное поглощение · сечения в м² по порядку строк CR
  <input id="ap-gas_opacity" placeholder="1e-20 1e-19 2e-20 3e-19" value="${esc(s?.gas_opacity?.join(' ')||'')}"></label>
- <label>Перекрытие линий · σ по строкам CR, см⁻¹ (пусто для независимых линий)
+ ${check('gas_auto','Автоширины · температура газа и времена жизни уровней',s?.gas_auto)}
+ <small>Для автоматического расчёта заполните пиковые сечения. Пустые σ и γ дают только тепловое и естественное уширение. Введённые ширины добавляются к расчётным.</small>
+ <label>Перекрытие линий · σ по строкам CR, см⁻¹
  <input id="ap-gas_widths" placeholder="600 650 700 450" value="${esc(s?.gas_widths?.join(' ')||'')}"></label>
  <div class="spectralOptions">
  <strong>Спектральный перенос</strong>
@@ -89,12 +91,17 @@ export function seriesInput(cfg,val,check){
  <label>Память частоты · от 0 до 1<input id="ap-gas_prd" type="number" min="0" max="1" step="any" value="${esc(s?.gas_prd??0)}"></label>
  <small>0 — полное перераспределение. 1 — сохранение частоты для поглощений предыдущего шага в той же линии.</small>
  ${check('gas_doppler','Доплеровский сдвиг по скорости газа',s?.gas_doppler)}
+ <label>Угловая корреляция<input id="ap-gas_angle" type="number" step="any" min="-1" max="1" value="${esc(s?.gas_angle??0)}"></label>
+ <small>−1 — назад, 0 — изотропно, +1 — вперёд. Нужна ненулевая память частоты. При адаптации сетки память переносится вместе с газом.</small>
  <label>Узлы на профиль<select id="ap-gas_nodes">${[9,17,33].map(n=>`<option ${n===(s?.gas_nodes??17)?'selected':''}>${n}</option>`).join('')}</select></label>
  </div>
  <label>Каскады рекомбинации · № газа, уровень в см⁻¹, доля
  <textarea id="ap-gas_cascade" rows="2" placeholder="1 12000 0.4&#10;2 15000 0.6">${esc((s?.gas_cascade||[]).map(x=>x.join(' ')).join('\n'))}</textarea></label>
  <small>Неуказанная доля возвращается на основной уровень. Для каскада нужен путь распада к нему в таблице CR.</small>
- <small>Пустое поле сечения означает свободный выход фотонов. Введите одно эффективное сечение на переход. Укажите 0 для прозрачной линии. В режиме истощения ионизация расходует атомы основного уровня. Если запас меньше веса макрочастицы, событие отклоняется.</small>
+ <label>Поглощение континуума · сечения по газам, м²
+ <textarea id="ap-gas_continuum" rows="2" placeholder="1e-20 2e-20&#10;3e-20 0">${esc((s?.gas_continuum||[]).map(x=>x.join(' ')).join('\n'))}</textarea></label>
+ <small>Для каждой строки каскада введите по одному сечению на газ. Поглощённая энергия нагревает газ. Пустая таблица — прозрачный континуум.</small>
+ <small>Пустое поле сечения линии означает свободный выход линейчатого излучения без спектральной сетки. Введите одно эффективное сечение на переход. Укажите 0 для прозрачной линии. В режиме истощения ионизация расходует атомы основного уровня. Если запас меньше веса макрочастицы, событие отклоняется.</small>
  <small>Любая из этих таблиц включает отдельные жидкости. Включите передачу тепла и поставьте 0 для одиночного перехода CR. Нумерация газов с 1. Таблица линий заменяет возбуждение LXCat. Начальная возбуждённая доля относится к первому возбуждённому уровню. Пустые скорости означают покой.</small>
  <small>Для связи с CR укажите номер перехода нейтрала из списка спектральных линий, включите кинетику уровней и назначьте газу 1 таблицу возбуждения с тем же порогом.</small>
  ${check('closed_energy','Общий баланс мишени, газа, PIC и излучения · нужны теплообмен и проекция',s?.closed_energy)}
@@ -122,7 +129,7 @@ export function readSeries(c,read){
  const s=c.series=Object.fromEntries(opts.map(([key])=>[key,read('film-'+key)]))
  s.continue_plume=$('ap-continue').checked
  s.feedback=$('ap-feedback').checked
- for(const key of ['burst','backheat','recycle','separate','em','gpu_field','coherent','maxwell','leaf_wave','pic','wall_diffusion','ions','mcc','coulomb','local_pairs','pic_heat','gas_feedback','gas_motion','gas_doppler','closed_energy','dense_pairs','face_ampere','energy_projection','field_amr','wall_fitted'])s[key]=$('ap-'+key).checked
+ for(const key of ['burst','backheat','recycle','separate','em','gpu_field','coherent','maxwell','leaf_wave','pic','wall_diffusion','ions','mcc','coulomb','local_pairs','pic_heat','gas_feedback','gas_motion','gas_doppler','gas_auto','closed_energy','dense_pairs','face_ampere','energy_projection','field_amr','wall_fitted'])s[key]=$('ap-'+key).checked
  const species=$('ap-species').value.trim()
  if(species)s.species=species.split(/\n+/).map(line=>{
   const [name,...v]=line.trim().split(/\s+/)
@@ -144,19 +151,26 @@ export function readSeries(c,read){
  }
  if(s.gas_motion&&!s.gas_feedback)throw Error('Для движущихся атомов включите обмен импульсом с PIC.')
  const widths=$('ap-gas_widths').value.trim()
+ if(s.gas_auto){
+  if(!s.gas_opacity?.length||s.gas_opacity.length>16)throw Error('Для автоширин задайте до 16 линий и их сечения.')
+  s.gas_nodes=Number($('ap-gas_nodes').value)
+ }
  if(widths){
   s.gas_widths=widths.split(/\s+/).map(Number)
   s.gas_nodes=Number($('ap-gas_nodes').value)
-  if(s.gas_widths.length!==s.gas_opacity?.length||s.gas_widths.length>16||!s.gas_widths.every((x,i)=>x>0&&4*x<s.gas_lines[i][2]-s.gas_lines[i][1]))throw Error('Для каждой из максимум 16 строк задайте сечение и σ меньше четверти волнового числа.')
+  if(s.gas_widths.length!==s.gas_opacity?.length||s.gas_widths.length>16||!s.gas_widths.every((x,i)=>(x>0||s.gas_auto&&x===0)&&4*x<s.gas_lines[i][2]-s.gas_lines[i][1]))throw Error('Для каждой из максимум 16 строк задайте сечение и σ меньше четверти волнового числа.')
  }
  const gamma=$('ap-gas_gamma').value.trim(), memory=Number($('ap-gas_prd').value)
  if(gamma){
   s.gas_gamma=gamma.split(/\s+/).map(Number)
-  if(s.gas_gamma.length!==s.gas_widths?.length||!s.gas_gamma.every(x=>Number.isFinite(x)&&x>=0))throw Error('Укажите неотрицательные γ по числу строк σ.')
+  if(s.gas_gamma.length!==(s.gas_auto?s.gas_lines?.length:s.gas_widths?.length)||!s.gas_gamma.every(x=>Number.isFinite(x)&&x>=0))throw Error('Укажите неотрицательные γ по числу строк σ.')
  }
  if(!(memory>=0&&memory<=1))throw Error('Память частоты задаётся от 0 до 1.')
  if(memory)s.gas_prd=memory
- if((s.gas_doppler||memory)&&!widths)throw Error('Для сдвига и памяти частоты заполните сечения и σ.')
+ const angle=Number($('ap-gas_angle').value)
+ if(!Number.isFinite(angle)||Math.abs(angle)>1||angle&&!memory)throw Error('Для корреляции от −1 до 1 включите память частоты.')
+ if(angle)s.gas_angle=angle
+ if((s.gas_doppler||memory)&&!widths&&!s.gas_auto)throw Error('Для сдвига и памяти частоты заполните сечения и σ.')
  if(s.gas_cascade&&!s.gas_feedback)throw Error('Для каскадов включите возврат атомов.')
  const gas=$('ap-neutral_gases').value.trim()
  if(gas){
@@ -166,6 +180,13 @@ export function readSeries(c,read){
    return v
   })
   s.neutral_tables=$('lx-list').gasTables().slice(0,s.neutral_gases.length)
+ }
+ const cont=$('ap-gas_continuum').value.trim()
+ if(cont){
+  s.gas_continuum=cont.split(/\n+/).map(row=>row.trim().split(/\s+/).map(Number))
+  if(s.gas_continuum.length!==s.gas_cascade?.length||s.gas_continuum.length>16||
+     !s.gas_continuum.every(r=>r.length===s.neutral_gases?.length&&r.every(x=>x>=0&&x<=1e-12)))
+   throw Error('Континуум требует до 16 строк, по числу каскадов, и по одному сечению на газ.')
  }
  const tables=$('lx-list').selectedTables()
  if(Object.keys(tables).length)s.lxcat=tables
@@ -212,7 +233,13 @@ export function seriesSummary({series:s}){
  return b?.components?[[i+1,fmt(b.absorbed_J*1e15),fmt(b.radiation_J*1e15),fmt(b.exchange_J*1e15),b.starved]]:[]
  }))+
  table(['№','Строка каскада','Заселено атомов'],s.records.flatMap(({maxwell:m},i)=>(m?.neutrals?.cascade_atoms||[]).map((x,j)=>[i+1,j+1,fmt(x)])))+
- table(['№','Энергия связи, фДж','Континуум, фДж'],s.records.flatMap(({maxwell:m},i)=>m?.neutrals?.cascade_atoms?.length?[[i+1,fmt(m.neutrals.capture_binding_J*1e15),fmt(m.neutrals.free_bound_J*1e15)]]:[]))+
+ table(['№','Линия CR','σ, см⁻¹','γ, см⁻¹'],s.records.flatMap(({maxwell:m},i)=>(m?.neutrals?.redistribution?.widths_cm||[]).map((v,j)=>[i+1,j+1,...v.map(x=>x.toPrecision(5))])))+
+ table(['№','Переносы памяти AMR','Фотоны +X','−X','+Y','−Y','+Z','−Z'],s.records.flatMap(({maxwell:m},i)=>{
+  const r=m?.neutrals?.redistribution
+  return r?.directional_escape?.length?[[i+1,r.memory_remaps,...r.directional_escape.map(x=>fmt(x))]]:[]
+ }))+
+ table(['№','Каскад','Газ','Нагрев континуумом, фДж'],s.records.flatMap(({maxwell:m},i)=>(m?.neutrals?.continuum_heat_J||[]).flatMap((row,j)=>row.map((x,g)=>[i+1,j+1,g+1,fmt(x*1e15)]))))+
+ table(['№','Энергия связи, фДж','Континуум на выходе, фДж'],s.records.flatMap(({maxwell:m},i)=>m?.neutrals?.cascade_atoms?.length?[[i+1,fmt(m.neutrals.capture_binding_J*1e15),fmt(m.neutrals.free_bound_J*1e15)]]:[]))+
  table(['№','Строка CR','Фотоны с памятью частоты'],s.records.flatMap(({maxwell:m},i)=>(m?.neutrals?.redistribution?.coherent_photons||[]).map((x,j)=>[i+1,j+1,x.toExponential(4)])))+
  table(['№','Линия источника','Линия поглощения','Фотонов'],s.records.flatMap(({maxwell:m},i)=>(m?.neutrals?.redistribution?.transfer||[]).flatMap((row,j)=>row.flatMap((x,k)=>x>0?[[i+1,j+1,k+1,x.toExponential(4)]]:[]))))+
  table(['№','Строка CR','Тепло перераспределения, Дж'],s.records.flatMap(({maxwell:m},i)=>(m?.neutrals?.redistribution?.heat_J||[]).map((x,j)=>[i+1,j+1,x.toExponential(4)])))+
