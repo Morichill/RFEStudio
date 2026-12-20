@@ -40,6 +40,25 @@ def validate(cfg):
                 _num(x,key,-360000,360000)
     if s.get('wall_fitted') and not s.get('wall_diffusion'):
         raise ValueError('Для уточнённого потока включите диффузию у стенки.')
+    import lxcat
+    lxcat.validate(s.get('lxcat',{}))
+    for flag in ('coulomb','local_pairs','pic_heat'):
+        if type(s.get(flag,False)) is not bool:
+            raise ValueError('Проверьте переключатели PIC.')
+    if s.get('coulomb') and not s.get('ions'):
+        raise ValueError('Для кулоновских столкновений включите подвижные ионы PIC.')
+    z = s.get('z_max',1)
+    if type(z) is not int or not 1<=z<=4:
+        raise ValueError('Допустимы зарядовые состояния от 1 до 4.')
+    if (z>1 or s.get('local_pairs') or s.get('pic_heat') or s.get('lxcat')) and not s.get('mcc'):
+        raise ValueError('Включите PIC-MCC для реакций, импорта и теплового обмена.')
+    _num(s.get('ln_lambda',8.),'Кулоновский логарифм',1,40)
+    for key,lo,hi in [('ion_thresholds',.001,1e6),('ion_cross',0.,1e-14)]:
+        if key in s:
+            if not isinstance(s[key],list) or len(s[key])!=3:
+                raise ValueError('Задайте по три значения для ступеней ионизации.')
+            for x in s[key]:
+                _num(x,key,lo,hi)
     if s.get('field_amr') and not s.get('leaf_wave'):
         raise ValueError('Уточнение по полю требует волн на AMR.')
     if (s.get('ions') or s.get('mcc')) and not s.get('pic'):

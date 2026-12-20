@@ -497,6 +497,10 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
                     vapor_return += extra_heat.sum()*gas.cfg['heat_fraction']
                     dm,carried = dm+extra_mass,carried+extra_heat
             gas.step(dm/area, carried/area, dt)
+            if film is not None and film.cfg.get('pic_heat'):
+                present = np.zeros(nr,bool)
+                present[rays] = mass[top]>0
+                energy[top] += gas.cloud.maxwell.absorb(present)[rays]
             if burst or changed:
                 film.refresh(gas.cloud,wavelength,gpu,changed)
             h = np.divide(energy, mass, out=np.zeros(n), where=mass > 0)
@@ -619,6 +623,8 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
             budget['condensate'] = gas.cloud.energy
             if gas.cloud.maxwell is not None:
                 budget['maxwell_heat_input'] = -gas.cloud.maxwell.heat
+                if getattr(gas.cloud.maxwell,'target_J',0.):
+                    budget['pic_surface_input'] = -gas.cloud.maxwell.target_J
     if film is not None:
         if continuing:
             budget['incoming_plume'] = -getattr(gas,'incoming_J',0.)
@@ -631,7 +637,7 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
             budget['gap_to_target'] = back[1].sum()
             film.heat[top] += back[0,rays]
         film.finish(gas.cloud,gas,p,times[-1]-cool if burst else tau,ambient,wavelength,coverage,absorbed,report)
-    error = abs(pulse-sum(budget.values()))/max(pulse,abs(budget.get('maxwell_heat_input',0.)),single*1e-14)
+    error = abs(pulse-sum(budget.values()))/max(pulse,abs(budget.get('maxwell_heat_input',0.)),abs(budget.get('pic_surface_input',0.)),single*1e-14)
     mass_error = abs(start_mass-mass.sum()-vaporized)/start_mass
     if not np.isfinite(error+mass_error) or max(error, mass_error) > 1e-7:
         raise ArithmeticError('Нарушен баланс энергии или массы в связанном расчёте.')
@@ -674,6 +680,8 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
             if cloud.maxwell is not None:
                 result_em = cloud.maxwell.result()
                 extra['carry']['maxwell'] = result_em
+                if result_em.get('pair_events',[0]*8)[3]:
+                    warnings.append('Большой угол кулоновского рассеяния. Уменьшите шаг PIC и проверьте сходимость.')
                 if result_em.get('events',[0]*5)[4]:
                     warnings.append('Не все рождения PIC помещаются в резерв вторичных пар. Результат ионизации занижен.')
                 if film.cfg.get('pic') and not result_em['pic_count']:

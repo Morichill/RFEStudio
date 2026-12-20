@@ -151,10 +151,12 @@ def pic_buffers(cfg):
     vol,s = cfg['volume'],cfg['series']
     n = vol['nz']*cfg['side']**2
     leaves = angular_limit(vol['spatial'],n)
-    pairs = leaves*s.get('ppc',8)*(s.get('pic_slots',8) if s.get('mcc') and s.get('impact_m2',0) else 1)
+    pairs = leaves*s.get('ppc',8)*(s.get('pic_slots',8) if s.get('mcc') and (s.get('impact_m2',0) or 'impact' in s.get('lxcat',{})) else 1)
     depth = vol['spatial']['angular'].get('depth',1)
-    return dict(pic_pairs=pairs*128,pic_rows=leaves*256,pic_args=128,
-                pic_grid=8*(10+5*leaves+n*8**depth))
+    return dict(pic_pairs=pairs*128,pic_rows=leaves*256,pic_args=256,
+                pic_xs=8*(24+sum(2*len(x['data']) for x in s.get('lxcat',{}).values())),
+                pic_bins=8*(leaves+pairs),pic_stats=16*8*leaves,pic_flux=6*leaves*8,
+                pic_grid=8*(11+6*leaves+n*8**depth+4*12*leaves))
 
 
 class GPU:
@@ -232,7 +234,7 @@ class GPU:
             self.buffers = [new('MemObject', self.context, 1, size, None, method='Buffer') for size in sizes]
             if extended:
                 self.kernels = {name: new('Kernel', prog, name.encode())
-                                for name in ('leaf_stage','mw_local','mw_dft','mw_mode','poisson_step', 'paint_leaves', 'screen_optics', 'solid_wave', 'gather_map', 'refine_score', 'parcel', 'parcel_bins', 'nano_growth', 'nano_flux', 'acoustic', 'dipoles', 'laser', 'shield', 'react', 'spectrum', 'euler', 'rays3', 'subfaces')}
+                                for name in ('leaf_stage','mw_local','mw_dft','mw_mode','poisson_step','expand_tree','leaf_faces', 'paint_leaves', 'screen_optics', 'solid_wave', 'gather_map', 'refine_score', 'parcel', 'parcel_bins', 'nano_growth', 'nano_flux', 'acoustic', 'dipoles', 'laser', 'shield', 'react', 'spectrum', 'euler', 'rays3', 'subfaces')}
                 if pic:
                     for name in NAMES:
                         self.kernels[name] = new('Kernel', prog, name.encode())
@@ -316,6 +318,18 @@ class GPU:
         if not np.isfinite(dest).all():
             raise ArithmeticError('Ошибка вычислений OpenCL в ядре '+name)
         return dest
+
+    def leaf_faces(self,n,shape):
+        # Called directly after paint_leaves, before the shared scratch is reused.
+        from kinetic_gpu import launch
+        dest = np.empty((n,3,8))
+        if dest.nbytes>self.sizes[2]:
+            raise ValueError('Недостаточно места для граней AMR.')
+        launch(self,'leaf_faces',3*n,*map(P,self.scratch[:3]),*map(I,shape[::-1]))
+        self.read(self.scratch[2],0,dest,'leaf_faces')
+        if (dest[:,:,0]==-2).any():
+            return None
+        return dest.astype(np.int64)
 
     def leaf_wave(self,faces,u,h,count,progress):
         """Reuse the mutually exclusive Poisson slot for one octree generation."""

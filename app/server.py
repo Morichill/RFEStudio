@@ -21,7 +21,7 @@ def worker_args(*args):
 
 
 worker_flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
-MIN_TESTS=415
+MIN_TESTS=427
 state=Path(os.environ.get('OPTICS_HOME',str(Path.home()/'.optics-studio')))
 state.mkdir(parents=True,exist_ok=True)
 scheduler=capacity.Scheduler(state)
@@ -186,6 +186,13 @@ def selftest():
 
 def api(k,d,nbytes=0):
     # The server repeats measurement on admission. A UI estimate is never a permit.
+    if k=='lxcat-import':
+        import lxcat
+        _,ticket = scheduler.check(capacity.estimate('atomic-import',d,nbytes),True)
+        try:
+            return lxcat.preview(d)
+        finally:
+            scheduler.release(ticket)
     if k=='atomic-import':
         import atomic_import
         _, ticket = scheduler.check(capacity.estimate(k, d, nbytes), True)

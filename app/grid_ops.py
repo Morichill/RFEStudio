@@ -20,12 +20,59 @@ __kernel void gather_map(__global const double *x,__global double *out,
     for(int j=(int)x[r];j<(int)x[r+1];j++) v+=weights[j]*data[(int)cols[j]*(int)width+c];
     out[id]=v;
 }
+// One root per worker, Morton order matches the recursive CPU path.
+// Marks are breadth-first flags for up to three refinement levels.
+__kernel void expand_tree(__global const double *input,__global double *out,
+                          double nx0,double ny0,double factor0,double stride0){
+    int id=get_global_id(0),nx=(int)nx0,ny=(int)ny0,f=(int)factor0;
+    int base=id*(int)stride0,row=(int)input[base++];
+    int3 origin=f*(int3)(id%nx,(id/nx)%ny,id/(nx*ny));
+    for(int m=0;m<f*f*f;){
+        int width=f,key=0;
+        int3 p=origin;
+        while(width>1&&input[base+key]){
+            width/=2;
+            int child=(m/(width*width*width))%8;
+            p+=width*(int3)(child&1,(child>>1)&1,child>>2);
+            key=8*key+1+child;
+        }
+        int at=5*row++;
+        out[at]=p.x;out[at+1]=p.y;out[at+2]=p.z;out[at+3]=width;out[at+4]=id;
+        m+=width*width*width;
+    }
+}
 __kernel void paint_leaves(__global const double *box,__global double *ids,double nx0,double ny0){
     int i=get_global_id(0), nx=(int)nx0,ny=(int)ny0;
     int4 cell=convert_int4(vload4(i,box));
     for(int z=cell.z;z<cell.z+cell.w;z++)
         for(int y=cell.y;y<cell.y+cell.w;y++)
             for(int x=cell.x;x<cell.x+cell.w;x++) ids[(z*ny+y)*nx+x]=i;
+}
+// Consume paint_leaves inputs and outputs in place. A balanced positive
+// face has at most four neighbours, ordered by leaf id to match CPU CSR.
+__kernel void leaf_faces(__global const double *box,__global const double *ids,
+                         __global double *out,int nx,int ny,int nz){
+    int t=get_global_id(0),i=t/3,d=t%3;
+    int4 b=convert_int4(vload4(i,box));
+    int3 n=(int3)(nx,ny,nz),p=b.xyz;
+    int neighbours[4]={-1,-1,-1,-1},amount[4]={0,0,0,0};
+    int count=0;
+    p[d]+=b.w;
+    if(p[d]<n[d]){
+        for(int j=0;j<b.w;j++)for(int k=0;k<b.w;k++){
+            p[(d+1)%3]=b[(d+1)%3]+j;
+            p[(d+2)%3]=b[(d+2)%3]+k;
+            int id=(int)ids[(p.z*ny+p.y)*nx+p.x],at=0;
+            while(at<count&&neighbours[at]<id)at++;
+            if(at==count||neighbours[at]!=id){
+                if(count==4){out[t*8]=-2.;return;}
+                for(int q=count;q>at;q--){neighbours[q]=neighbours[q-1];amount[q]=amount[q-1];}
+                count++;neighbours[at]=id;amount[at]=0;
+            }
+            amount[at]++;
+        }
+    }
+    for(int j=0;j<4;j++){out[8*t+j]=neighbours[j];out[8*t+4+j]=amount[j];}
 }
 __kernel void refine_score(__global const double *x,__global double *out,
                            double nx0,double ny0,double nz0){

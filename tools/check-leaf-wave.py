@@ -72,6 +72,12 @@ def coupled(adapter,kinetic=False):
         cfg['series'].update(ions=True,mcc=True,ion_K=500.,ion_u=40.,neutral_m3=1.e26,
             elastic_m2=3.e-20,cx_m2=1.e-15,impact_m2=2.e-20,alpha_m3s=1.e-10,threshold_eV=5.,
             pic_K=2.e5,seed_ne=1.e23,gauss_steps=3,field_amr=True)
+    if kinetic==2:
+        import lxcat
+        example = Path(__file__).resolve().parents[1]/'examples/pic-synthetic-lxcat.txt'
+        blocks = lxcat.preview(dict(name=example.name,text=example.read_text()))['rows']
+        cfg['series'].update(lxcat=dict(zip(lxcat.CHANNELS,blocks)),z_max=4,coulomb=True,
+                             pic_heat=True,local_pairs=True,ln_lambda=5.)
     cfg.update(device='GPU',adapter=adapter)
     _,token = scheduler.check(capacity.estimate('processing',dict(project=spec,options=opt)),hold=True)
     try:
@@ -81,8 +87,10 @@ def coupled(adapter,kinetic=False):
             t = perf_counter()
             m = processing.solve(spec,opt,ignore)['series']['records'][0]['maxwell']
             print(device,'seconds',perf_counter()-t,'particles',m['pic_count'],'continuity',m['continuity'],'events',m['events'],'Gauss',m['gauss_before'],m['gauss_after'])
+            if kinetic==2:
+                print('Z populations',m['charge_states'],'pair events',m['pair_events'],'surface J',m['pic_target_J'])
             pair.append(m)
-        for key in ('fields','history','kinetic_J','ion_J','pic_count','ion_count','crossings','cells','events'):
+        for key in ('fields','history','kinetic_J','ion_J','pic_count','ion_count','crossings','cells','events','charge_states','pair_events','pic_target_J','pic_unused_J'):
             a,b = [np.asarray(m[key]) for m in pair]
             np.testing.assert_allclose(a,b,atol=1.e-25 if key=='kinetic_J' else 1.e-10,rtol=1.e-7)
         diff = np.abs(np.subtract(pair[0]['fields'],pair[1]['fields']))
@@ -95,6 +103,20 @@ def benchmark(adapter):
     from particle_gpu import GPU
     card = GPU(adapter,125,extended=True,spatial=True,angular=True)
     try:
+        for depth in (1,2,3):
+            g = Octree((5,)*3,(2.e-6,1.e-6,3.e-6),dict(depth=depth,parents=40,threshold=.2),4)
+            f = g.factor
+            marks = {(f,z*f,y*f,x*f) for z in (1,2,3) for y in (1,2,3) for x in (1,2,3)}
+            if f>=4:
+                marks.update((f//2,z*f//2,y*f//2,x*f//2) for z in (4,5) for y in (4,5) for x in (4,5))
+            if f==8:
+                marks.add((2,18,18,18))
+            g.build(marks)
+            reference = g.cells,g.parent,g.ids,g.links
+            g.build(marks,card)
+            for src,dest in zip(reference,(g.cells,g.parent,g.ids,g.links)):
+                np.testing.assert_array_equal(src,dest)
+        print('OpenCL octree and faces match at depths 1, 2, 3')
         f,u,_ = case(12)
         times = [[],[],[]]
         for i in range(5):
@@ -142,3 +164,4 @@ if __name__=='__main__':
     if adapter is not None:
         coupled(adapter)
         coupled(adapter,True)
+        coupled(adapter,2)

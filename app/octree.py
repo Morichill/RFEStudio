@@ -45,12 +45,28 @@ class Octree:
                     self.ids[z:z+step, y:y+step, x:x+step] = len(leaves)
                 leaves.append((x, y, z, step))
                 roots.append(parent)
-        for parent, (z, y, x) in enumerate(np.ndindex(self.shape)):
-            visit(f, f*z, f*y, f*x)
-        self.cells = np.array(leaves)
-        self.parent = np.array(roots)
+        if paint:
+            stride = 1+(f**3-1)//7
+            flags = np.zeros((self.parents,stride))
+            for width,z,y,x in self.marks:
+                root = np.ravel_multi_index((z//f,y//f,x//f),self.shape)
+                step,key = f,0
+                while step>width:
+                    step //= 2
+                    key = key*8+1+4*(z//step%2)+2*(y//step%2)+x//step%2
+                flags[root,1+key] = 1.
+            count = 1+7*flags[:,1:].sum(axis=1)
+            flags[:,0] = count.cumsum()-count
+            built = gpu.run('expand_tree',self.parents,[*self.shape[:0:-1],f,stride],
+                            [flags],5*int(count.sum())).reshape(-1,5).astype(int)
+            self.cells,self.parent = built[:,:4].copy(),built[:,4].copy()
+        else:
+            for parent, (z, y, x) in enumerate(np.ndindex(self.shape)):
+                visit(f, f*z, f*y, f*x)
+            self.cells = np.array(leaves)
+            self.parent = np.array(roots)
         self.split = np.bincount(self.parent) > 1
-        self.n = len(leaves)
+        self.n = len(self.cells)
         if paint:
             self.ids[:] = gpu.run('paint_leaves',self.n,list(self.ids.shape[:0:-1]),
                                   [self.cells],self.ids.size).reshape(self.ids.shape)
@@ -62,16 +78,22 @@ class Octree:
         self.ray = self.parent[self.bottom]
         self.nr = self.shape[1]*self.shape[2]
         self.width = [d*self.scale for d in self.spacing]
-        self.faces()
+        self.faces(gpu.leaf_faces(self.n,self.ids.shape) if paint else None)
 
-    def faces(self):
+    def faces(self,neighbours=None):
         # A face is oriented from left to right, or out of the domain.
         blocks = []
         for axis, d in enumerate(self.spacing):
             s = np.moveaxis(self.ids, 2-axis, 0)
-            a, b = s[:-1].ravel(), s[1:].ravel()
-            mask = a != b
-            key, copies = np.unique(a[mask].astype(np.int64)*self.n+b[mask], return_counts=True)
+            if neighbours is None:
+                a, b = s[:-1].ravel(), s[1:].ravel()
+                mask = a != b
+                key, copies = np.unique(a[mask].astype(np.int64)*self.n+b[mask], return_counts=True)
+            else:
+                dst = neighbours[:,axis,:4]
+                left,slot = np.nonzero(dst>=0)
+                key = left*self.n+dst[left,slot]
+                copies = neighbours[left,axis,4+slot]
             area = copies*self.area*self.spacing[2]/(self.factor**2*d)
             blocks.append(np.column_stack((key//self.n, key%self.n, np.full_like(key, axis),
                                            np.ones_like(key), area)))

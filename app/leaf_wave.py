@@ -87,6 +87,8 @@ class LeafWave:
 
     def restart(self):
         self.start = self.energy()
+        self.surface = np.zeros(self.g.nr)
+        self.target_J = self.unused_J = 0.
         self.heat = self.work = self.removed = self.phase = self.wave_loss = self.correction = 0.
         self.steps = 0
         self.j = np.zeros_like(self.q)
@@ -114,6 +116,28 @@ class LeafWave:
         work = 2*(kick*(f*E-r*Q+l*kick)).sum(axis=1)
         self.work += .5*epsilon_0*(self.vol@work)
         return .5*epsilon_0*self.vol*(work+(E*E+Q*Q-after*after-self.q*self.q).sum(axis=1))
+
+    def deposit(self,gas):
+        p = self.pic
+        if p is None or not self.opt.get('pic_heat'):
+            return
+        # gas.eh is J/m². Empty leaves have no heat capacity.
+        accepted = np.where(gas.mass>0,p.release,0.)
+        self.unused_J += (p.release-accepted).sum()
+        if accepted.any():
+            gas.eh += accepted/gas.area
+            self.heat += accepted.sum()
+            gas.state()
+        self.surface += np.bincount(self.g.parent%self.g.nr,p.wall,minlength=self.g.nr)
+        p.release.fill(0.)
+        p.wall.fill(0.)
+
+    def absorb(self,mask):
+        delivered = self.surface*mask
+        self.target_J += delivered.sum()
+        self.unused_J += self.surface.sum()-delivered.sum()
+        self.surface.fill(0.)
+        return delivered
 
     def advance(self,gas,cloud,velocity,dt):
         from nanoflow import divide
@@ -151,6 +175,7 @@ class LeafWave:
         if self.pic and gas.gpu:
             from kinetic_gpu import advance
             advance(self,gas.gpu,cloud,h,groups,external)
+            self.deposit(gas)
             field = self.u.sum(axis=1)
             if not np.isfinite(field).all():
                 raise ArithmeticError('Неустойчивое поле PIC на GPU.')
@@ -176,6 +201,7 @@ class LeafWave:
                 start = self.energy()
                 relax(self,self.pic,s.get('gauss_steps',0))
                 self.correction += self.energy()-start
+        self.deposit(gas)
         if not pic:
             self.j = self.q*(epsilon_0*omega[:,None])
             heat = np.maximum(0.,heat)
@@ -201,14 +227,16 @@ class LeafWave:
         rho = epsilon_0*np.trace(grad,axis1=1,axis2=2)
         flux = np.cross(E,B)*(epsilon_0*c*c)
         end = self.energy()
-        residual = self.start+self.work+self.correction-end-self.heat-self.removed-self.wave_loss
-        error = abs(residual)/max(self.start+abs(self.work)+abs(self.correction),end+self.heat+abs(self.wave_loss)+abs(self.removed),1e-200)
+        residual = self.start+self.work+self.correction-end-(0. if self.pic else self.heat)-self.removed-self.wave_loss
+        error = abs(residual)/max(self.start+abs(self.work)+abs(self.correction),end+(0. if self.pic else self.heat)+abs(self.wave_loss)+abs(self.removed),1e-200)
         if not np.isfinite(error) or error>1e-6:
             raise ArithmeticError('Нарушен баланс электромагнитной энергии на AMR.')
         p = self.pic
         return dict(history=self.history,shape=list(g.shape),phase_step=float(self.phase),
                     initial_J=self.start,final_J=end,work_J=self.work,heat_J=self.heat,
                     removed_J=self.removed,error=error,wave_loss_J=self.wave_loss,steps=self.steps,
+                    pair_events=p.stats.tolist() if p else [0]*8,charge_states=p.histogram if p else [0]*4,
+                    pic_target_J=self.target_J,pic_unused_J=self.unused_J,
                     pic_count=p.count if p else 0,ion_count=p.ion_count if p else 0,
                     ion_J=p.ki if p else 0.,events=p.events.tolist() if p else [0]*5,
                     gauss_before=p.before if p else 0.,gauss_after=p.after if p else 0.,
@@ -218,4 +246,4 @@ class LeafWave:
                     cells=np.column_stack((geometry(g),np.array(g.width).T)).tolist(),
                     fields=np.column_stack((E,B,self.j,flux,rho,p.charge/self.vol if p else np.zeros(g.n),
                                             p.electrons/self.vol if p else np.zeros(g.n),
-                                            p.background/self.vol if p else np.zeros(g.n))).tolist())
+                                            p.ions_n/self.vol if p else np.zeros(g.n))).tolist())

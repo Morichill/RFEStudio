@@ -65,6 +65,11 @@ def advance(gas, spectrum, cfg, ambient, report, target=None):
                     target[2][:] += down*gas.grid.area
                 escaped += (out.sum()+(down.sum() if target is None else 0.))*gas.grid.area
             gas.step(zeros,zeros,dt)
+            if cfg.get('pic_heat'):
+                q = gas.cloud.maxwell.absorb(target[0] if target is not None else zeros)
+                if target is not None:
+                    target[1][:] += q
+                    target[2][:] += q
             if (i+1)%substeps==0:
                 gas.grid.adapt(gas,scheduled=True)
             if (i+1)%max(1,(n+127)//128)==0 or i+1==n:

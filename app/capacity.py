@@ -89,7 +89,7 @@ def estimate(kind,d,nbytes=0):
                             series = controls.get('series',{})
                             if series.get('leaf_wave'):
                                 particles = series.get('ppc',8) if series.get('pic') else 0
-                                ram += leaves*(12288+particles*1024*(series.get('pic_slots',8) if series.get('mcc') and series.get('impact_m2',0) else 1)+series['shots']*2800)
+                                ram += leaves*(16384+particles*1024*(series.get('pic_slots',8) if series.get('mcc') and (series.get('impact_m2',0) or 'impact' in series.get('lxcat',{})) else 1)+series['shots']*2800)
                                 disk += leaves*series['shots']*900
                             angles = spatial['angular']['directions']
                             ram += 32*MiB + leaves*(8192+angles*(512+bands*96)+bands*224)
