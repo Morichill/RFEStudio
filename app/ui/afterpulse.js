@@ -1,3 +1,4 @@
+import {advanced,toggleAdvanced,readAdvanced,summary,charts,maps} from './nanoflow.js'
 import {$,chart,csv,legend,esc} from './common.js'
 
 const groups={
@@ -16,7 +17,7 @@ const groups={
  ],'Собирается только пар, покинувший сетку. Температура кипения, плотность и теплота испарения взяты из верхнего слоя. Параметры по умолчанию учебные.']
 }
 
-export function inputs(cfg,val){
+export function inputs(cfg,val,layers){
  return Object.entries(groups).map(([key,[label,rows,hint]])=>{
   const saved=cfg[key]
   return `<label class="ls-effect"><input type="checkbox" id="ap-${key}" ${saved?'checked':''}>${label}</label>
@@ -24,10 +25,11 @@ export function inputs(cfg,val){
    ${rows.map(([name,title,x,min,max])=>val(key+'-'+name,title,saved?.[name]??x,min,max)).join('')}
    ${key==='aerosol'?`<label>Шагов роста<select id="ls-aerosol-steps">${[256,512,1024].map(n=>`<option ${n===(saved?.steps??512)?'selected':''}>${n}</option>`).join('')}</select></label>`:''}
    </div></fieldset>`
- }).join('')
+ }).join('')+advanced(cfg,val,layers)
 }
 
 export function toggle(){
+ toggleAdvanced()
  for(const key in groups){
   const el=$('ap-'+key+'-fields')
   el.hidden=el.disabled=!$('ap-'+key).checked
@@ -40,21 +42,23 @@ export function readAfter(cfg,read){
   cfg[key]=Object.fromEntries(rows.map(([name])=>[name,read(key+'-'+name)]))
   if(key==='aerosol')cfg[key].steps=Number($('ls-aerosol-steps').value)
  }
+ readAdvanced(cfg,read)
 }
 
-function plots({acoustic:a,aerosol:p}){
+function plots(data){
+ const {acoustic:a,aerosol:p}=data
  const list=[]
  if(a)list.push(['Давление','нс',['Па'],'wave',['time_ns','pressure_Pa'],a.wave],
   ['Спектр · мощность относительно нулевой частоты','МГц',['S/S₀'],'spectrum',['MHz','relative_power'],a.spectrum])
  if(p){
-  list.push(['Баланс вещества','нс',['Пар, пг','Взвесь, пг','Осадок, пг'],'history',
+  list.push(['Вышедший пар · баланс вещества','нс',['Пар, пг','Взвесь, пг','Осадок, пг'],'history',
    ['time_ns','T_K','vapor_pg','suspended_pg','deposit_pg'],p.history,[0,2,3,4]],
-   ['Покрытие · нормальное падение','нм',['R','T','A'],'optics',['lambda_nm','R','T','A','n','k'],p.optics,[0,1,2,3]],
-   ['Эффективный показатель преломления','нм',['n','k'],'optics',['lambda_nm','R','T','A','n','k'],p.optics,[0,4,5]])
-  if(p.histogram.length)list.push(['Осадок · число частиц по диаметрам','нм',['Частиц/м² в интервале'],'sizes',
+   ['Вышедший пар · оптика покрытия','нм',['R','T','A'],'optics',['lambda_nm','R','T','A','n','k'],p.optics,[0,1,2,3]],
+   ['Вышедший пар · n и k','нм',['n','k'],'optics',['lambda_nm','R','T','A','n','k'],p.optics,[0,4,5]])
+  if(p.histogram.length)list.push(['Вышедший пар · число частиц по диаметрам','нм',['Частиц/м² в интервале'],'sizes',
     ['diameter_nm','count_m2','volume_fraction'],p.histogram,[0,1]])
  }
- return list
+ return list.concat(charts(data))
 }
 
 export function panel(data,cards){
@@ -63,8 +67,10 @@ export function panel(data,cards){
  return `<h3>После импульса</h3>
  ${a?cards([['Давление',a.peak_Pa,'Па'],['Тепловой источник',a.heat_J_m2,'Дж/м²'],
   ...(a.peak_ns==null?[]:[['Время максимума',a.peak_ns,'нс']]),...(a.cutoff_MHz==null?[]:[['Спад на 3 дБ',a.cutoff_MHz,'МГц']])]):''}
+ ${p?'<h3>Осадок из вышедшего пара</h3>':''}
  ${p?cards([['Осадок',p.deposited_pg,'пг'],['Толщина',p.thickness_nm,'нм'],['Частиц на м²',p.count_m2,''],['Теплота конденсации',p.latent_J*1e9,'нДж']]):''}
  ${p?`<p>Относительная невязка массы ${p.mass_error.toExponential(2)} · шагов с ограничением роста ${p.limited}</p>`:''}
+ ${summary(data,cards)}
  <div class="row"><select id="ap-plot" aria-label="Результат после импульса">${plots(data).map(([label])=>'<option>'+esc(label)+'</option>').join('')}</select>
  <button type="button" id="ap-export">CSV</button></div><div id="ap-chart" style="height:250px"></div><p id="ap-labels"></p>`
 }
@@ -72,6 +78,7 @@ export function panel(data,cards){
 export function draw(data){
  const menu=$('ap-plot')
  if(!menu)return
+ maps(data)
  const list=plots(data)
  menu.onchange=()=>{
   const [,unit,labels,name,header,rows,indices]=list[menu.selectedIndex]

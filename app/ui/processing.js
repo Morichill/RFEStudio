@@ -158,7 +158,7 @@ export function processingInputs(layers,saved,wavelength,val){
  </div>
  <label class="ls-effect"><input type="checkbox" id="ls-volume" ${!saved.coupled||c.volume?'checked':''}>Объёмная плазма, спектральный перенос и вязкий нагрев</label>
  <fieldset id="ls-bands-panel">
- ${after.inputs(c,val)}
+ ${after.inputs(c,val,layers)}
  ${val('nzgas','Ячеек газа по z',c.volume?.nz??8,3,32,1)}
  <label>Полосы · верхняя граница в нм, поглощение газа в м²/кг, излучательная способность тела
  <textarea rows="5" id="ls-bands" required>${esc((c.volume?.bands||[[400,3000,.4],[900,2000,.5],[3000,1000,.6],[0,500,.7]]).map(r=>r.join(' ')).join('\n'))}</textarea></label>
@@ -313,7 +313,7 @@ const plots3D=[
 const plotsFor=data=>data.plasma?.volume?[...plots3D,['Вязкий нагрев, мкДж',['Накоплено'],[11]]]:plots3D
 function coupledView(data){
  const last=data.history.at(-1)
- const names={viscous_input:'Вклад вязкости (вычтен из итогового тепла)',outside:'Вне квадрата',reflection:'Отражение',transmission:'Прохождение',thermal:'Энтальпия тела',carriers:'Носители',rear:'Термостат',vapor:'Пар вне факела',through:'Избыток при пробое',gas:'Факел с учётом рассеяния',radiation:'Ушедшее излучение'}
+ const names={condensate:'Конденсат за вычетом скрытой теплоты',viscous_input:'Вклад вязкости (вычтен из итогового тепла)',outside:'Вне квадрата',reflection:'Отражение',transmission:'Прохождение',thermal:'Энтальпия тела',carriers:'Носители',rear:'Термостат',vapor:'Пар вне факела',through:'Избыток при пробое',gas:'Факел с учётом рассеяния',radiation:'Ушедшее излучение'}
  return `<h3>Связанный 3D · ${esc(data.device)} · ${data.steps} шагов</h3>
  ${cards([['Пик температуры',data.peak_K,'К'],['Скорость до',data.speed_m_s,'м/с'],['Испарилось',last[4],'пг'],['Возврат излучения',last[7],'мкДж']])}
  ${after.panel(data,cards)}
