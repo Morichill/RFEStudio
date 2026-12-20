@@ -26,7 +26,9 @@ def divide(a, b):
 def rates(data, params):
     """Per leaf growth, Smoluchowski mergers, floating charge, velocity and diffusion."""
     dt, atom, rho, tb, latent, sigma, alpha, mu, stick, charge, ex, ey, ez, bz = params
-    volume, neutral, temp, ne, te, mass, count, total_q, ux, uy, uz = data.T
+    volume, neutral, temp, ne, te, mass, count, total_q, ux, uy, uz = data[:,:11].T
+    if data.shape[1] == 14:
+        ex, ey, ez = data[:,11:].T
     kt = k*temp
     v = atom/rho
     sat = 101325*np.exp(np.clip(latent*atom/k*(1/tb-1/temp), -600, 100))
@@ -91,9 +93,17 @@ class Cloud:
         self.total = self.out = self.energy = self.collisions = self.elapsed = 0.
         self.limited = 0
         self.history = []
+        self.pop = None
+        self.gpu = gas.gpu
+        if 'series' in cfg:
+            from populations import Sections
+            self.pop = Sections(cfg,gas,rho)
 
     def remap(self, matrix, old_volume, grid):
-        self.mom = (matrix @ (self.mom/old_volume[:, None]))*(grid.area*grid.weight[:, None])
+        from grid_ops import gather
+        self.mom = gather(matrix,self.mom/old_volume[:,None],self.gpu)*(grid.area*grid.weight[:,None])
+        if self.pop is not None:
+            self.pop.remap(matrix,old_volume,grid,self.gpu)
 
     def step(self, gas, dt):
         g, a, o = gas.grid, self.aero, self.opt
@@ -105,11 +115,20 @@ class Cloud:
         params = [dt, gas.atom, self.rho, self.tb, self.latent, a['sigma'], a['sticking'],
                   o['viscosity']/o['slip'], o['collision'], int(o['charge']),
                   o['Ex'], o['Ey'], o['Ez'], o['Bz']]
+        if self.pop is not None:
+            from populations import solve_field
+            field = solve_field(g,self.mom[:,2],self.pop.s['screen_nm'])
+            self.pop.peak_field = max(self.pop.peak_field,float(np.linalg.norm(field,axis=1).max()))
+            field += [o['Ex'],o['Ey'],o['Ez']]
+            data = np.column_stack((data,field))
         if gas.gpu:
             y, flux = gas.gpu.nano(g, data, params, a['deposit'])
         else:
             y = rates(data, params)
         dm = np.minimum(y[:, 0], data[:, 1])
+        if self.pop is not None:
+            self.pop.growth(gas,dm,y,self.mom,data,params)
+            self.pop.track(g,dt,velocity,field,self.elapsed)
         self.total += dm.sum()
         self.collisions += y[:, -1].sum()
         self.mom[:, 0] += dm
@@ -142,13 +161,23 @@ class Cloud:
         total = np.bincount(src, f, minlength=g.n)
         self.limited += int(np.any((total > .5) & (self.mom[:, 0] > 0)))
         # Integrate frozen outflow rates exactly, incoming material moves next step.
-        move = self.mom[src]*(f*divide(-np.expm1(-total), total)[src])[:, None]
-        self.mom *= np.exp(-total)[:, None]
-        ok = dst >= 0
-        np.add.at(self.mom, dst[ok], move[ok])
-        outgoing = move[:len(g.a)]
-        self.out += outgoing[g.open & ~g.wall, 0].sum()
-        np.add.at(self.surface, g.parent[g.a[g.wall]], outgoing[g.wall])
+        from scipy.sparse import csr_matrix
+        from grid_ops import gather
+        dst[dst<0] = g.n+g.nr
+        dst[np.flatnonzero(g.wall)] = g.n+g.parent[g.a[g.wall]]
+        rows = np.arange(g.n)
+        matrix = csr_matrix((np.r_[np.exp(-total),f*divide(-np.expm1(-total),total)[src]],
+                             (np.r_[rows,dst],np.r_[rows,src])),shape=(g.n+g.nr+1,g.n))
+        values = self.mom
+        if self.pop is not None:
+            values = np.column_stack((values,self.pop.data.reshape(g.n,-1)))
+        shifted = gather(matrix,values,self.gpu)
+        self.mom = shifted[:g.n,:3].copy()
+        self.out += shifted[-1,0]
+        self.surface += shifted[g.n:-1,:3]
+        if self.pop is not None:
+            self.pop.data = shifted[:g.n,3:].reshape(g.n,-1,3).copy()
+            self.pop.deposit += shifted[g.n:-1,3:].reshape(g.nr,-1,3)
 
     def sample(self):
         self.history.append([self.elapsed*1e9, self.total*1e15, self.mom[:, 0].sum()*1e15,
@@ -164,7 +193,12 @@ class Cloud:
         thickness = mass/(g.area*self.rho*self.aero['fill'])
         y, x = np.indices(g.shape[1:]).reshape(2, -1)
         rows = np.column_stack((x, y, mass*1e15, count, charge/e, 2e9*radius, thickness*1e9))
-        return dict(history=self.history, surface=rows.tolist(), step_um=g.spacing[0]*1e6,
+        extra = {}
+        if self.pop is not None:
+            extra['population'] = self.pop.result()
+            if not np.allclose(self.pop.deposit.sum(axis=1)[:,:2],self.surface[:,:2],atol=1e-40,rtol=1e-7):
+                raise ArithmeticError('Нарушен баланс размерных фракций.')
+        return dict(**extra,history=self.history, surface=rows.tolist(), step_um=g.spacing[0]*1e6,
                     condensed_pg=self.total*1e15, deposited_pg=mass.sum()*1e15,
                     latent_J=self.total*self.latent, transfer_J=self.energy,
                     escaped_pg=self.out*1e15, mass_error=err, limited=self.limited,

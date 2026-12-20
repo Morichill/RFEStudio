@@ -22,7 +22,7 @@ class Octree:
         self.history = []
         self.build(np.zeros(self.parents, bool))
 
-    def build(self, split):
+    def build(self, split, gpu=None):
         f = self.factor
         if isinstance(split, set):
             self.marks = split
@@ -30,6 +30,7 @@ class Octree:
             self.marks = {(f, *(int(x)*f for x in np.unravel_index(i, self.shape)))
                           for i in np.flatnonzero(split)}
         self.ids = np.empty(tuple(f*s for s in self.shape), dtype=np.int32)
+        paint = gpu is not None and self.ids.size*8 <= gpu.sizes[1]
         leaves = []
         roots = []
         def visit(step, z, y, x):
@@ -40,7 +41,8 @@ class Octree:
                         for dx in (0, half):
                             visit(half, z+dz, y+dy, x+dx)
             else:
-                self.ids[z:z+step, y:y+step, x:x+step] = len(leaves)
+                if not paint:
+                    self.ids[z:z+step, y:y+step, x:x+step] = len(leaves)
                 leaves.append((x, y, z, step))
                 roots.append(parent)
         for parent, (z, y, x) in enumerate(np.ndindex(self.shape)):
@@ -49,6 +51,9 @@ class Octree:
         self.parent = np.array(roots)
         self.split = np.bincount(self.parent) > 1
         self.n = len(leaves)
+        if paint:
+            self.ids[:] = gpu.run('paint_leaves',self.n,list(self.ids.shape[:0:-1]),
+                                  [self.cells],self.ids.size).reshape(self.ids.shape)
         self.scale = self.cells[:, 3]/f
         self.weight = self.scale**2
         self.length = self.spacing[2]*self.scale
@@ -95,7 +100,13 @@ class Octree:
         # split requires its ancestors and at least the parent scale across faces.
         size = self.ids.shape
         scores = np.zeros(size)
-        for field in (gas.mass/self.length, gas.pressure):
+        fields = (gas.mass/self.length, gas.pressure)
+        if gas.gpu and (self.ids.size+2*self.n)*8 <= gas.gpu.sizes[0]:
+            norm = np.column_stack([v/max(v.max(),1e-99) for v in fields])
+            scores = gas.gpu.run('refine_score',self.ids.size,list(size[::-1]),
+                                 [self.ids,norm],self.ids.size).reshape(size)
+            fields = ()
+        for field in fields:
             fine = field[self.ids]/max(field.max(), 1e-99)
             for axis in range(3):
                 view = np.moveaxis(scores, axis, 0)
@@ -172,15 +183,16 @@ class Octree:
         state = np.column_stack((gas.pop, gas.momentum, electronic, gas.eh+.5*gas.mass*gas.speed**2,
                                  *(getattr(gas, key) for key in names)))/self.length[:, None]
         old_volume = self.volume
-        self.build(split)
+        self.build(split,gas.gpu)
         new = self.ids.ravel()
         weights = self.length[new]/np.bincount(new)[new]
         remap = csr_matrix((weights, (new, old)), shape=(self.n, len(state)))
-        u = remap @ state
+        from grid_ops import gather
+        u = gather(remap,state,gas.gpu)
         if getattr(gas, "cloud", None) is not None:
             gas.cloud.remap(remap, old_volume, self)
         if gas.cr is not None:
-            gas.cr.values = remap @ (gas.cr.values/gas.length[:, None])
+            gas.cr.values = gather(remap,gas.cr.values/gas.length[:,None],gas.gpu)
         gas.length, gas.area = self.length, self.weight*self.area
         gas.pop, gas.momentum = u[:, :4].copy(), u[:, 4:7].copy()
         gas.mass = gas.pop.sum(axis=1)*gas.atom

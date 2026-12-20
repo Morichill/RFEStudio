@@ -63,6 +63,9 @@ def estimate(kind,d,nbytes=0):
                 if controls.get("grains", {}).get("fdtd"):
                     ram += 512*MiB
                     disk += 16*MiB
+                if "series" in controls:
+                    ram += 256*MiB
+                    disk += 64*MiB
                 if "wave3d" in controls or "nano" in controls:
                     ram += 128*MiB
                     disk += 16*MiB

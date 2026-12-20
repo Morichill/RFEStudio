@@ -5,7 +5,8 @@ __kernel void nano_growth(__global const double *in, __global double *out,
     double alpha, double mu, double stick, double charging,
     double ex, double ey, double ez, double bz, int offset) {
     int i=get_global_id(0);
-    __global const double *s=in+12*i;
+    __global const double *s=in+15*i;
+    ex=s[12]; ey=s[13]; ez=s[14];
     __global double *y=out+4*i;
     const double kb=1.380649e-23, qe=1.602176634e-19, em=9.1093837139e-31, eps=8.8541878188e-12;
     double vol=s[0], temp=s[2], ne=s[3], te=s[4], mass=s[5], count=s[6];

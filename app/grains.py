@@ -119,10 +119,17 @@ def fdtd(spheres, opt, cfg, report):
     return row, notes
 
 
-def solve(cfg, extra, warnings, report):
+def solve(cfg, extra, warnings, report, film=None):
     o, opt = cfg['grains'], cfg['aerosol']
     pixel = None
-    if 'cloud' in extra:
+    if film is not None:
+        idx = int(film.layer[:,:,0].sum(axis=1).argmax())
+        pixel = [idx%cfg['side'],idx//cfg['side']]
+        selected = film.layer[idx]
+        mass, number, _ = selected[selected[:,1]>0].T
+        radii = 1e9*np.cbrt(3*mass/(4*np.pi*film.rho*number))
+        density = number/film.area
+    elif 'cloud' in extra:
         cloud = extra['cloud']
         x, y, mass, number, charge, diameter, thickness = max(cloud['surface'], key=lambda row:row[2])
         pixel = [int(x), int(y)]
@@ -147,6 +154,12 @@ def solve(cfg, extra, warnings, report):
     result = dict(pixel=pixel, pitch_nm=o['pitch'], spheres=spheres, density_m2=density.sum(),
                   mie=np.column_stack((wl, ext, sca, np.maximum(0.,ext-sca))).tolist())
     extra['grains'] = result
+    if spheres:
+        represented = sum(r**3 for _,_,_,r in spheres)
+        expected = float(density@(radii**3))*o['pitch']**2*1e-18
+        result['volume_ratio'] = represented/expected
+        if abs(result['volume_ratio']-1)>.25:
+            warnings.append('Объём сфер отличается от среднего более чем на 25 %. Проверьте размер участка.')
     if message:
         warnings.append(message)
     elif o['fdtd']:

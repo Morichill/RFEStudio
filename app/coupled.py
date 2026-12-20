@@ -28,6 +28,10 @@ def settings(options, layers):
     nanoflow.validate(c)
     import thermosound
     thermosound.validate(c, layers)
+    import solidwave
+    solidwave.validate(c, layers)
+    import pulsefilm
+    pulsefilm.validate(c)
     import grains
     grains.validate(c)
     if 'volume' in c:
@@ -211,7 +215,29 @@ def solve(spec, options, report):
             report(0, 'Подготовка OpenCL FP64')
             gpu = GPU(c['adapter'], len(geometry[1]), 'volume' in c, 'spatial' in c.get('volume', {}),
                       'angular' in c.get('volume', {}).get('spatial', {}))
-        return evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report)
+        if 'series' not in c:
+            return evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report)
+        from pulsefilm import Film
+        film = Film(c, d*d)
+        shots = film.cfg['shots']
+        for shot in range(shots):
+            def update(pct, msg):
+                report((100*shot+pct)/shots, f'Импульс {shot+1}/{shots} · '+msg)
+            update(0, 'Начальное состояние')
+            scale = film.cfg.get('powers', [1.]*shots)[shot]
+            result = evolve(dict(cfg,power=cfg['power']*scale), spec, options, c, flow, plasma, geometry, gpu, update, film)
+            pop = result['cloud']['population']
+            film.records.append(dict(pulse_uJ=result['pulse_uJ'], budget_uJ=result['budget_uJ'],
+                                     mass_error=result['mass_error'],energy_error=result['energy_error'],
+                                     sizes=pop['sizes'],hits=pop['hits'],peak_field=pop['peak_field'],
+                                     grains=result.get('grains')))
+            film.warnings.extend(f'{shot+1} · {msg}' for msg in result['warnings'])
+            if not film.mass.any():
+                film.warnings.append('Мишень полностью испарилась. Серия остановлена.')
+                break
+        result['series'] = film.result()
+        result['warnings'] = film.warnings
+        return result
     finally:
         if gpu is not None:
             gpu.close()
@@ -227,7 +253,7 @@ def dissipate(v, mass, rates, dt):
     return np.maximum(0., heat)
 
 
-def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
+def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None):
     beam = _beam(cfg)
     warnings = list(beam['warnings'])
     ambient = _num(cfg.get('ambient', 300), 'Начальная температура', .01, 1e5)
@@ -249,6 +275,7 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
     area = d*d
     xy, x, dz, layer = geometry
     base = x[:, 2].min()-dz[-1]/2
+    x = x.copy()
     n, nr = len(x), len(xy)
     props = coefficients(spec['layers'], options, 1, ambient, wavelength)
     tables = props.pop('tables')
@@ -262,6 +289,18 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
     v = np.zeros_like(x)
     temp = np.full(n, ambient)
     energy, carriers, pairs, grown, peak, liquid = np.zeros((6, n))
+    initial = 0.
+    if film is not None:
+        film.start(wavelength, rho[0], gpu)
+        if film.mass is not None:
+            mass = film.mass.copy()
+            x[:] = film.position
+            energy[:] = film.heat
+            initial = energy.sum()
+            temp, liquid = phase(np.divide(energy,mass,out=np.zeros(n),where=mass>0),
+                                 ambient, cp, p['tm'], p['fusion'])
+            peak[:] = liquid
+    start_mass = mass.sum()
     pulse = beam['beam']['energy_uJ']*1e-6
     radius = beam['beam']['radius_um']*1e-6
     coverage = footprint(xy, d, radius, flow['offset_um']*1e-6, cfg.get('profile', 'gaussian'))
@@ -312,7 +351,7 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
             device += ' · угловой перенос и лазер в газе на GPU'
     reflected = transmitted = absorbed = removed = surplus = sink = 0.
     returned = emitted = escaped = vaporized = compression = eddy = speed = 0.
-    max_temp = ambient
+    max_temp = temp.max()
     steps, clipped, log = 0, set(), []
     buried = False
     frames = [capture(0., x, v, mass, rho, temp, liquid, d, base)[0]]
@@ -367,6 +406,8 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
 
             if fraction:
                 light, _ = gas.optics(incident, dt)
+                if film is not None:
+                    light = film.expose(light, dt)
                 loss, two, refl, trans = laser_step(light, order, start, sizes, rays, p, tables, layer,
                                                     temp, ambient, volume, pairs, wavelength*1e-9, area, clipped,
                                                     gpu if extended else None)
@@ -515,8 +556,13 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
         budget['viscous_input'] = -viscous
         if gas.cloud is not None:
             budget['condensate'] = gas.cloud.energy
+    if film is not None:
+        budget.update(film_abs=film.dose.sum(), film_refl=film.refl, initial=-initial)
+        film.mass, film.position = mass.copy(), x.copy()
+        film.heat = (energy+carriers)*np.exp(-film.cfg['gap_ns']/film.cfg['relax_ns'])
+        film.finish(gas.cloud,gas,p,tau,ambient,wavelength,coverage,absorbed,report)
     error = abs(pulse-sum(budget.values()))/pulse
-    mass_error = abs(original.sum()-mass.sum()-vaporized)/original.sum()
+    mass_error = abs(start_mass-mass.sum()-vaporized)/start_mass
     if not np.isfinite(error+mass_error) or max(error, mass_error) > 1e-7:
         raise ArithmeticError('Нарушен баланс энергии или массы в связанном расчёте.')
     tags = np.asarray(frame['tags'])
@@ -538,7 +584,11 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
     if heat3 is not None:
         import thermosound
         s = slice(0, n//nr)
-        extra['wave3d'] = thermosound.solve(c, times, heat3, rho[s], dz[s], layer[s], d, report)
+        if gpu or 'shear' in c:
+            import solidwave
+            extra['wave3d'] = solidwave.solve(c,times,heat3,rho[s],dz[s],layer[s],d,report,gpu)
+        else:
+            extra['wave3d'] = thermosound.solve(c, times, heat3, rho[s], dz[s], layer[s], d, report)
     if 'nano' in c:
         extra['cloud'] = gas.cloud.result(gas.grid)
         if gas.cloud.limited:
@@ -558,10 +608,12 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
             if np.pi*diameter/350 > .3 or diameter > particles['thickness_nm']:
                 warnings.append('Размер частиц велик для дипольной модели или толщины слоя. Спектр эффективной среды оценочный.')
         else:
-            warnings.append('Осадка нет. Показан спектр чистой подложки.')
+            warnings.append('Из вышедшего пара осадка нет. Для него показана чистая подложка.')
     if 'grains' in c:
         import grains
-        grains.solve(c, extra, warnings, report)
+        grains.solve(c, extra, warnings, report, film)
+        if film is not None:
+            film.fdtd.append(extra.get('grains', {}).get('fdtd'))
     return dict(model='coupled', **extra, device=device, buffer_bytes=gpu.bytes if gpu else 0,
                 spray=spray_data, steps=steps, history=log, plasma=plume, warnings=warnings,
                 pulse_uJ=float(pulse*1e6), absorbed_uJ=float(absorbed*1e6),

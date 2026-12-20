@@ -192,7 +192,10 @@ class GPU:
                 from afterpulse_gpu import KERNELS as AFTER
                 from nanoflow_gpu import KERNELS as NANO
                 from parcel_gpu import KERNELS as PARCEL
-                code += DENSE+QUANTUM+KERNELS+GAS+AFTER+NANO+PARCEL
+                from grid_ops import KERNELS as GRID
+                from solidwave import KERNELS as SOLID
+                from screen_gpu import KERNELS as SCREEN
+                code += DENSE+QUANTUM+KERNELS+GAS+AFTER+NANO+PARCEL+GRID+SOLID+SCREEN
                 if spatial:
                     from profile_gpu import KERNELS as PROFILES
                     code += PROFILES
@@ -210,7 +213,7 @@ class GPU:
             self.buffers = [new('MemObject', self.context, 1, size, None, method='Buffer') for size in sizes]
             if extended:
                 self.kernels = {name: new('Kernel', prog, name.encode())
-                                for name in ('parcel', 'parcel_bins', 'nano_growth', 'nano_flux', 'acoustic', 'dipoles', 'laser', 'shield', 'react', 'spectrum', 'euler', 'rays3', 'subfaces')}
+                                for name in ('paint_leaves', 'screen_optics', 'solid_wave', 'gather_map', 'refine_score', 'parcel', 'parcel_bins', 'nano_growth', 'nano_flux', 'acoustic', 'dipoles', 'laser', 'shield', 'react', 'spectrum', 'euler', 'rays3', 'subfaces')}
                 if spatial:
                     self.kernels['profile_w'] = new('Kernel', prog, b'profile_w')
                 if angular:
@@ -292,6 +295,34 @@ class GPU:
             raise ArithmeticError('Ошибка вычислений OpenCL в ядре '+name)
         return dest
 
+    def waves(self, source, material, side, steps, params):
+        import itertools
+        depth = len(material)
+        n = side*side*depth
+        kernel = self.kernels['solid_wave']
+        batch = min(64,(self.sizes[0]//8-material.size)//n)
+        if batch < 1 or (20*n+2*steps)*8 > self.sizes[1]:
+            raise ValueError('Недостаточно памяти для волнового расчёта.')
+        self.upload(self.scratch[1],np.zeros(10*n),'solid_wave')
+        args = [*map(P,self.scratch[:2]),I(side),I(depth),I(0),I(0),*map(ct.c_double,params)]
+        for i,arg in enumerate(args):
+            check(self.cl.clSetKernelArg(kernel,i,ct.sizeof(arg),ct.byref(arg)),'solid_wave')
+        for start in range(0,steps,batch):
+            heat = list(itertools.islice(source,batch))
+            self.upload(self.scratch[0],np.r_[material.ravel(),np.asarray(heat).ravel()],'solid_wave')
+            for j in range(len(heat)):
+                for slot,value in ((4,start+j),(5,j)):
+                    check(self.cl.clSetKernelArg(kernel,slot,ct.sizeof(I),ct.byref(I(value))),'solid_wave')
+                check(self.cl.clEnqueueNDRangeKernel(self.queue,kernel,1,None,ct.byref(S(n)),
+                                                      None,0,None,None),'solid_wave')
+            check(self.cl.clFinish(self.queue),'solid_wave')
+            self.pending.clear()
+        dst = np.empty((n,10))
+        trace = np.zeros((steps+1,2))
+        self.read(self.scratch[1],8*10*n*(steps%2),dst,'solid_wave')
+        self.read(self.scratch[1],8*20*n,trace[1:],'solid_wave')
+        return dst[:,9].reshape(side,side,depth), trace
+
     def parcel(self, steps, params, report):
         # State and cohort history stay in shared scratch across 64-step blocks.
         cl = self.cl
@@ -322,8 +353,9 @@ class GPU:
         """One upload, two in-order kernels and a single compact readback."""
         n, nf = grid.n, len(grid.links)
         length = 4*n+2*nf
-        src = np.ascontiguousarray(np.column_stack((data, grid.scale)), dtype=np.float64)
-        if src.shape != (n, 12) or src.nbytes > self.sizes[0] or (length+6*n)*8 > self.sizes[1]:
+        fields = data[:,11:] if data.shape[1]==14 else np.broadcast_to(params[10:13], (n,3))
+        src = np.ascontiguousarray(np.column_stack((data[:,:11], grid.scale, fields)), dtype=np.float64)
+        if src.shape != (n, 15) or src.nbytes > self.sizes[0] or (length+6*n)*8 > self.sizes[1]:
             raise ValueError('Превышен размер буферов переноса частиц.')
         links = self.resident('subfaces', grid.links,
                               lambda: np.ascontiguousarray(grid.links[:, :4], dtype=np.int32))
