@@ -313,7 +313,7 @@ const plots3D=[
 const plotsFor=data=>data.plasma?.volume?[...plots3D,['Вязкий нагрев, мкДж',['Накоплено'],[11]]]:plots3D
 function coupledView(data){
  const last=data.history.at(-1)
- const names={condensate:'Конденсат за вычетом скрытой теплоты',viscous_input:'Вклад вязкости (вычтен из итогового тепла)',outside:'Вне квадрата',reflection:'Отражение',transmission:'Прохождение',thermal:'Энтальпия тела',carriers:'Носители',rear:'Термостат',vapor:'Пар вне факела',through:'Избыток при пробое',gas:'Факел с учётом рассеяния',radiation:'Ушедшее излучение'}
+ const names={film_abs:'Нагрев покрытия',film_refl:'Отражение покрытия',initial:'Начальное тепло со знаком минус',condensate:'Конденсат за вычетом скрытой теплоты',viscous_input:'Вклад вязкости (вычтен из итогового тепла)',outside:'Вне квадрата',reflection:'Отражение',transmission:'Прохождение',thermal:'Энтальпия тела',carriers:'Носители',rear:'Термостат',vapor:'Пар вне факела',through:'Избыток при пробое',gas:'Факел с учётом рассеяния',radiation:'Ушедшее излучение'}
  return `<h3>Связанный 3D · ${esc(data.device)} · ${data.steps} шагов</h3>
  ${cards([['Пик температуры',data.peak_K,'К'],['Скорость до',data.speed_m_s,'м/с'],['Испарилось',last[4],'пг'],['Возврат излучения',last[7],'мкДж']])}
  ${after.panel(data,cards)}

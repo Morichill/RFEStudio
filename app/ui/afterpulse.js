@@ -1,3 +1,4 @@
+import {seriesSummary} from './pulsefilm.js'
 import {advanced,toggleAdvanced,readAdvanced,summary,charts,maps} from './nanoflow.js'
 import {$,chart,csv,legend,esc} from './common.js'
 
@@ -64,7 +65,7 @@ function plots(data){
 export function panel(data,cards){
  const {acoustic:a,aerosol:p}=data
  if(!a&&!p)return ''
- return `<h3>После импульса</h3>
+ return `${seriesSummary(data)}<h3>После импульса</h3>
  ${a?cards([['Давление',a.peak_Pa,'Па'],['Тепловой источник',a.heat_J_m2,'Дж/м²'],
   ...(a.peak_ns==null?[]:[['Время максимума',a.peak_ns,'нс']]),...(a.cutoff_MHz==null?[]:[['Спад на 3 дБ',a.cutoff_MHz,'МГц']])]):''}
  ${p?'<h3>Осадок из вышедшего пара</h3>':''}
@@ -80,6 +81,7 @@ export function draw(data){
  if(!menu)return
  maps(data)
  const list=plots(data)
+ if(data.series)menu.selectedIndex=list.findIndex(row=>row[3]==='film')
  menu.onchange=()=>{
   const [,unit,labels,name,header,rows,indices]=list[menu.selectedIndex]
   chart($('ap-chart'),indices?rows.map(r=>indices.map(i=>r[i])):rows,labels,false,null,unit)

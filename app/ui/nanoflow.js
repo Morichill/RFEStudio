@@ -1,3 +1,4 @@
+import {seriesInput,readSeries,seriesPlots,seriesMaps} from './pulsefilm.js'
 import {$,csv,esc} from './common.js'
 
 const params=[
@@ -12,9 +13,12 @@ export function advanced(cfg,val,layers){
  <fieldset id="ap-wave-fields"><p>Продольные волны. Импеданс слоя определяется плотностью и скоростью. По бокам периодические границы. Приёмник над центром.</p>
  <div class="ls-params">${layers.map((_,i)=>val('wave-v'+i,'Слой '+(i+1)+' · скорость, м/с',w?.speeds?.[i]??5000,100,30000)).join('')}
  ${val('rear-Z','Тыльная нагрузка, МРэйл',w?.rear??1.5,0,500)}
+ ${check('shear','Упругость · поперечные волны',cfg.shear)}
+ <fieldset id="ap-shear-fields">${layers.map((_,i)=>val('wave-s'+i,'Слой '+(i+1)+' · S, м/с',cfg.shear?.[i]??2600,1,26000)).join('')}</fieldset>
  ${val('echo-time','После нагрева, нс',w?.echo_ns??10,0,1000)}</div></fieldset></div>
  <div id="ap-particle-choice">${check('nano','Конденсация в ячейках AMR и перенос частиц',n)}
  <fieldset id="ap-nano-fields"><p>Включите ниже адаптивную сетку и локальное AMR. Осадок на нижней границе и осадок из вышедшего пара показаны отдельно. Время роста в предыдущем разделе относится к вышедшему пару.</p>
+ ${seriesInput(cfg,val,check)}
  ${check('charge','Зарядка частиц в плазме и дрейф в полях',n?.charge??true)}
  <div class="ls-params">${params.map(([key,label,x,lo,hi])=>val('nano-'+key,label,n?.[key]??x,lo,hi)).join('')}</div></fieldset>
  ${check('grains','Рассеяние Ми и геометрия покрытия',g)}
@@ -26,7 +30,7 @@ export function advanced(cfg,val,layers){
 }
 
 export function toggleAdvanced(){
- for(const [id,on] of [['wave-choice','acoustic'],['particle-choice','aerosol'],['wave-fields','wave3d'],
+ for(const [id,on] of [['wave-choice','acoustic'],['shear-fields','shear'],['series-fields','series'],['particle-choice','aerosol'],['wave-fields','wave3d'],
                        ['nano-fields','nano'],['grain-fields','grains'],['meep-fields','fdtd']]){
   const el=$('ap-'+id)
   el.hidden=!$('ap-'+on).checked
@@ -38,16 +42,19 @@ export function readAdvanced(c,read){
  if(c.acoustic&&$('ap-wave3d').checked)c.wave3d={
   speeds:Array.from($('ap-wave-fields').querySelectorAll('[id^=ls-wave-v]'),el=>el.valueAsNumber),
   rear:read('rear-Z'),echo_ns:read('echo-time')}
+ if(c.wave3d&&$('ap-shear').checked)c.shear=Array.from($('ap-shear-fields').querySelectorAll('input'),el=>el.valueAsNumber)
  if(!c.aerosol)return
  if($('ap-nano').checked){
   if(!$('ls-spatial').checked||!$('ls-angular').checked)throw Error('Включите адаптивную сетку и локальное AMR для транспорта частиц.')
   c.nano={charge:$('ap-charge').checked,...Object.fromEntries(params.map(([k])=>[k,read('nano-'+k)]))}
  }
+ readSeries(c,read)
  if($('ap-grains').checked)c.grains={pitch:read('patch-length'),fdtd:$('ap-fdtd').checked,
    dx:read('patch-dx'),wave:read('patch-wave')}
 }
 
-export function charts({wave3d:w,cloud:n,grains:g}){
+export function charts(data){
+ const {wave3d:w,cloud:n,grains:g}=data
  const list=[]
  if(w)list.push(['3D · давление в центре','нс',['Па'],'echo',['time_ns','pressure_Pa'],w.wave],
   ['3D · спектр мощности','МГц',['S/Smax'],'echo-spectrum',['MHz','normalized_power'],w.spectrum])
@@ -56,7 +63,7 @@ export function charts({wave3d:w,cloud:n,grains:g}){
   ['AMR · заряд взвеси','нс',['Элементарных зарядов'],'charge',['time_ns','charge_e'],n.history.map(r=>[r[0],r[6]])])
  if(g)list.push(['Ми · средние сечения','нм',['Экстинкция, нм²','Рассеяние, нм²','Поглощение, нм²'],
   'mie',['lambda_nm','ext_nm2','sca_nm2','abs_nm2'],g.mie])
- return list
+ return seriesPlots(data).concat(list)
 }
 
 export function summary({wave3d:w,cloud:n,grains:g},cards){
@@ -73,10 +80,11 @@ export function summary({wave3d:w,cloud:n,grains:g},cards){
     <p id="ap-scale"></p>`:'')
 }
 
-export function maps({wave3d:w,cloud:n,grains:g}){
+export function maps(data){
+ const {wave3d:w,cloud:n,grains:g}=data
  const menu=$('ap-map-choice')
  if(!menu)return
- const sets=[]
+ const sets=seriesMaps(data)
  if(n)sets.push(['Толщина осадка AMR','нм',n.surface,6,['ix','iy','mass_pg','count','charge_e','diameter_nm','height_nm']])
  if(w){
   const rows=w.peak.flatMap((line,y)=>line.map((p,x)=>[x,y,Math.max(...p)]))
@@ -85,7 +93,7 @@ export function maps({wave3d:w,cloud:n,grains:g}){
  if(g?.spheres.length)sets.push(['Сферы на подложке · вид сверху','нм',g.spheres,-1,['x_nm','y_nm','z_nm','radius_nm']])
  for(const [label] of sets)menu.add(new Option(label))
  menu.onchange=()=>{
-  const [label,unit,rows,col,head]=sets[menu.selectedIndex]
+  const [label,unit,rows,col,head,pixel]=sets[menu.selectedIndex]
   const ctx=$('ap-map').getContext('2d'),size=560
   ctx.fillStyle='#0b2038';ctx.fillRect(0,0,size,size)
   if(col>=0){
@@ -95,7 +103,7 @@ export function maps({wave3d:w,cloud:n,grains:g}){
     ctx.fillStyle='hsl('+(213-183*t)+' 84% '+(14+49*t)+'%)'
     ctx.fillRect(row[0]*step,(Math.sqrt(rows.length)-1-row[1])*step,Math.ceil(step),Math.ceil(step))
    }
-   $('ap-scale').textContent='От 0 до '+max.toPrecision(4)+' '+unit+' · шаг '+(col===6?n.step_um:w.dx_nm/1000).toPrecision(4)+' мкм'
+   $('ap-scale').textContent='От 0 до '+max.toPrecision(4)+' '+unit+' · шаг '+(pixel??(col===6?n.step_um:w.dx_nm/1000)).toPrecision(4)+' мкм'
   }else{
    const scale=size/g.pitch_nm
    for(const [x,y,z,r] of [...rows].sort((a,b)=>a[2]-b[2])){
