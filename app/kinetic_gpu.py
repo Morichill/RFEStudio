@@ -4,8 +4,23 @@ import numpy as np
 from scipy.constants import c,e,m_e,epsilon_0
 from particle_gpu import I,P,S,U,check
 
-NAMES = ('gas_zero','gas_norm','pic_sources','pic_reduce','gas_spectrum','gas_photons','pic_attenuate','pic_moments','pic_stokes','pic_reconstruct','pic_group','pic_pairs_step','pic_clear','pic_bin','pic_push','pic_kick','pic_residual','pic_correct')
+NAMES = ('pic_bath_init','hist_move','hist_flux','hist_mix','gas_zero','gas_norm','pic_sources','pic_reduce','gas_spectrum','gas_photons','pic_attenuate','pic_moments','pic_stokes','pic_reconstruct','pic_group','pic_pairs_step','pic_clear','pic_bin','pic_push','pic_kick','pic_residual','pic_correct')
 KERNELS = r"""
+// Upload only densities, level populations and the neutral velocity moments.
+// Collision counters and reservation slots always start at zero after prepare().
+__kernel void pic_bath_init(__global const double *packed,__global double *bath,
+                            int stride,int levels,int gases){
+    int i=get_global_id(0);
+    __global const double *q=packed+i*(4+levels+6*gases);
+    __global double *b=bath+i*stride;
+    for(int l=0;l<stride;l++)b[l]=0.;
+    for(int l=0;l<levels+4;l++)b[16+l]=q[l];
+    for(int j=0;j<gases;j++){
+        int k=stride-48+12*j;
+        for(int l=0;l<6;l++)b[k+(l<2?l:l+4)]=q[4+levels+6*j+l];
+    }
+}
+
 // Only changing counters and reaction terms are needed by the fluid solver.
 __kernel void pic_sources(__global const double *bath,__global double *out,
                           int stride,int levels,int lines,int gases){
@@ -819,7 +834,22 @@ def advance(wave,card,cloud,h,groups,external):
     X,H,F = (P(card.static[k]) for k in ('pic_stats','pic_bins','pic_flux'))
     stats = np.zeros((g.n,33))
     bath = P(card.static['pic_bath'])
-    if p.line or p.fluids:
+    if p.fluids:
+        count = len(p.fluids.q) if p.feedback else 0
+        levels = len(p.fluids.levels)
+        width = 4+levels+6*count
+        if g.n*width*8<=card.sizes[2]:
+            packet = np.empty((g.n,width))
+            packet[:,:4+levels] = p.bath[:,16:20+levels]
+            for j in range(count):
+                off = 4+levels+6*j
+                packet[:,off:off+6] = p.fluids.pool(j)[:,[0,1,6,7,8,9]]
+            scratch = P(card.scratch[2])
+            card.upload(scratch,packet,'pic_bath_init')
+            launch(card,'pic_bath_init',g.n,scratch,bath,I(p.stride),I(levels),I(count))
+        else:
+            card.upload(bath,p.bath.copy(),'pic_bath')
+    elif p.line:
         card.upload(bath,p.bath.copy(),'pic_bath')
     d = ct.c_double
     ext = cloud.opt

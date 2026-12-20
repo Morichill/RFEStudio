@@ -1,10 +1,32 @@
-"""Local, one-interval partial redistribution. All spectral coordinates are cm^-1."""
+"""Advected, one-interval partial redistribution. All spectral coordinates are cm^-1."""
 import numpy as np
 from scipy.constants import c,h
 from scipy.special import voigt_profile
 
 UNIT = 100*h*c
 SAMPLES = 4096
+
+
+def widths(s,edges,masses):
+    # Fixed laboratory grid for the whole run. Extra independent Gaussian
+    # contributions add in quadrature, Lorentzian half widths add linearly.
+    L = len(edges)
+    sigma = np.array(s.get('gas_widths') or [0.]*L,dtype=float)
+    gamma = np.array(s.get('gas_gamma') or [0.]*L,dtype=float)
+    if s.get('gas_auto'):
+        from scipy.constants import k
+        decay = {}
+        for _,_,u,_,_,_,A in edges:
+            decay[u] = decay.get(u,0.)+A
+        for i,(j,l,u,gap,*_) in enumerate(edges):
+            gas = s['neutral_gases'][j]
+            T = gas[10] if len(gas)>10 else 300.
+            thermal = (gap/UNIT)*np.sqrt(k*T/masses[j])/c
+            sigma[i] = np.hypot(sigma[i],thermal)
+            gamma[i] += (decay.get(l,0.)+decay[u])/(4*np.pi*c*100)
+            if not 0<4*np.hypot(sigma[i],gamma[i])<gap/UNIT:
+                raise ValueError('Недопустимая температура или ширина спектрального окна.')
+    return dict(s,gas_widths=sigma.tolist(),gas_gamma=gamma.tolist())
 
 
 def profiles(s,centres,nodes):
@@ -42,7 +64,7 @@ def prepare(spec,g,upper,velocity):
         if not np.isfinite(shift).all() or np.max(abs(shift))>=3:
             raise ValueError('Доплеровский сдвиг выходит за рабочую область. Расширьте спектральное окно.')
     factor = np.zeros((n,L))
-    if spec.prd and spec.previous is not None:
+    if spec.prd and spec.history is not None:
         factor = np.divide(spec.prd,np.maximum(upper,spec.previous),
                            out=factor,where=spec.previous>0)
     return shift,factor
@@ -52,7 +74,7 @@ def directional(spec,g,source,opacity,shift,factor,values,matrix,out,progress):
     n,L = source.shape
     N = spec.nodes
     history = spec.history
-    fresh = np.zeros((n,L,N)) if spec.prd else None
+    fresh = np.zeros((n,L,spec.directions,N)) if spec.prd else None
     x = np.linspace(-4.,4.,N)
     volume = 6*g.cells[:,3]**3
     for d in range(3):
@@ -69,7 +91,11 @@ def directional(spec,g,source,opacity,shift,factor,values,matrix,out,progress):
                     rate[:] = spec.bands[j*N:j*N+N,1]
                 if history is not None:
                     rate *= 1-factor[:,j,None]*spec.previous[:,j,None]
-                    rate += factor[:,j,None]*history[:,j]
+                    profile = history[:,j].sum(axis=1)
+                    if spec.angle:
+                        ray = 2*d+(side if spec.angle>0 else 1-side)
+                        profile += abs(spec.angle)*(6*history[:,j,ray]-profile)
+                    rate += factor[:,j,None]*profile
                 for k in range(N):
                     if progress and k%8==0:
                         progress()
@@ -93,6 +119,7 @@ def directional(spec,g,source,opacity,shift,factor,values,matrix,out,progress):
                         np.add.at(lost,layer,loss)
                         light += src[layer]-loss
                     out[index] += light.sum()
+                    spec.angular[2*d+side] += light.sum()
                     count = partial*np.divide(lost,total,out=np.zeros(n),where=total>0)[:,None]
                     values[:,0] += count
                     values[:,1] += count*((nu-spec.centres)*UNIT)
@@ -103,8 +130,9 @@ def directional(spec,g,source,opacity,shift,factor,values,matrix,out,progress):
                         lo = np.minimum(u.astype(int),N-2)
                         for m in range(L):
                             t = u[m]-lo[m]
-                            fresh[:,m,lo[m]] += count[:,m]*(1-t)
-                            fresh[:,m,lo[m]+1] += count[:,m]*t
+                            ray = 2*d+side if spec.angle else 0
+                            fresh[:,m,ray,lo[m]] += count[:,m]*(1-t)
+                            fresh[:,m,ray,lo[m]+1] += count[:,m]*t
     spec.history = fresh
 
 
@@ -122,7 +150,7 @@ inline double profile_at(__global const double *t,double x){
 __kernel void gas_norm(__global const double *src,__global const double *tab,
                        __global double *norm,int L,int N){
     int id=get_global_id(0),i=id/6,d=id%6;
-    double shift=src[7*i+2+d/2]*(d%2?-1.:1.),sum=0.;
+    double shift=src[6*i+2+d/2]*(d%2?-1.:1.),sum=0.;
     __global const double *t=tab+4099*(i%L)+2;
     for(int k=0;k<N;k++)sum+=(k==0||k==N-1?.5:1.)*profile_at(t,k*8./(N-1)-4.-shift);
     norm[id]=1./sum;

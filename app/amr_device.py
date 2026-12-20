@@ -507,7 +507,8 @@ class DeviceMap:
                         add(wave.stokes,'external',0)
                     if wave.pic and wave.pic.fluids:
                         if wave.pic.fluids.spectrum:
-                            wave.pic.fluids.spectrum.forget()
+                            from photon_memory import remap_device
+                            remap_device(wave.pic.fluids.spectrum,g,c,self.old)
                         for j,x in enumerate(wave.pic.fluids.q):
                             add(wave.pic.fluids.q,j,1,x)
         state = np.column_stack(arrays)

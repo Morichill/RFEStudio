@@ -5,8 +5,10 @@ import numpy as np
 KERNELS = r"""
 __kernel void gas_photons(__global const double *ids,__global const double *box,
         __global const double *src,__global double *out,int nx,int ny,int nz,
-        double dx,double dy,double dz){
-    int t=get_global_id(0);
+        double dx,double dy,double dz,int rays,int cells){
+    int t=get_global_id(0)%rays,group=get_global_id(0)/rays;
+    src+=2*cells*group;
+    out+=cells*group;
     int3 n=(int3)(nx,ny,nz);
     for(int d=0;d<3;d++){
         int u=(d+1)%3,v=(d+2)%3;
@@ -33,17 +35,7 @@ __kernel void gas_photons(__global const double *ids,__global const double *box,
 
 def absorb(g,emitted,opacity,card=None):
     if card:
-        from kinetic_gpu import launch,ct,P,I
-        if card.amr_owner() is not g.ids:
-            raise RuntimeError('Для переноса фотонов требуется текущая сетка AMR.')
-        src,dst = map(P,card.scratch[:2])
-        result = np.zeros(g.n)
-        card.upload(src,np.column_stack((emitted,opacity)),'gas_photons')
-        card.upload(dst,result.copy(),'gas_photons')
-        launch(card,'gas_photons',g.ids.size//min(g.ids.shape),P(card.static['amr_ids']),
-               P(card.static['amr_cells']),src,dst,*map(I,g.ids.shape[::-1]),
-               *map(ct.c_double,g.spacing/g.factor))
-        card.read(dst,0,result,'gas_photons')
+        result = batch(g,emitted[None,:],opacity[None,:],card)[0]
     else:
         result = np.zeros(g.n)
         source = emitted/(6.*g.cells[:,3]**3)
@@ -61,3 +53,50 @@ def absorb(g,emitted,opacity,card=None):
     if not np.isfinite(result).all() or result.sum()>emitted.sum()*(1+1.e-10):
         raise ArithmeticError('Нарушен баланс фотонов нейтралов.')
     return result
+
+
+def batch(g,emitted,opacity,card):
+    from kinetic_gpu import launch,ct,P,I
+    if card.amr_owner() is not g.ids:
+        raise RuntimeError('Для переноса фотонов требуется текущая сетка AMR.')
+    src,dst = map(P,card.scratch[:2])
+    result = np.empty_like(emitted,dtype=float)
+    data = np.stack((emitted,opacity),axis=-1).astype(float,order='C',copy=False)
+    if data.nbytes>card.sizes[0] or result.nbytes>card.sizes[1]:
+        raise ValueError('Недостаточно памяти для переноса континуума.')
+    card.upload(src,data,'gas_photons')
+    launch(card,'gas_zero',result.size,dst)
+    rays = g.ids.size//min(g.ids.shape)
+    launch(card,'gas_photons',rays*len(result),P(card.static['amr_ids']),
+           P(card.static['amr_cells']),src,dst,*map(I,g.ids.shape[::-1]),
+           *map(ct.c_double,g.spacing/g.factor),I(rays),I(g.n))
+    card.read(dst,0,result,'gas_photons')
+    return result
+
+
+def deposit_continuum(f,emit,cross):
+    # Narrow free-bound groups at the binding threshold of each selected branch.
+    from multifluid import primitive
+    g = f.p.grid
+    density = np.column_stack([q[:,0]/m for q,m in zip(f.q,f.p.masses)])
+    kappa = cross@density.T
+    if f.progress:
+        f.progress()
+    if f.card:
+        lost = batch(g,emit,kappa,f.card)
+    else:
+        lost = np.empty_like(emit)
+        for i,(src,opacity) in enumerate(zip(emit,kappa)):
+            if f.progress:
+                f.progress()
+            lost[i] = absorb(g,src,opacity)
+    if not np.isfinite(lost).all() or np.any(lost<0) or np.any(lost.sum(axis=1)>emit.sum(axis=1)*(1+1.e-9)):
+        raise ArithmeticError('Нарушен баланс переноса континуума.')
+    heat = np.zeros_like(cross,dtype=float)
+    for j,q in enumerate(f.q):
+        share = np.divide(cross[:,j,None]*density[:,j],kappa,out=np.zeros_like(kappa),where=kappa>0)
+        energy = lost*share
+        heat[:,j] = energy.sum(axis=1)
+        q[:,4] += energy.sum(axis=0)/g.volume
+        primitive(q)
+    return heat

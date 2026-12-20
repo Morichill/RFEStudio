@@ -20,7 +20,15 @@ def validate(s):
         raise ValueError('Для движущихся мишеней включите истощение и отдачу.')
     if feedback and not (s.get('ions') and (lines or drift)):
         raise ValueError('Для отдачи нужны подвижные ионы и раздельные газы.')
+    auto = s.get('gas_auto',False)
+    angle = s.get('gas_angle',0.)
+    if type(auto)!=bool or auto and not lines or type(angle) not in (float,int) or not -1<=angle<=1:
+        raise ValueError('Для автоширины нужны переходы. Угловая корреляция задаётся от −1 до 1.')
+    if angle and not s.get('gas_prd'):
+        raise ValueError('Для угловой корреляции включите память частоты.')
     widths = s.get('gas_widths',[])
+    if auto and isinstance(widths,list) and not widths:
+        widths = [0.]*len(lines)
     nodes = s.get('gas_nodes',17)
     if not isinstance(widths,list) or type(nodes)!=int or nodes not in (9,17,33):
         raise ValueError('Для профиля задайте список ширин и 9, 17 или 33 узла.')
@@ -35,6 +43,11 @@ def validate(s):
         raise ValueError('Проверьте σ, полуширины γ и долю когерентного рассеяния от 0 до 1.')
     if not isinstance(cascade,list) or cascade and not (lines and feedback):
         raise ValueError('Для каскадов нужны обратная связь и таблица переходов.')
+    continuum = s.get('gas_continuum',[])
+    if (not isinstance(continuum,list) or continuum and (len(continuum)!=len(cascade) or len(cascade)>16
+            or any(not isinstance(row,list) or len(row)!=len(s.get('neutral_gases',[]))
+                   or any(type(x) not in (float,int) or not 0<=x<=1.e-12 for x in row) for row in continuum))):
+        raise ValueError('Континуум требует до 16 строк захвата и по одному сечению на газ в каждой строке.')
     if not lines and not drift:
         return
     gases = s.get('neutral_gases',[])
@@ -59,7 +72,7 @@ def validate(s):
             raise ValueError('Повтор перехода или разные веса одного уровня.')
         seen.add((j,l,u))
     for width,(_,l,u,*_) in zip(widths,lines):
-        if type(width) not in (float,int) or not 0<width<(u-l)/4:
+        if type(width) not in (float,int) or not (0<=width<(u-l)/4 and (auto or width>0)):
             raise ValueError('Ширина σ должна быть положительной и меньше четверти волнового числа.')
     for w,y,(_,l,u,*_) in zip(widths,gamma,lines):
         if type(y) not in (float,int) or not 0<=y<(u-l)/4 or 4*np.hypot(w,y)>=u-l:
@@ -154,9 +167,11 @@ class Fluids:
         self.capture_levels = [(int(j)-1,self.levels.index((int(j)-1,x)),f)
                                for j,x,f in p.s.get('gas_cascade',[])]
         self.spectrum = None
-        if p.s.get('gas_widths'):
+        if p.s.get('gas_widths') or p.s.get('gas_auto'):
             from redistribution import Spectrum
-            self.spectrum = Spectrum(p.s,self.edges)
+            self.spectrum = Spectrum(p.s,self.edges,p.masses)
+            start = np.cumsum([len(self.q)+1]+[q.shape[1] for q in self.q])
+            self.spectrum.offsets = np.array([start[j] for j in self.spectrum.species],float)
         self.restart()
 
     def totals(self):
@@ -169,6 +184,8 @@ class Fluids:
             self.spectrum.restart()
         self.captured = np.zeros(len(self.capture_levels))
         self.binding = self.continuum = 0.
+        self.continuum_heat = np.zeros((len(self.capture_levels),len(self.q)))
+        self.continuum_emitted = np.zeros(len(self.capture_levels))
         self.start = self.totals()
         self.reabsorbed = np.zeros(len(self.edges))
         self.absorbed_J = self.exchange_J = 0.
@@ -182,7 +199,8 @@ class Fluids:
 
     def remap(self,move):
         if self.spectrum:
-            self.spectrum.forget()
+            from photon_memory import remap
+            remap(self.spectrum,self.p.grid,move)
         fields = move(np.column_stack(self.q))
         self.q = np.split(fields,np.cumsum([x.shape[1] for x in self.q])[:-1],axis=1)
 
@@ -240,12 +258,16 @@ class Fluids:
             raise ValueError('Проверьте резерв и сетку отдельных газов на GPU.')
         src,dst,csr,faces,grid = (P(card.static[x]) for x in ('fluid_in','fluid_out','amr_csr','subfaces','pic_grid'))
         card.upload(src,data,'amr_fluid')
+        if self.spectrum:
+            from photon_memory import device_step
+            device_step(self.spectrum,g,card,src,csr,faces,grid,fields.shape[1],dt)
         launch(card,'amr_fluid',g.n*len(self.q),src,dst,csr,faces,grid,I(g.n),I(fields.shape[1]),I(len(self.q)),ct.c_double(dt))
         card.read(dst,0,fields,'amr_fluid')
         self.q = np.split(fields,offsets[1:-1],axis=1)
 
     def advance(self,dt,progress,card=None):
         g = self.p.grid
+        self.card,self.progress = card,progress
         time = dt
         for step in range(65536):
             if step%16==0 and progress:
@@ -257,6 +279,9 @@ class Fluids:
             if card:
                 self.gpu_step(card,tau)
             else:
+                if self.spectrum:
+                    from photon_memory import advect
+                    advect(self.spectrum,g,state,tau,progress)
                 for q,values in zip(self.q,state):
                     q += tau*flux(g,q,*values)
             self.exchange(tau)
@@ -386,6 +411,8 @@ class Fluids:
         if getattr(self.p,'feedback',False):
             V = self.p.grid.volume
             self.starved += b[:,0].sum()
+            cross = self.p.s.get('gas_continuum')
+            emit = np.zeros((len(self.capture_levels),len(V))) if cross else None
             for j,(q,ids) in enumerate(zip(self.q,self.indices)):
                 pool = self.pool(j)
                 lost = pool[:,2]-pool[:,11]
@@ -401,7 +428,11 @@ class Fluids:
                         self.captured[index] += number.sum()
                         binding = number.sum()*self.p.s['neutral_gases'][j][3]*1.602176634e-19
                         self.binding += binding
-                        self.continuum += binding-number.sum()*self.energy[target]
+                        energy = self.p.s['neutral_gases'][j][3]*1.602176634e-19-self.energy[target]
+                        self.continuum += number.sum()*energy
+                        self.continuum_emitted[index] += number.sum()*energy
+                        if cross:
+                            emit[index] = number*energy
                 self.ionized[j] += pool[:,2].sum()
                 self.impulse[j] += pool[:,3:6].sum(axis=0)
                 q[:,0] -= lost*self.p.masses[j]/V
@@ -409,6 +440,11 @@ class Fluids:
                 q[:,4] += pool[:,10]/V
                 self.exchange_J += pool[:,10].sum()
                 primitive(q)
+            if cross and emit.any():
+                from trapping import deposit_continuum
+                heat = deposit_continuum(self,emit,np.asarray(cross))
+                self.continuum_heat += heat
+                self.continuum -= heat.sum()
         for q,ids in zip(self.q,self.indices):
             q[:,5:] = np.maximum(0.,b[:,20+ids])/self.p.grid.volume[:,None]
 
@@ -427,7 +463,8 @@ class Fluids:
             components.append(dict(gas=j+1,atoms=g.volume@n,mass_kg=g.volume@q[:,0],
                 levels_cm=[self.levels[i][1] for i in ids],populations=(g.volume@q[:,5:]).tolist(),
                 fields=np.column_stack((n,v,p/(n*k),p)).tolist()))
-        return dict(self.budget(),cascade_atoms=self.captured.tolist(),redistribution=self.spectrum.summary() if self.spectrum else {},
+        return dict(self.budget(),continuum_heat_J=self.continuum_heat.tolist(),
+                    continuum_emitted_J=self.continuum_emitted.tolist(),cascade_atoms=self.captured.tolist(),redistribution=self.spectrum.summary() if self.spectrum else {},
                     reabsorbed=self.reabsorbed.tolist(),absorbed_J=self.absorbed_J,
                     ionized=self.ionized.tolist(),returned=self.returned.tolist(),impulse_Ns=self.impulse.tolist(),starved=self.starved,
                     exchange_J=self.exchange_J,components=components,events=self.events.tolist(),steps=self.steps)
