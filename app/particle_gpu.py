@@ -157,6 +157,10 @@ def pic_buffers(cfg):
     topology = dict(amr_active=4,amr_prev=40*leaves,amr_csr=8*(1+26*leaves),amr_ids=8*n*8**depth,amr_next=8*n*8**depth,amr_cells=40*leaves)
     if not s.get('pic'):
         return topology
+    if s.get('gas_photo'):
+        topology['photo_blocks'] = 4*((pairs+127)//128+1)
+    if s.get('gas_adaptive'):
+        topology['line_ratio'] = 8*len(s['gas_lines'])
     if s.get('gas_lines') or s.get('gas_velocity'):
         if s.get('gas_widths') or s.get('gas_auto'):
             L = len(s['gas_lines'])

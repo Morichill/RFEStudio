@@ -4,8 +4,9 @@ from line_transfer import UNIT,profiles,directional,prepare,KERNELS
 
 import photon_memory
 import local_lines
+import spectral_window
 
-KERNELS += photon_memory.KERNELS
+KERNELS += photon_memory.KERNELS + spectral_window.KERNELS
 KERNELS += r"""
 __kernel void gas_spectrum(__global const double *ids,__global const double *box,
         __global const double *src,__global const double *bands,__global double *out,
@@ -108,6 +109,9 @@ class Spectrum:
         self.lifetime = s.get('gas_memory_ns',0.)*1.e-9
         if self.lifetime:
             self.rates = np.array([(u,sum(r[6] for r in edges if r[2]==u)) for _,_,u,*_ in edges],float)
+        self.adaptive = s.get('gas_adaptive',False)
+        self.stark = spectral_window.tables(s.get('gas_stark',[]))
+        self.te = s.get('gas_te_K',0.)
         self.local = s.get('gas_local',False)
         if self.local:
             self.params = local_lines.constants(self,original,masses)
@@ -124,6 +128,9 @@ class Spectrum:
         self.remaps = 0
         self.bounds = None
         self.memory_steps = 0
+        self.expansions = np.zeros(len(self.centres),dtype=int)
+        self.clamped = np.zeros_like(self.expansions)
+        self.temperatures = [np.inf,0.]
         self.escaped = np.zeros(len(self.bands))
         self.transfer = np.zeros((len(self.centres),)*2)
         self.heat = np.zeros(len(self.centres))
@@ -133,6 +140,9 @@ class Spectrum:
         return dict(transfer=self.transfer.tolist(),heat_J=self.heat.tolist(),
                     spectrum=np.column_stack((self.bands[:,0],self.escaped)).tolist(),
                     nodes=self.nodes,widths_cm=self.widths,memory_remaps=self.remaps,
+                    expansions=self.expansions.tolist() if self.adaptive else [],
+                    stark_clamped=self.clamped.tolist() if self.stark else [],
+                    electron_K=self.temperatures if np.isfinite(self.temperatures[0]) else [],
                     memory_steps=self.memory_steps,local_widths_cm=[] if self.bounds is None else self.bounds.tolist(),
                     directional_escape=self.angular.tolist() if self.doppler or self.local or self.prd else [],
                     coherent_photons=self.coherent.tolist())
@@ -166,6 +176,8 @@ class Spectrum:
             self.params[:,6] = self.scale
             self.widths = np.column_stack((sigma,gamma)).tolist()
             self.grid_ready = True
+        if self.adaptive:
+            spectral_window.adjust(self,g,card,fields,velocity)
         if self.local and not card:
             self.ratio,self.mix,bounds = local_lines.evaluate(self,fields)
         if dynamic:

@@ -12,7 +12,7 @@ def validate(s,cfg):
         raise ValueError('Проверьте нейтральную смесь и номер перехода.')
     if not all(isinstance(s.get(key,[]),list) for key in ('gas_velocity','gas_lines')):
         raise ValueError('Проверьте формат таблиц нейтралов.')
-    if not rows and (s.get('gas_velocity') or s.get('gas_lines') or s.get('gas_feedback') or s.get('gas_opacity') or s.get('gas_motion') or s.get('gas_widths') or s.get('gas_gamma') or s.get('gas_cascade') or s.get('gas_doppler') or s.get('gas_prd') or s.get('gas_auto') or s.get('gas_angle') or s.get('gas_continuum') or s.get('gas_photo') or s.get('gas_local') or s.get('gas_memory_ns') or s.get('gas_broadening')):
+    if not rows and (s.get('gas_velocity') or s.get('gas_lines') or s.get('gas_feedback') or s.get('gas_opacity') or s.get('gas_motion') or s.get('gas_widths') or s.get('gas_gamma') or s.get('gas_cascade') or s.get('gas_doppler') or s.get('gas_prd') or s.get('gas_auto') or s.get('gas_angle') or s.get('gas_continuum') or s.get('gas_photo') or s.get('gas_local') or s.get('gas_memory_ns') or s.get('gas_broadening') or s.get('gas_stark') or s.get('gas_te_K') or s.get('gas_adaptive') or s.get('gas_photo_edges')):
         raise ValueError('Сначала задайте состав нейтралов.')
     if not rows and not tables and not line:
         return

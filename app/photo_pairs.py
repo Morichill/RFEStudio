@@ -3,12 +3,27 @@ import numpy as np
 from scipy.constants import c,e,m_e
 
 KERNELS = r"""
-// Deterministic compaction: preserve CPU slot order without downloading particles.
-// Only called for steps that actually produced photoelectrons.
+// Count and scatter in blocks, preserving increasing free-slot order.
+__kernel void photo_count(__global const double *D,__global int *block,int first,int size){
+    int b=get_global_id(0),start=first+128*b,n=0;
+    for(int i=start;i<min(size,start+128);i++)
+        if(!D[16*i+6]&&!D[16*i+14])n++;
+    block[b]=n;
+}
+__kernel void photo_scan(__global int *block,int n){
+    int total=0;
+    for(int b=0;b<n;b++){
+        int next=total+block[b];
+        block[b]=total;
+        total=next;
+    }
+    block[n]=total;
+}
 __kernel void pic_photo(__global double *D,__global double *cfg,__global const double *packet,
-                        __global int *ok,int first,int size,int count){
-    int j=0;
-    for(int i=first;i<size&&j<count;i++){
+                        __global const int *block,int first,int size,int count){
+    int b=get_global_id(0),start=first+128*b,j=block[b];
+    if(block[get_global_size(0)]<count||j>=count||j==block[b+1])return;
+    for(int i=start;i<min(size,start+128)&&j<count;i++){
         __global double *p=D+16*i;
         if(p[6]||p[14])continue;
         __global const double *r=packet+11*j;
@@ -22,7 +37,7 @@ __kernel void pic_photo(__global double *D,__global double *cfg,__global const d
         }
         j++;
     }
-    *ok=j==count;
+
 }
 """
 
@@ -37,15 +52,22 @@ def insert(p,j,cell,weight,ve,vi):
         from kinetic_gpu import launch,P,I
         card = p.gpu
         data = np.column_stack((np.full(len(cell),j),weight,pos,ve,vi))
-        packet,flag = map(P,card.scratch[:2])
+        packet = P(card.scratch[0])
+        offsets = P(card.static['photo_blocks'])
+        blocks = (len(p.data)-p.n+127)//128
+        if not blocks:
+            raise ValueError(fail)
         if data.nbytes>card.sizes[0]:
             raise ValueError('Недостаточно места для фотоэлектронов.')
         card.upload(packet,data,'pic_photo')
-        launch(card,'pic_photo',1,P(card.static['pic_pairs']),P(card.static['pic_args']),
-               packet,flag,I(p.n),I(len(p.data)),I(len(cell)))
-        ok = np.empty(1,dtype=np.int32)
-        card.read(flag,0,ok,'pic_photo')
-        if not ok[0]:
+        pairs = P(card.static['pic_pairs'])
+        launch(card,'photo_count',blocks,pairs,offsets,I(p.n),I(len(p.data)))
+        launch(card,'photo_scan',1,offsets,I(blocks))
+        launch(card,'pic_photo',blocks,pairs,P(card.static['pic_args']),
+               packet,offsets,I(p.n),I(len(p.data)),I(len(cell)))
+        available = np.empty(1,dtype=np.int32)
+        card.read(offsets,4*blocks,available,'pic_photo')
+        if available[0]<len(cell):
             raise ValueError(fail)
     else:
         a = p.data
@@ -68,9 +90,6 @@ def insert(p,j,cell,weight,ve,vi):
 
 
 def ionize(f,j,absorbed,energy,threshold):
-    # Combine groups per cell at their mean excess energy. All photons taken
-    # out of the radiation field either make a pair or trigger a step failure.
-    from kinetic_pic import random01
     p,q = f.p,f.q[j]
     numbers = absorbed/energy[:,None]
     count = numbers.sum(axis=0)
@@ -88,13 +107,17 @@ def ionize(f,j,absorbed,energy,threshold):
     # mass before and after ionisation. Photon momentum is neglected.
     centre = v*(mass/(mass+m_e))
     mu = mass*m_e/(mass+m_e)
-    speed = np.sqrt(2.*excess/(w*mu)+np.sum(v*v,axis=1))
-    z = 2*random01(cell,p.tick,92+2*j,p.seed)-1
-    phi = 2*np.pi*random01(cell,p.tick,93+2*j,p.seed)
-    r = np.sqrt(1-z*z)
-    direction = np.column_stack((r*np.cos(phi),r*np.sin(phi),z))
-    momentum = (mu*speed)[:,None]*direction
-    insert(p,j,cell,w,centre+momentum/m_e,centre-momentum/mass)
+    if f.photo_edges.size:
+        # Keep separate monochromatic sources even inside a common output bin.
+        for group in np.flatnonzero(numbers.any(axis=1)):
+            if f.progress:
+                f.progress()
+            weights = numbers[group,cell]
+            take = weights>0
+            emit(f,j,cell[take],weights[take],max(energy[group]-threshold,0.),
+                 v[take],centre[take],mu,group)
+    else:
+        emit(f,j,cell,w,excess/w,v,centre,mu,0)
     p.bath[cell,level] -= w
     m = mass*w
     kinetic = .5*m*np.sum(v*v,axis=1)
@@ -106,3 +129,22 @@ def ionize(f,j,absorbed,energy,threshold):
     f.photo_energy[:,j] += absorbed.sum(axis=1)
     f.photo_excess[j] += excess.sum()
     p.ledger[2] += threshold*w.sum()
+
+
+def emit(f,j,cell,w,excess,v,centre,mu,group):
+    from kinetic_pic import random01
+    p = f.p
+    speed = np.sqrt(2.*excess/mu+np.sum(v*v,axis=1))
+    channel = 92+2*j+8*int(group)
+    z = 2*random01(cell,p.tick,channel,p.seed)-1
+    phi = 2*np.pi*random01(cell,p.tick,channel+1,p.seed)
+    r = np.sqrt(1-z*z)
+    direction = np.column_stack((r*np.cos(phi),r*np.sin(phi),z))
+    momentum = (mu*speed)[:,None]*direction
+    ve = centre+momentum/m_e
+    insert(p,j,cell,w,ve,centre-momentum/p.masses[j])
+    if f.photo_edges.size:
+        kinetic = .5*m_e*np.sum(ve*ve,axis=1)
+        bins = np.searchsorted(f.photo_edges,kinetic/e,side='right')
+        for col,weight in enumerate((w,w*kinetic)):
+            f.photo_hist[j,:,col] += np.bincount(bins,weight,minlength=len(f.photo_edges)+1)

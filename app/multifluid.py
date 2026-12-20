@@ -60,7 +60,9 @@ def validate(s):
                 or any(not isinstance(row,list) or len(row)!=len(s.get('neutral_gases',[]))
                        or any(type(x) not in (float,int) or not 0<=x<=1.e-12 for x in row) for row in continuum))):
             raise ValueError('Континуум требует до 16 строк захвата и по одному сечению на газ в каждой строке.')
+    import spectral_window
     if not lines and not drift:
+        spectral_window.validate(s)
         return
     gases = s.get('neutral_gases',[])
     if not gases or s.get('cr_transition') or not s.get('pic_heat') or not s.get('mcc'):
@@ -83,6 +85,7 @@ def validate(s):
         if (j,l,u) in seen or weights.setdefault((j,l),a)!=a or weights.setdefault((j,u),b)!=b:
             raise ValueError('Повтор перехода или разные веса одного уровня.')
         seen.add((j,l,u))
+    spectral_window.validate(s)
     for width,(_,l,u,*_) in zip(widths,lines):
         if type(width) not in (float,int) or not (0<=width<(u-l)/4 and (auto or width>0)):
             raise ValueError('Ширина σ должна быть положительной и меньше четверти волнового числа.')
@@ -199,6 +202,8 @@ class Fluids:
         self.continuum_heat = np.zeros((len(self.capture_levels),len(self.q)))
         self.photo_counts = np.zeros_like(self.continuum_heat)
         self.photo_energy = np.zeros_like(self.continuum_heat)
+        self.photo_edges = np.asarray(self.p.s.get('gas_photo_edges',[]),float)
+        self.photo_hist = np.zeros((len(self.q),len(self.photo_edges)+1,2))
         self.photo_excess = np.zeros(len(self.q))
         self.continuum_emitted = np.zeros(len(self.capture_levels))
         self.start = self.totals()
@@ -347,6 +352,8 @@ class Fluids:
             self.spectrum.forget()
         if self.spectrum and (source.any() or self.spectrum.lifetime or self.spectrum.local):
             from local_lines import gas_fields
+            from spectral_window import update_stark
+            update_stark(self.spectrum,self.p)
             kappa = np.column_stack([b[:,20+l]/g.volume*opacity[i] for i,(_,l,*_) in enumerate(self.edges)])
             velocity = [q[:,1:4]/q[:,:1] for q in self.q]
             received,thermal,escaped = self.spectrum.solve(g,source,kappa,card,progress,
@@ -484,6 +491,8 @@ class Fluids:
                 levels_cm=[self.levels[i][1] for i in ids],populations=(g.volume@q[:,5:]).tolist(),
                 fields=np.column_stack((n,v,p/(n*k),p)).tolist()))
         return dict(self.budget(),continuum_heat_J=self.continuum_heat.tolist(),
+                    photo_edges_eV=self.photo_edges.tolist(),
+                    photo_hist=self.photo_hist.tolist() if self.photo_edges.size else [],
                     photo_counts=self.photo_counts.tolist(),photo_energy_J=self.photo_energy.tolist(),
                     photo_excess_J=self.photo_excess.tolist(),
                     continuum_emitted_J=self.continuum_emitted.tolist(),cascade_atoms=self.captured.tolist(),redistribution=self.spectrum.summary() if self.spectrum else {},

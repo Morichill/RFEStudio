@@ -93,6 +93,12 @@ def estimate(kind,d,nbytes=0):
                             if series.get('leaf_wave'):
                                 import neutral_gas,multifluid
                                 if series.get("gas_lines") or series.get("gas_velocity"):
+                                    if series.get('gas_photo_edges'):
+                                        ram += leaves*len(series['gas_cascade'])*256+1024**2
+                                        disk += 128*1024*series['shots']
+                                    if series.get('gas_adaptive') or series.get('gas_stark'):
+                                        ram += 4*1024**2
+                                        disk += 16384*series['shots']
                                     if series.get('gas_continuum') or series.get('gas_photo'):
                                         ram += leaves*len(series['gas_cascade'])*384+leaves*2048
                                         disk += series['shots']*len(series['gas_cascade'])*2048

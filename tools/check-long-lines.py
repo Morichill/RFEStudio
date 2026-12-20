@@ -9,6 +9,20 @@ from tests.test_feedback import grid,plasma,case,state
 from local_lines import gas_fields
 
 
+def refinement():
+    from tests.test_spectral_window import convergence
+    previous = None
+    print('steps, dt_ns, memory, exact, absolute_error, order')
+    for steps in (4,8,16,32,64):
+        value,exact = convergence(steps)
+        error = abs(value-exact)
+        order = np.log2(previous/error) if previous else None
+        print(steps,5/steps,value,exact,error,order)
+        if previous and not .95<order<1.1:
+            raise AssertionError(order)
+        previous = error
+
+
 def profiles():
     g = grid(3)
     values = []
@@ -48,5 +62,6 @@ def partition():
 
 
 if __name__=='__main__':
+    refinement()
     profiles()
     partition()
