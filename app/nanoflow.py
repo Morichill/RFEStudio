@@ -116,7 +116,10 @@ class Cloud:
         if 'series' in cfg:
             from populations import Sections
             self.pop = Sections(cfg,gas,rho)
-            if self.pop.s.get('maxwell'):
+            if self.pop.s.get('leaf_wave'):
+                from leaf_wave import LeafWave
+                self.maxwell = LeafWave(gas.grid,self.pop.s)
+            elif self.pop.s.get('maxwell'):
                 from maxwell import Maxwell
                 self.maxwell = Maxwell(gas.shape,gas.spacing,self.pop.s.get('probe_Vm',0.))
 
@@ -129,6 +132,8 @@ class Cloud:
             self.dust = moved[:,3:]
         if self.pop is not None:
             self.pop.remap(matrix,old_volume,grid,self.gpu)
+            if self.pop.s.get('leaf_wave'):
+                self.maxwell.remap(matrix)
 
     def step(self, gas, dt):
         g, a, o = gas.grid, self.aero, self.opt

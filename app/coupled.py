@@ -673,6 +673,8 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
             if cloud.maxwell is not None:
                 result_em = cloud.maxwell.result()
                 extra['carry']['maxwell'] = result_em
+                if film.cfg.get('pic') and not result_em['pic_count']:
+                    warnings.append('Нет активных электронов PIC. Проверьте начальную плотность и выход частиц из области.')
                 if result_em['phase_step']>.5:
                     warnings.append('Крупный шаг расщепления Максвелла. Увеличьте число подшагов и проверьте сходимость полей.')
         if gas.cloud.limited:

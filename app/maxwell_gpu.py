@@ -50,3 +50,31 @@ __kernel void mw_mode(__global const double *state,__global double2 *wave,int n)
     for(int j=0;j<6;j++) w[j]=v[j];
 }
 """
+
+KERNELS += r'''
+inline double leaf_sum(__global const double *u,int i,int d) {
+    if(i<0) return 0.;
+    int p=i*18+d;
+    return u[p]+u[p+6]+u[p+12];
+}
+__kernel void leaf_stage(__global const double *mesh,__global const double *u,
+    __global const double *base,__global double *out,int n,double dt,int correct) {
+    int r=get_global_id(0),i=r/3,d=r%3;
+    int j=(d+1)%3,k=(d+2)%3;
+    int a[4]={j,k,j+3,k+3};
+    double s[4]={-1,1,1,-1},v[4],rhs[4]={0,0,0,0};
+    for(int m=0;m<4;m++) v[m]=leaf_sum(u,i,a[m]);
+    for(int f=(int)mesh[r];f<(int)mesh[r+1];f++){
+        int p=6*n+1+3*f,b=abs((int)mesh[p])-1;
+        double w=mesh[p+1],sign=mesh[p+2],dv[4];
+        for(int m=0;m<4;m++) dv[m]=leaf_sum(u,b,a[m])-v[m];
+        for(int m=0;m<4;m++) rhs[m]+=w*(dv[m]+sign*s[m]*dv[3-m]);
+    }
+    out[6*r+d]=out[6*r+d+3]=0.;
+    for(int m=0;m<4;m++){
+        int q=6*r+a[m];
+        double y=u[q]+dt*(rhs[m]-mesh[3*n+1+r]*u[q]);
+        out[q]=correct?.5*(base[q]+y):y;
+    }
+}
+'''

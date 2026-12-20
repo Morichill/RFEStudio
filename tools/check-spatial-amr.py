@@ -1,12 +1,12 @@
 """Fixed geometry, pulse, pause and time step. Compare octree refinement budgets."""
 from pathlib import Path
-import sys,tempfile
+import argparse,sys,tempfile
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'app'))
 import capacity,processing
 from tests.test_pulsefilm import train,ignore
 
 
-def check():
+def check(wall=False,separate=False):
     scheduler = capacity.Scheduler(tempfile.gettempdir())
     print('depth,budget,min_um,max_leaves,gas_pg,dust_pg,peak_Te_K,second_gas_abs_uJ,second_target_abs_uJ,film_pg')
     for depth,budget in ((0,0),(1,6),(2,24),(3,96)):
@@ -14,6 +14,8 @@ def check():
         c = opt['coupled']
         c['series'].update(continue_plume=True,feedback=True,gap_ns=.05,gap_step_ns=.00125)
         c['volume']['spatial']['angular'].update(depth=max(1,depth),parents=budget)
+        if wall or separate:
+            c['series'].update(separate=True,wall_diffusion=wall)
         need = capacity.estimate('processing',dict(project=spec,options=opt))
         _,token = scheduler.check(need,hold=True)
         try:
@@ -28,4 +30,8 @@ def check():
 
 
 if __name__=='__main__':
-    check()
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--wall',action='store_true')
+    parser.add_argument('--separate',action='store_true')
+    args = parser.parse_args()
+    check(args.wall,args.separate)

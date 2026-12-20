@@ -86,6 +86,11 @@ def estimate(kind,d,nbytes=0):
                         if 'angular' in spatial:
                             from spatial import angular_limit
                             leaves = angular_limit(spatial, voxels)
+                            series = controls.get('series',{})
+                            if series.get('leaf_wave'):
+                                particles = series.get('ppc',8) if series.get('pic') else 0
+                                ram += leaves*(12288+particles*1024+series['shots']*2800)
+                                disk += leaves*series['shots']*900
                             angles = spatial['angular']['directions']
                             ram += 32*MiB + leaves*(8192+angles*(512+bands*96)+bands*224)
                             if 'upsilon' in spatial['angular']:

@@ -46,6 +46,11 @@ def exchange(cloud,gas,velocity,field,magnetic,dt,mu,temp):
     return impulse+reaction,heat,diffusion,np.linalg.norm(impulse,axis=1).sum()
 
 
+def wall_velocity(speed,diffusion,distance):
+    """Film resistance in series with diffusion through half a leaf."""
+    return divide(speed*diffusion,diffusion+speed*distance)
+
+
 def transport(cloud,g,dt,diffusion):
     """One sparse block-diagonal gather for all diameters and six inventories."""
     bins = cloud.pop
@@ -57,7 +62,11 @@ def transport(cloud,g,dt,diffusion):
     width = np.asarray(g.width)
     diff = (diffusion[i]+diffusion[j])/(width[d,i]+width[d,j])[:,None]
     speed = .5*(l+r)
-    wall = np.maximum(0.,g.sign[:,None]*l)+g.wall[:,None]*cloud.aero['deposit']
+    wall = np.maximum(0.,g.sign[:,None]*l)
+    speed_wall = cloud.aero['deposit']
+    if bins.s.get('wall_diffusion'):
+        speed_wall = wall_velocity(speed_wall,diffusion[i[g.wall]],.5*g.length[i[g.wall],None])
+    wall[g.wall] += speed_wall
     out = np.where(inside[:,None],np.maximum(0.,speed)+diff,wall)
     rev = (np.maximum(0.,-speed)+diff)[inside]
     src = np.r_[g.a,g.b[inside]]

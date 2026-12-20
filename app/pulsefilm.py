@@ -15,7 +15,7 @@ def validate(cfg):
     for key, low, high in [('shots',1,32),('bins',3,16),('tracers',0,128)]:
         if type(s.get(key)) is not int or not low <= s[key] <= high:
             raise ValueError(f'{key} — целое от {low} до {high}.')
-    for name in ('continue_plume','feedback','backheat','recycle','separate','em','burst','gpu_field','coherent','maxwell'):
+    for name in ('continue_plume','feedback','backheat','recycle','separate','em','burst','gpu_field','coherent','maxwell','leaf_wave','pic','wall_diffusion'):
         if type(s.get(name,False)) is not bool:
             raise ValueError('Проверьте параметры переноса факела и обратной связи.')
     if 'powers' in s:
@@ -38,6 +38,22 @@ def validate(cfg):
                 raise ValueError('Укажите фазу и угол поляризации для каждого импульса.')
             for x in s[key]:
                 _num(x,key,-360000,360000)
+    if s.get('wall_diffusion') and not s.get('separate'):
+        raise ValueError('Для пристеночной диффузии нужны отдельные скорости.')
+    if s.get('pic') and not s.get('leaf_wave'):
+        raise ValueError('Для PIC включите волновой решатель на AMR.')
+    if s.get('leaf_wave'):
+        if not s.get('maxwell'):
+            raise ValueError('Для волн на AMR включите динамику Максвелла.')
+        layers = s.get('pml',0)
+        if (type(layers) is not int or type(cfg['volume'].get('nz')) is not int
+                or not 0<=2*layers<min(cfg['side'],cfg['volume']['nz'])):
+            raise ValueError('Толщина PML в ячейках должна быть меньше половины минимального размера сетки.')
+        if s.get('pic'):
+            if type(s.get('ppc',8)) is not int or s.get('ppc',8) not in range(2,65,2):
+                raise ValueError('PIC требует от 2 до 64 макрочастиц на ячейку, чётное число.')
+            _num(s.get('pic_K',300.),'Температура PIC',0,1e6)
+            _num(s.get('seed_ne',0.),'Начальная концентрация PIC',0,1e27)
     if s.get('maxwell'):
         if not s.get('em'):
             raise ValueError('Для динамики Максвелла включите связь полей E и B.')

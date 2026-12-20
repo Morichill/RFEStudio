@@ -1,0 +1,204 @@
+"""Upwind Maxwell finite volumes on split octree faces, Berenger PML, SI."""
+import numpy as np
+from scipy.constants import c,e,m_e,epsilon_0
+from scipy.sparse import csr_matrix
+from maxwell import material,driven
+from electron_pic import Electrons
+
+
+def geometry(g):
+    return (g.cells[:,:3]+.5*g.cells[:,3:])*g.spacing/g.factor
+
+
+class Faces:
+    def __init__(self,g,layers):
+        pos = geometry(g)
+        size = g.spacing*np.array(g.shape[::-1])
+        self.sigma = np.zeros_like(pos)
+        if layers:
+            if 2*layers>=min(g.shape):
+                raise ValueError('PML занимает всю сетку. Уменьшите число слоёв.')
+            depth = np.maximum(0.,1-np.minimum(pos,size-pos)/(layers*g.spacing))
+            self.sigma = 8*c*depth**3/(layers*g.spacing)
+        inside = ~g.open
+        i,j = np.r_[g.a,g.b[inside]],np.r_[g.b,g.a[inside]]
+        axis = np.r_[g.axis,g.axis[inside]]
+        sign = np.r_[g.sign,-g.sign[inside]]
+        w = .5*c*np.r_[g.face_area,g.face_area[inside]]/g.volume[i]
+        row = 3*i+axis
+        self.n = g.n
+        self.dt = .62/np.max(c*np.sum(1/np.array(g.width),axis=0)+self.sigma.max(axis=1))
+        # Tangential projection and n cross product applied after face sums.
+        self.ops = []
+        for weight in (w,w*sign):
+            ok = j>=0
+            self.ops.append(csr_matrix((np.r_[weight[ok],-weight],
+                            (np.r_[row[ok],row],np.r_[j[ok],i])),shape=(3*g.n,g.n)))
+        order = np.argsort(row,kind='stable')
+        self.offset = np.r_[0,np.bincount(row,minlength=3*g.n).cumsum()]
+        self.edges = np.column_stack(((j[order]+1)*sign[order],w[order],sign[order]))
+
+    def pack(self):
+        return np.concatenate((self.offset,self.sigma.ravel(),self.edges.ravel()))
+
+    def rhs(self,u):
+        total = u.sum(axis=1)
+        drift,rot = [(op@total).reshape(u.shape) for op in self.ops]
+        for d in range(3):
+            j,k = (d+1)%3,(d+2)%3
+            drift[:,d,d] = drift[:,d,d+3] = 0.
+            drift[:,d,j] -= rot[:,d,k+3]
+            drift[:,d,k] += rot[:,d,j+3]
+            drift[:,d,j+3] += rot[:,d,k]
+            drift[:,d,k+3] -= rot[:,d,j]
+        return drift-self.sigma[:,:,None]*u
+
+    def propagate(self,u,h,count,gpu=None,progress=None):
+        if gpu:
+            return gpu.leaf_wave(self,u,h,count,progress)
+        for step in range(count):
+            if step%64==0 and progress:
+                progress()
+            mid = u+h*self.rhs(u)
+            u = .5*(u+mid+h*self.rhs(mid))
+        return u
+
+
+# Each component has two transverse derivatives and two split contributions.
+SPLIT = .5*np.tile(1-np.eye(3),(1,2))
+
+
+class LeafWave:
+    def __init__(self,g,opt):
+        self.g,self.opt = g,opt
+        self.faces = Faces(g,opt.get('pml',0))
+        self.vol = g.volume
+        wave = opt.get('probe_Vm',0.)*np.cos(2*np.pi*geometry(g)[:,2]/(g.shape[0]*g.spacing[2]))
+        fields = np.zeros((g.n,6))
+        fields[:,0] = fields[:,4] = wave
+        self.u = np.zeros((g.n,3,6))
+        self.u[:,2,:] = fields
+        self.q = np.zeros((g.n,3))
+        self.pic = None
+        self.restart()
+
+    def energy(self):
+        return .5*epsilon_0*(self.vol@((self.u.sum(axis=1)**2).sum(axis=1)+(self.q**2).sum(axis=1)))
+
+    def restart(self):
+        self.start = self.energy()
+        self.heat = self.work = self.removed = self.phase = self.wave_loss = 0.
+        self.steps = 0
+        self.j = np.zeros_like(self.q)
+        self.history = []
+
+    def remap(self,matrix):
+        before = self.energy()
+        g = self.g
+        def move(x):
+            return ((matrix@x.reshape(len(x),-1))/g.length[:,None]).reshape(g.n,*x.shape[1:])
+        self.u,self.q,self.j = map(move,(self.u,self.q,self.j))
+        self.vol = g.volume
+        self.faces = Faces(g,self.opt.get('pml',0))
+        if self.pic:
+            self.pic.rebin(g)
+        self.removed += before-self.energy()
+
+    def local(self,coef,kick):
+        a,b,d,f,r,l = coef
+        E = self.u.sum(axis=1)[:,:3]
+        Q = self.q
+        after = a*E-b*Q+f*kick
+        self.q = b*E+d*Q+r*kick
+        self.u[:,:,:3] += (after-E)[:,None,:]*SPLIT[:,:3]
+        work = 2*(kick*(f*E-r*Q+l*kick)).sum(axis=1)
+        self.work += .5*epsilon_0*(self.vol@work)
+        return .5*epsilon_0*self.vol*(work+(E*E+Q*Q-after*after-self.q*self.q).sum(axis=1))
+
+    def advance(self,gas,cloud,velocity,dt):
+        from nanoflow import divide
+        g,s = self.g,self.opt
+        pic = s.get('pic',False)
+        if pic and self.pic is None:
+            ne = np.full(g.n,s['seed_ne'],dtype=float) if s.get('seed_ne') else gas.ne
+            if ne.any():
+                self.pic = Electrons(g,ne,np.full(g.n,s.get('pic_K',300.)),s.get('ppc',8))
+        omega = np.sqrt(gas.ne*(e**2/(m_e*epsilon_0)))
+        freq = omega.max()
+        if pic:
+            omega.fill(0.)
+            freq = 0.
+            if self.pic:
+                density = (self.pic.background-self.pic.charge/e)/self.vol
+                freq = np.sqrt(max(0.,density.max())*e**2/(m_e*epsilon_0))
+        # Drude half-steps bracket a batch of CFL-limited vacuum stages.
+        groups = max(s.get('em_steps',1),int(np.ceil(dt*freq/.4)))
+        if pic:
+            gyro = e/m_e*(abs(cloud.opt['Bz'])+np.max(np.linalg.norm(self.u.sum(axis=1)[:,3:],axis=1))/c)
+            groups = max(groups,int(np.ceil(dt/self.faces.dt)),int(np.ceil(dt*gyro/.4)))
+        count = max(1,int(np.ceil(dt/groups/self.faces.dt)))
+        if groups*count>65536:
+            raise ValueError('AMR Максвелла требует более 65536 подшагов за шаг газа. Сократите длительность, охлаждение или шаг паузы.')
+        h = dt/groups
+        self.phase = max(self.phase,h*freq,h*gyro if pic else 0.)
+        self.steps += groups*count
+        slip = divide(cloud.dust,cloud.mom[:,0,None])-velocity
+        external = slip*cloud.mom[:,2,None]/self.vol[:,None]
+        if not pic:
+            absent = omega==0
+            self.removed += .5*epsilon_0*(self.vol[absent]@(self.q[absent]**2).sum(axis=1))
+            self.q[absent] = 0.
+        nu = gas.cfg['collision_Hz']
+        coeff = np.column_stack((material(omega,nu,h/2),driven(omega,nu,h/2))).T[:,:,None]
+        heat = np.zeros(g.n)
+        for step in range(groups):
+            if step%16==0 and cloud.progress:
+                cloud.progress()
+            if self.pic:
+                field = self.u.sum(axis=1)
+                ext = cloud.opt
+                self.j = self.pic.push(g,field[:,:3]+[ext['Ex'],ext['Ey'],ext['Ez']],
+                                       field[:,3:]/c+[0.,0.,ext['Bz']],h)
+            kick = -h/(2*epsilon_0)*(external+self.j if pic else external)
+            heat += self.local(coeff,kick)
+            before = self.energy()
+            self.u = self.faces.propagate(self.u,h/count,count,gas.gpu,cloud.progress if count>=64 else None)
+            self.wave_loss += before-self.energy()
+            heat += self.local(coeff,kick)
+        if not pic:
+            self.j = self.q*(epsilon_0*omega[:,None])
+            heat = np.maximum(0.,heat)
+            self.heat += heat.sum()
+            gas.ee += heat/gas.area
+            gas.state()
+        field = self.u.sum(axis=1)
+        if not np.isfinite(field).all():
+            raise ArithmeticError('Неустойчивое поле на AMR.')
+        return field[:,:3].copy(),field[:,3:]/c
+
+    def sample(self,time):
+        u = self.u.sum(axis=1)
+        peak = lambda x: float(np.linalg.norm(x,axis=1).max())
+        self.history.append([time*1e9,peak(u[:,:3]),peak(u[:,3:])/c,peak(self.j),
+                             self.energy()*1e12,self.heat*1e12,self.work*1e12])
+
+    def result(self):
+        g = self.g
+        u = self.u.sum(axis=1)
+        E,B = u[:,:3],u[:,3:]/c
+        grad = (self.faces.ops[1]@E).reshape(g.n,3,3)/c
+        rho = epsilon_0*np.trace(grad,axis1=1,axis2=2)
+        flux = np.cross(E,B)*(epsilon_0*c*c)
+        end = self.energy()
+        residual = self.start+self.work-end-self.heat-self.removed-self.wave_loss
+        error = abs(residual)/max(self.start+abs(self.work),end+self.heat+abs(self.wave_loss)+abs(self.removed),1e-200)
+        if not np.isfinite(error) or error>1e-6:
+            raise ArithmeticError('Нарушен баланс электромагнитной энергии на AMR.')
+        p = self.pic
+        return dict(history=self.history,shape=list(g.shape),phase_step=float(self.phase),
+                    initial_J=self.start,final_J=end,work_J=self.work,heat_J=self.heat,
+                    removed_J=self.removed,error=error,wave_loss_J=self.wave_loss,steps=self.steps,
+                    pic_count=int(p.active.sum()) if p else 0,continuity=p.error if p else 0.,
+                    kinetic_J=p.kinetic() if p else 0.,crossings=p.crossings if p else 0,
+                    cells=np.column_stack((geometry(g),np.array(g.width).T)).tolist(),
+                    fields=np.column_stack((E,B,self.j,flux,rho,p.charge/self.vol if p else np.zeros(g.n))).tolist())

@@ -214,7 +214,7 @@ class GPU:
             self.buffers = [new('MemObject', self.context, 1, size, None, method='Buffer') for size in sizes]
             if extended:
                 self.kernels = {name: new('Kernel', prog, name.encode())
-                                for name in ('mw_local','mw_dft','mw_mode','poisson_step', 'paint_leaves', 'screen_optics', 'solid_wave', 'gather_map', 'refine_score', 'parcel', 'parcel_bins', 'nano_growth', 'nano_flux', 'acoustic', 'dipoles', 'laser', 'shield', 'react', 'spectrum', 'euler', 'rays3', 'subfaces')}
+                                for name in ('leaf_stage','mw_local','mw_dft','mw_mode','poisson_step', 'paint_leaves', 'screen_optics', 'solid_wave', 'gather_map', 'refine_score', 'parcel', 'parcel_bins', 'nano_growth', 'nano_flux', 'acoustic', 'dipoles', 'laser', 'shield', 'react', 'spectrum', 'euler', 'rays3', 'subfaces')}
                 if spatial:
                     self.kernels['profile_w'] = new('Kernel', prog, b'profile_w')
                 if angular:
@@ -295,6 +295,29 @@ class GPU:
         if not np.isfinite(dest).all():
             raise ArithmeticError('Ошибка вычислений OpenCL в ядре '+name)
         return dest
+
+    def leaf_wave(self,faces,u,h,count,progress):
+        """Reuse the mutually exclusive Poisson slot for one octree generation."""
+        if u.nbytes>min(self.sizes):
+            raise ValueError('Недостаточно места для полей AMR.')
+        mesh = self.resident('poisson',faces,faces.pack)
+        a,b,tmp = map(P,self.scratch[:3])
+        self.upload(a,u,'leaf_stage')
+        kernel = self.kernels['leaf_stage']
+        for step in range(count):
+            if step%64==0 and progress:
+                progress()
+            for args in ((a,a,tmp,I(0)),(tmp,a,b,I(1))):
+                for slot,arg in enumerate((mesh,*args[:3],I(faces.n),ct.c_double(h),args[3])):
+                    check(self.cl.clSetKernelArg(kernel,slot,ct.sizeof(arg),ct.byref(arg)),'leaf_stage')
+                check(self.cl.clEnqueueNDRangeKernel(self.queue,kernel,1,None,ct.byref(S(3*faces.n)),
+                                                     None,0,None,None),'leaf_stage')
+            a,b = b,a
+        out = np.empty_like(u)
+        self.read(a,0,out,'leaf_stage')
+        if not np.isfinite(out).all():
+            raise ArithmeticError('Неустойчивое поле AMR OpenCL.')
+        return out
 
     def maxwell(self,state,shape,unit,co,si,coeff,kick,count,progress):
         """Reuse scratch through all three transforms, rotations and substeps."""
