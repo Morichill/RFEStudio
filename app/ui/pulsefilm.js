@@ -75,9 +75,13 @@ export function seriesInput(cfg,val,check){
  <textarea id="ap-gas_velocity" rows="2" placeholder="300 0 0&#10;-100 0 20">${esc((s?.gas_velocity||[]).map(x=>x.join(' ')).join('\n'))}</textarea></label>
  <label>Переходы нейтральных газов · № газа, нижний и верхний уровни в см⁻¹, gₗ gᵤ, A в с⁻¹, Ω
  <textarea id="ap-gas_lines" rows="4" placeholder="1 0 8000 1 3 1e8 200&#10;1 0 12000 1 5 2e8 250&#10;2 0 10000 1 3 1e8 210&#10;2 10000 15000 3 5 1e8 400">${esc((s?.gas_lines||[]).map(x=>x.join(' ')).join('\n'))}</textarea></label>
- ${check('gas_feedback','Истощение нейтралов и обмен импульсом с PIC · нужны подвижные ионы',s?.gas_feedback)}
+ ${check('gas_motion','Движущиеся атомы · тепловая скорость и дрейф при обмене с PIC',s?.gas_motion)}
+ ${check('gas_feedback','Ионизация, возврат атомов и обмен импульсом с PIC · нужны подвижные ионы',s?.gas_feedback)}
  <label>Повторное поглощение · сечения в м² по порядку строк CR
  <input id="ap-gas_opacity" placeholder="1e-20 1e-19 2e-20 3e-19" value="${esc(s?.gas_opacity?.join(' ')||'')}"></label>
+ <label>Перекрытие линий · σ по строкам CR, см⁻¹ (пусто для независимых линий)
+ <input id="ap-gas_widths" placeholder="600 650 700 450" value="${esc(s?.gas_widths?.join(' ')||'')}"></label>
+ <label>Узлы на профиль ±4σ<select id="ap-gas_nodes">${[9,17,33].map(n=>`<option ${n===(s?.gas_nodes??17)?'selected':''}>${n}</option>`).join('')}</select></label>
  <small>Пустое поле означает свободный выход фотонов. Введите одно эффективное сечение на переход. Укажите 0 для прозрачной линии. В режиме истощения ионизация расходует атомы основного уровня. Если запас меньше веса макрочастицы, событие отклоняется.</small>
  <small>Любая из этих таблиц включает отдельные жидкости. Включите передачу тепла и поставьте 0 для одиночного перехода CR. Нумерация газов с 1. Таблица линий заменяет возбуждение LXCat. Начальная возбуждённая доля относится к первому возбуждённому уровню. Пустые скорости означают покой.</small>
  <small>Для связи с CR укажите номер перехода нейтрала из списка спектральных линий, включите кинетику уровней и назначьте газу 1 таблицу возбуждения с тем же порогом.</small>
@@ -106,7 +110,7 @@ export function readSeries(c,read){
  const s=c.series=Object.fromEntries(opts.map(([key])=>[key,read('film-'+key)]))
  s.continue_plume=$('ap-continue').checked
  s.feedback=$('ap-feedback').checked
- for(const key of ['burst','backheat','recycle','separate','em','gpu_field','coherent','maxwell','leaf_wave','pic','wall_diffusion','ions','mcc','coulomb','local_pairs','pic_heat','gas_feedback','closed_energy','dense_pairs','face_ampere','energy_projection','field_amr','wall_fitted'])s[key]=$('ap-'+key).checked
+ for(const key of ['burst','backheat','recycle','separate','em','gpu_field','coherent','maxwell','leaf_wave','pic','wall_diffusion','ions','mcc','coulomb','local_pairs','pic_heat','gas_feedback','gas_motion','closed_energy','dense_pairs','face_ampere','energy_projection','field_amr','wall_fitted'])s[key]=$('ap-'+key).checked
  const species=$('ap-species').value.trim()
  if(species)s.species=species.split(/\n+/).map(line=>{
   const [name,...v]=line.trim().split(/\s+/)
@@ -125,6 +129,13 @@ export function readSeries(c,read){
  if(opacity){
   s.gas_opacity=opacity.split(/\s+/).map(Number)
   if(s.gas_opacity.length!==s.gas_lines?.length||!s.gas_opacity.every(x=>Number.isFinite(x)&&x>=0&&x<=1e-12))throw Error('Задайте сечение от 0 до 10⁻¹² м² для каждой строки CR.')
+ }
+ if(s.gas_motion&&!s.gas_feedback)throw Error('Для движущихся атомов включите обмен импульсом с PIC.')
+ const widths=$('ap-gas_widths').value.trim()
+ if(widths){
+  s.gas_widths=widths.split(/\s+/).map(Number)
+  s.gas_nodes=Number($('ap-gas_nodes').value)
+  if(s.gas_widths.length!==s.gas_opacity?.length||s.gas_widths.length>16||!s.gas_widths.every((x,i)=>x>0&&4*x<s.gas_lines[i][2]-s.gas_lines[i][1]))throw Error('Для каждой из максимум 16 строк задайте сечение и σ меньше четверти волнового числа.')
  }
  const gas=$('ap-neutral_gases').value.trim()
  if(gas){
@@ -179,7 +190,9 @@ export function seriesSummary({series:s}){
  const b=m?.neutrals
  return b?.components?[[i+1,fmt(b.absorbed_J*1e15),fmt(b.radiation_J*1e15),fmt(b.exchange_J*1e15),b.starved]]:[]
  }))+
- table(['№','Газ','Потеря атомов','Δpₓ, Н·с','Δpᵧ, Н·с','ΔpZ, Н·с'],s.records.flatMap(({maxwell:m},i)=>(m?.neutrals?.impulse_Ns||[]).map((v,j)=>[i+1,j+1,fmt(m.neutrals.ionized[j]),...v.map(x=>x.toExponential(4))]))):'')+
+ table(['№','Линия источника','Линия поглощения','Фотонов'],s.records.flatMap(({maxwell:m},i)=>(m?.neutrals?.redistribution?.transfer||[]).flatMap((row,j)=>row.flatMap((x,k)=>x>0?[[i+1,j+1,k+1,x.toExponential(4)]]:[]))))+
+ table(['№','Строка CR','Тепло перераспределения, Дж'],s.records.flatMap(({maxwell:m},i)=>(m?.neutrals?.redistribution?.heat_J||[]).map((x,j)=>[i+1,j+1,x.toExponential(4)])))+
+ table(['№','Газ','Ионизовано','Вернулось','Δ атомов','Δpₓ, Н·с','Δpᵧ, Н·с','ΔpZ, Н·с'],s.records.flatMap(({maxwell:m},i)=>(m?.neutrals?.impulse_Ns||[]).map((v,j)=>[i+1,j+1,fmt(m.neutrals.ionized[j]),fmt(m.neutrals.returned?.[j]||0),fmt((m.neutrals.returned?.[j]||0)-m.neutrals.ionized[j]),...v.map(x=>x.toExponential(4))]))):'')+
  '<small>Результаты по статьям в Дж сохранены в JSON, раздел global_energy. В режиме диагностики работа сил в расплаве не вычитается из тепла.</small>':''}
  ${s.records[0].maxwell?'<h3>Максвелл · поля факела</h3>'+table(['№','Энергия поля и тока, пДж','Нагрев, пДж','Невязка','Макс. шаг, рад'],
  s.records.map(({maxwell:m},i)=>[i+1,fmt(m.final_J*1e12),fmt(m.heat_J*1e12),fmt(m.error),fmt(m.phase_step)]))+
@@ -209,6 +222,7 @@ export function seriesSummary({series:s}){
  ${table(['№','Возврат излучения, пДж','Пар слоя, пг','Нагрев газа паром, пДж','Пик своего B, Тл'],
  s.records.map((r,i)=>[i+1,...carry.slice(7,11).map(k=>fmt(r[k]))]))}
  <button id="ap-series-export" type="button">Вся серия CSV</button>
+ ${s.records.some(r=>r.maxwell?.neutrals?.redistribution?.spectrum)?'<button id="ap-spectrum-export" type="button">Спектр газа CSV</button>':''}
  ${s.records.some(r=>r.maxwell?.neutrals?.components)?'<button id="ap-gas-export" type="button">Нейтральные газы 3D CSV</button>':''}
  <button id="ap-path-export"  type="button">Траектории CSV</button>
  <p>Максимум поля взвеси в последнем расчёте ${fmt(s.records.at(-1).peak_field)} В/м. Столкновений пробных частиц ${s.records.at(-1).hits}.</p>`
@@ -286,6 +300,12 @@ export function seriesMaps({series:s,cloud:n}){
  $('ap-series-export').onclick=()=>csv('series',[...header,'pulse_uJ','peak_field_V_m','contacts','energy_error','FDTD_R','FDTD_T','FDTD_A',...carry],
    s.rows.map((r,i)=>[...r,s.records[i].pulse_uJ,s.records[i].peak_field,s.records[i].hits,s.records[i].energy_error,
      ...['R','T','A'].map(k=>s.fdtd[i]?.[k]??''),...carry.map(k=>s.records[i][k])]))
+ if($('ap-spectrum-export'))$('ap-spectrum-export').onclick=()=>csv('gas-spectrum',
+  ['window','source_line','wavenumber_cm_inverse','escaped_photons'],
+  s.records.flatMap(({maxwell:m},i)=>{
+   const d=m?.neutrals?.redistribution
+   return (d?.spectrum||[]).map((v,j)=>[i+1,1+Math.floor(j/d.nodes),...v])
+  }))
  if($('ap-gas-export'))$('ap-gas-export').onclick=()=>csv('gas-3d',
   ['window','gas','x_m','y_m','z_m','dx_m','dy_m','dz_m','n_m3','vx_ms','vy_ms','vz_ms','T_K','P_Pa'],
   s.records.flatMap(({maxwell:m},i)=>(m?.neutrals?.components||[]).flatMap(c=>c.fields.map((v,j)=>[i+1,c.gas,...m.cells[j],...v]))))
