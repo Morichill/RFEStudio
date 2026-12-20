@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 380" width="960" height="380" role="img" aria-labelledby="title desc">
+<title id="title">Поглощение рекомбинационного континуума</title>
+<desc id="desc">Для двух ветвей захвата приведены энергия нагрева каждого газа и энергия выхода в фемтоджоулях. Излучено 1,286 фДж, вышло 0,064 фДж.</desc>
+<rect width="960" height="380" rx="18" fill="#10233e"/>
+<g font-family="Segoe UI,Arial,sans-serif" fill="#f5faff">
+<text x="34" y="47" font-weight="bold" font-size="26">Куда уходит энергия первого фотона</text>
+<text x="34" y="78" font-size="16" fill="#bed4e6">Два газа · три импульса · энергия по ветвям захвата, фДж</text>
+<rect x="251" y="111" width="13" height="13" rx="3" fill="#4ce0c5"/><text x="273" y="123" font-size="16">Нагрев газа A</text>
+<rect x="473" y="111" width="13" height="13" rx="3" fill="#78afff"/><text x="495" y="123" font-size="16">Нагрев газа B</text>
+<rect x="695" y="111" width="13" height="13" rx="3" fill="#ffd185"/><text x="717" y="123" font-size="16">Выход из газа</text>
+<text x="34" y="172" font-size="17" font-weight="600">A · 12 000 см⁻¹</text><text x="34" y="199" fill="#bed4e6" font-size="15">Излучено 0,9994</text>
+<rect x="251" y="151" width="184.45375373256434" height="24" fill="#4ce0c5"/><text x="251" y="200" font-size="18" fill="#4ce0c5">0,2795</text>
+<rect x="435.45375373256434" y="151" width="442.6892856679461" height="24" fill="#78afff"/><text x="473" y="200" font-size="18" fill="#78afff">0,6707</text>
+<rect x="878.1430394005104" y="151" width="32.44875714432736" height="24" fill="#ffd185"/><text x="695" y="200" font-size="18" fill="#ffd185">0,0492</text>
+<text x="34" y="259" font-size="17" font-weight="600">B · 15 000 см⁻¹</text><text x="34" y="286" fill="#bed4e6" font-size="15">Излучено 0,2866</text>
+<rect x="251" y="238" width="179.24916237847367" height="24" fill="#4ce0c5"/><text x="251" y="287" font-size="18" fill="#4ce0c5">0,2716</text>
+<rect x="430.24916237847367" y="238" width="0" height="24" fill="#78afff"/><text x="473" y="287" font-size="18" fill="#78afff">0,0000</text>
+<rect x="430.24916237847367" y="238" width="9.882082334628992" height="24" fill="#ffd185"/><text x="695" y="287" font-size="18" fill="#ffd185">0,0150</text>
+<path d="M34 317H926" stroke="#456180"/><text x="34" y="351" fill="#bed4e6" font-size="16">Синтетический опыт · длина полос пропорциональна энергии · 17 перестроений AMR с переносом памяти</text></g></svg>
