@@ -110,12 +110,20 @@ class LeafWave:
         g = self.g
         def move(x):
             return ((matrix@x.reshape(len(x),-1))/g.length[:,None]).reshape(g.n,*x.shape[1:])
+        fields = [self.u,self.q,self.j]
         if self.stokes:
-            extra = move(self.stokes.external/self.vol)*g.volume
-        self.u,self.q,self.j = map(move,(self.u,self.q,self.j))
+            fields.append(self.stokes.external/self.vol)
+        sizes = [x.reshape(len(x),-1).shape[1] for x in fields]
+        moved = move(np.column_stack([x.reshape(len(x),-1) for x in fields]))
+        pieces = np.split(moved,np.cumsum(sizes)[:-1],axis=1)
+        self.u,self.q,self.j = [v.reshape(g.n,*x.shape[1:]).copy() for v,x in zip(pieces,fields[:3])]
+        if self.stokes:
+            extra = pieces[-1][:,0]*g.volume
         self.vol = g.volume
         self.faces = Faces(g,self.opt.get('pml',0))
         if self.pic:
+            if self.pic.fluids:
+                self.pic.fluids.remap(move)
             self.pic.rebin(g)
             if self.stokes:
                 from face_ampere import Stokes
@@ -205,11 +213,14 @@ class LeafWave:
         if self.pic:
             from neutral_gas import prepare,BathTemperatures
             rows = s.get('neutral_gases',[])
-            if any(len(row)>10 for row in rows):
+            prepare(self.pic,gas)
+            if self.pic.fluids:
+                self.neutral_state = self.pic.fluids
+                self.neutral_state.advance(dt,cloud.progress,gas.gpu)
+            elif any(len(row)>10 for row in rows):
                 if self.neutral_state is None:
                     self.neutral_state = BathTemperatures(rows,self.pic.masses,g.volume.sum())
                 self.neutral_state.step(dt)
-            prepare(self.pic,gas)
         if self.pic and gas.gpu:
             from kinetic_gpu import advance
             advance(self,gas.gpu,cloud,h,groups,external)

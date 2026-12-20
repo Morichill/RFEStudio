@@ -45,8 +45,11 @@ class Stokes:
         distance = .5*(g.cells[a,3]+np.where(g.open,0,g.cells[b,3]))*g.spacing[g.axis]/g.factor
         self.external = np.zeros(g.n) if extra is None else extra
         # Minimum electric-energy correction after loading or a change of topology.
-        rhs = -(w.pic.charge+self.external)/epsilon_0-g.incidence@E
-        if np.any(rhs):
+        rhs = -(w.pic.charge+self.external)/epsilon_0
+        if hasattr(getattr(g,'_incidence',None),'card'):
+            from amr_device import project
+            project(g,rhs,distance,E)
+        elif np.any(rhs := rhs-g.incidence@E):
             from scipy.sparse.linalg import spsolve
             lift = diags(1/(g.face_area*distance))@g.incidence.T
             M = (g.incidence@lift).tocsr()

@@ -10,7 +10,7 @@ def reduce_cells(values, index, count):
 
 
 class Octree:
-    def __init__(self, shape, spacing, cfg, interval):
+    def __init__(self, shape, spacing, cfg, interval, gpu=None):
         self.shape = shape
         self.spacing = np.array(spacing)
         self.area = spacing[0]*spacing[1]
@@ -20,7 +20,32 @@ class Octree:
         self.depth = cfg.get('depth', 1)
         self.factor = 2**self.depth
         self.history = []
-        self.build(np.zeros(self.parents, bool))
+        if 'amr_csr' in getattr(gpu,'static',{}):
+            from amr_device import initial
+            initial(self,gpu)
+        else:
+            self.build(np.zeros(self.parents, bool))
+
+    @property
+    def marks(self):
+        if self._marks is None:
+            self._marks = {(s,z//s*s,y//s*s,x//s*s) for s in (2,4,8) if s<=self.factor
+                           for x,y,z,w in self.cells if w<s}
+        return self._marks
+
+    @marks.setter
+    def marks(self,value):
+        self._marks = value
+
+    @property
+    def incidence(self):
+        if hasattr(self._incidence,'snapshot'):
+            self._incidence = self._incidence.snapshot()
+        return self._incidence
+
+    @incidence.setter
+    def incidence(self,value):
+        self._incidence = value
 
     def build(self, split, gpu=None):
         f = self.factor
@@ -134,10 +159,16 @@ class Octree:
     def wave_score(self,gas):
         from scipy.constants import epsilon_0,k,e
         wave = getattr(getattr(gas,'cloud',None),'maxwell',None)
-        if not getattr(wave,'opt',{}).get('field_amr'):
-            return None
         score = np.zeros(self.n)
         i,j = self.a[~self.open],self.b[~self.open]
+        fluids = getattr(getattr(wave,'pic',None),'fluids',None)
+        if fluids:
+            for q in fluids.q:
+                jump = abs(q[i,0]-q[j,0])/np.maximum(q[i,0],q[j,0])
+                np.maximum.at(score,i,jump)
+                np.maximum.at(score,j,jump)
+        if not getattr(wave,'opt',{}).get('field_amr'):
+            return score if fluids else None
         values = wave.u.sum(axis=1)
         size = np.linalg.norm(values,axis=1).max()
         if size>0:
@@ -226,7 +257,8 @@ class Octree:
             wave = getattr(getattr(gas,'cloud',None),'maxwell',None)
             if not getattr(wave,'opt',{}).get('field_amr'):
                 wave = None
-            if wave is not None or gas.mass.any():
+            fluids = getattr(getattr(getattr(getattr(gas,'cloud',None),'maxwell',None),'pic',None),'fluids',None)
+            if wave is not None or gas.mass.any() or fluids:
                 self.remap(gas,None,wave)
             return
         wave_score = self.wave_score(gas)
@@ -272,18 +304,20 @@ class Octree:
             remap = select(self,gas,wave)
             if remap is None:
                 return
-            self.history.append([self.attempts,*[float(w.min()*1e6) for w in self.width],len(self.marks),self.n])
+            self.history.append([self.attempts,*[float(w.min()*1e6) for w in self.width],(self.n-self.parents)//7,self.n])
         else:
             self.build(split,gas.gpu)
             new = self.ids.ravel()
             weights = self.length[new]/np.bincount(new)[new]
             remap = csr_matrix((weights, (new, old)), shape=(self.n, len(state)))
         from grid_ops import gather
+        if gas.cr is not None:
+            state = np.column_stack((state,gas.cr.values/gas.length[:,None]))
         u = gather(remap,state,gas.gpu)
         if getattr(gas, "cloud", None) is not None:
             gas.cloud.remap(remap, old_volume, self)
         if gas.cr is not None:
-            gas.cr.values = gather(remap,gas.cr.values/gas.length[:,None],gas.gpu)
+            gas.cr.values = u[:,9+len(names):].copy()
         gas.length, gas.area = self.length, self.weight*self.area
         gas.pop, gas.momentum = u[:, :4].copy(), u[:, 4:7].copy()
         gas.mass = gas.pop.sum(axis=1)*gas.atom
@@ -372,6 +406,10 @@ class Octree:
 
     def transport(self, u, v, pressure, sound, dt, gpu):
         density = u/self.length[:, None]
+        if gpu and 'amr_csr' in getattr(gpu,'static',{}) and getattr(gpu,'amr_owner',lambda:None)() is self.ids:
+            from amr_device import transport
+            delta,loss = transport(self,gpu,density)
+            return u+delta*(dt/self.area/self.weight[:,None]),loss*dt/self.area
         if gpu:
             faces = gpu.resident('subfaces', self.links,
                                  lambda: np.ascontiguousarray(self.links[:, :4], dtype=np.int32))
@@ -405,4 +443,4 @@ class Octree:
         return dict(edges_um=[x.tolist() for x in edges], history=self.history, interval=self.interval,
                     amr=dict(split=np.flatnonzero(self.split).tolist(), leaves=self.n,
                              parents=self.parents, threshold=self.threshold, limit=self.limit,
-                             depth=self.depth, divisions=len(self.marks), cells=self.cells.tolist()))
+                             depth=self.depth, divisions=(self.n-self.parents)//7, cells=self.cells.tolist()))

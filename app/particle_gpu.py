@@ -151,18 +151,21 @@ def pic_buffers(cfg):
     vol,s = cfg['volume'],cfg.get('series') or {}
     n = vol['nz']*cfg['side']**2
     leaves = angular_limit(vol['spatial'],n)
-    import neutral_gas
+    import neutral_gas,multifluid
     pairs = leaves*s.get('ppc',8)*(s.get('pic_slots',8) if s.get('mcc') and neutral_gas.births(s) else 1)
     depth = vol['spatial']['angular'].get('depth',1)
-    topology = dict(amr_ids=8*n*8**depth,amr_next=8*n*8**depth,amr_cells=40*leaves)
+    topology = dict(amr_csr=8*(1+26*leaves),amr_ids=8*n*8**depth,amr_next=8*n*8**depth,amr_cells=40*leaves)
     if not s.get('pic'):
         return topology
+    if s.get('gas_lines') or s.get('gas_velocity'):
+        width = 5*len(s['neutral_gases'])+len(multifluid.layout(s)[0])
+        topology.update(fluid_in=8*(5+leaves*width),fluid_out=8*leaves*width)
     if s.get('face_ampere'):
         topology["pic_live"] = leaves*18*8
         topology['pic_normal'] = leaves*6*(120 if s.get('pml') else 88)
         if s.get('pml'):
             topology['pic_sigma'] = leaves*24
-    return dict(**topology,pic_pairs=pairs*128,pic_rows=leaves*256,pic_args=(92+(pairs if s.get("neutral_gases") else 0))*8,pic_bath=128*leaves,
+    return dict(**topology,pic_pairs=pairs*128,pic_rows=leaves*256,pic_args=(92+(pairs if s.get("neutral_gases") else 0))*8,pic_bath=8*multifluid.stride(s)*leaves,
                 pic_xs=neutral_gas.parameters(s)[0].nbytes,
                 pic_bins=8*(leaves+pairs),pic_stats=33*8*leaves,pic_flux=6*leaves*8,
                 pic_grid=8*(11+6*leaves+n*8**depth+4*12*leaves))

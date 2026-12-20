@@ -73,6 +73,10 @@ class Kinetic:
         if self.mobile:
             v = np.random.default_rng(self.seed).normal(size=(self.n//2,3))*np.sqrt(k*s.get('ion_K',300.)/self.mi[::2,None][:self.n//2])
             a[::2,11:14],a[1::2,11:14] = v,-v
+        import multifluid
+        self.stride = multifluid.stride(s)
+        self.fluids = multifluid.Fluids(self) if self.stride>16 else None
+        self.edges = self.fluids.edges if self.fluids else []
         self.total = init.w.sum()
         self.rebin(g)
 
@@ -80,16 +84,12 @@ class Kinetic:
         self.grid = g
         if self.links is not g.links:
             self.links = g.links
-            self.bath = np.zeros((g.n,16))
+            self.bath = np.zeros((g.n,self.stride))
             self.release = np.zeros(g.n)
             self.wall = np.zeros(g.n)
             self.pending_current = None
             self._current = np.zeros(len(g.a))
-            self.lookup = {}
-            for f,(i,j,d,s) in enumerate(zip(g.a,g.b,g.axis,g.sign)):
-                self.lookup[i,j,d,s] = (f,1)
-                if j>=0:
-                    self.lookup[j,i,d,-1] = (f,-1)
+            self.lookup = None
         if self.gpu is not None:
             from kinetic_gpu import refresh
             refresh(self)
@@ -189,6 +189,12 @@ class Kinetic:
             neutral_gas.heavy(self,idx,h,u)
 
     def push(self,g,E,B,h,bias=None):
+        if self.lookup is None:
+            self.lookup = {}
+            for f,(i,j,d,s) in enumerate(zip(g.a,g.b,g.axis,g.sign)):
+                self.lookup[i,j,d,s] = (f,1)
+                if j>=0:
+                    self.lookup[j,i,d,-1] = (f,-1)
         a = self.data
         if self.local or self.s.get('coulomb'):
             from pic_pairs import match

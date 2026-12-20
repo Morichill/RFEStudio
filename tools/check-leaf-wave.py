@@ -72,21 +72,25 @@ def coupled(adapter,kinetic=False):
         cfg['series'].update(ions=True,mcc=True,ion_K=500.,ion_u=40.,neutral_m3=1.e26,
             elastic_m2=3.e-20,cx_m2=1.e-15,impact_m2=2.e-20,alpha_m3s=1.e-10,threshold_eV=5.,
             pic_K=2.e5,seed_ne=1.e23,gauss_steps=3,field_amr=True)
-    if kinetic in (2,3,4,5):
+    if kinetic in (2,3,4,5,6):
         import lxcat
         example = Path(__file__).resolve().parents[1]/'examples/pic-synthetic-lxcat.txt'
         blocks = lxcat.preview(dict(name=example.name,text=example.read_text()))['rows']
         cfg['series'].update(lxcat=dict(zip(lxcat.CHANNELS,blocks)),z_max=4,coulomb=True,
                              pic_heat=True,local_pairs=True,ln_lambda=5.)
-    if kinetic in (3,4,5):
+    if kinetic in (3,4,5,6):
         cfg['series'].update(species=[['A',4.,3.,1,3.,1.e-14,4.,0.,6.,0.],['B',40.,1.,2]],opal_eV=8.,
                              excited_fraction=.4,g_ratio=.5,dense_pairs=True,face_ampere=True,pml=0,gauss_steps=0,
                              seed_ne=1.e20,energy_projection=True)
-    if kinetic in (4,5):
+    if kinetic in (4,5,6):
         cfg['series'].update(pml=1,closed_energy=True,neutral_gases=[
             [5.e25,0.,0.,5.,1.e-16,4.e-16,2.e-16,.005,.4,.5,600.,2.e-19,1.e-20,.05],
             [6.e25,2.e-20,2.e-20,6.,1.e-16,3.e-16,4.e-16,.008,.1,.7]],
             neutral_tables=[dict(zip(lxcat.CHANNELS[:3],blocks)),{}])
+    if kinetic==6:
+        cfg['series'].update(gas_velocity=[[300.,0.,0.],[-100.,0.,20.]],
+            gas_lines=[[1,0,8000,1,3,1.e8,200],[1,0,12000,1,5,2.e8,250],
+                       [2,0,10000,1,3,1.e8,210],[2,10000,15000,3,5,1.e8,400]])
     if kinetic==5:
         opt['laser']['power'] = 12.
         cfg['volume']['spatial']['angular'].update(upsilon=[.05],transitions=[[0.,20164.,1,3,1.e8,0,.04]])
@@ -100,26 +104,36 @@ def coupled(adapter,kinetic=False):
             t = perf_counter()
             record = processing.solve(spec,opt,ignore)['series']['records'][0]
             m = record['maxwell']
-            if kinetic in (4,5):
+            if kinetic in (4,5,6):
                 print('Global',record['global_energy']['relative'],'CR',m['cr_counts'],m['cr_transfer_J'],'gas',record['out_gas_pg'],'mechanics',record['mechanics'])
                 assert record['global_energy']['strict'] and record['global_energy']['relative']<1e-7
             print(device,'seconds',perf_counter()-t,'particles',m['pic_count'],'continuity',m['continuity'],'events',m['events'],'Gauss',m['gauss_before'],m['gauss_after'])
-            if kinetic in (2,3,4,5):
+            if kinetic in (2,3,4,5,6):
                 print('Z populations',m['charge_states'],'pair events',m['pair_events'],'surface J',m['pic_target_J'])
-            if kinetic in (3,4,5):
+            if kinetic in (3,4,5,6):
                 print(m['species'],m['balance'])
-                if kinetic in (4,5):
+                if kinetic in (4,5,6):
                     print('Neutrals',m['neutral_events'],'PML',m['pml_J'])
                     assert all(m['neutral_events'][i]>0 for i in (0,1,4,5,8,9))
                 assert m['balance']['relative']<1.e-8 and m['gauss_after']<1.e-9
                 assert m['pair_events'][4]>0
-                if kinetic==5:
+                if kinetic==6:
+                    print('Transitions',m['neutrals']['events'])
+                    assert all(sum(a[:2])>0 for a in m['neutrals']['events'])
+                    assert record['global_energy']['relative']<1.e-7
+                elif kinetic==5:
                     assert m['cr_counts'][0]>0 and m['cr_transfer_J']>0 and record['out_gas_pg']>0
                 else:
                     assert m['balance']['superelastic']
                 assert abs(m['balance']['physical_J'])<1.e-9*m['balance']['initial_kinetic_J']
             pair.append(m)
-        if kinetic in (3,4,5):
+        if kinetic==6:
+            a,b = (x['neutrals'] for x in pair)
+            np.testing.assert_allclose(a['events'],b['events'],rtol=1.e-8)
+            for x,y in zip(a['components'],b['components']):
+                for key in ('fields','populations'):
+                    np.testing.assert_allclose(x[key],y[key],rtol=1.e-8,atol=1.e-9)
+        if kinetic in (3,4,5,6):
             np.testing.assert_allclose([x[1:] for x in pair[0]['species']],[x[1:] for x in pair[1]['species']])
             for key in pair[0]['balance']:
                 if key not in ('relative','residual_J'):
@@ -137,7 +151,7 @@ def adaptive(adapter):
     from tests.test_volume_plume import gas
     from particle_gpu import GPU
     cap = 125*8**3*8
-    card = GPU(adapter,125,True,True,True,dict(amr_ids=cap,amr_next=cap,amr_cells=8192*40))
+    card = GPU(adapter,125,True,True,True,dict(amr_csr=8*(1+26*8192),amr_ids=cap,amr_next=cap,amr_cells=8192*40))
     try:
         for depth in (1,2,3):
             rng = np.random.default_rng(2443)
@@ -235,3 +249,4 @@ if __name__=='__main__':
         coupled(adapter,3)
         coupled(adapter,4)
         coupled(adapter,5)
+        coupled(adapter,6)

@@ -88,7 +88,10 @@ def estimate(kind,d,nbytes=0):
                             leaves = angular_limit(spatial, voxels)
                             series = controls.get('series',{})
                             if series.get('leaf_wave'):
-                                import neutral_gas
+                                import neutral_gas,multifluid
+                                if series.get("gas_lines") or series.get("gas_velocity"):
+                                    disk += leaves*series["shots"]*512*len(series["neutral_gases"])
+                                    ram += leaves*(256*multifluid.stride(series)+2048*series["shots"]*len(series["neutral_gases"]))
                                 points = sum(len(row['data']) for table in series.get('neutral_tables',[])
                                              for row in table.values())
                                 ram += points*320+leaves*512

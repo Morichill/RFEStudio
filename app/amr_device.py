@@ -8,7 +8,7 @@ import numpy as np
 from particle_gpu import P,I
 from kinetic_gpu import launch
 
-NAMES = ('amr_rays','amr_absorb','amr_small_sort','amr_graph','amr_metric','amr_clear','amr_norm','amr_wave','amr_score','amr_sort','amr_mark','amr_offsets',
+NAMES = ('amr_lift','amr_relax','amr_defect','amr_fluid','amr_species','amr_divergence','amr_summary','amr_snapshot','amr_rays','amr_absorb','amr_small_sort','amr_graph','amr_metric','amr_clear','amr_norm','amr_wave','amr_score','amr_sort','amr_mark','amr_offsets',
          'amr_paint','amr_links','amr_move')
 KERNELS = r"""
 __kernel void amr_clear(__global double *v){v[get_global_id(0)]=0.;}
@@ -49,6 +49,20 @@ __kernel void amr_wave(__global const double *v,__global double *a,__global cons
         }
     }
     a[3+i]=score;
+}
+__kernel void amr_species(__global const double *q,__global const double *csr,
+        __global const int *faces,__global double *out,int n,int count){
+    int i=get_global_id(0);
+    double best=out[3+i];
+    for(int t=(int)csr[i];t<(int)csr[i+1];t++){
+        int f=(int)csr[2*n+1+2*t],a=faces[4*f],b=faces[4*f+1];
+        if(b<0)continue;
+        for(int j=0;j<count;j++){
+            double x=q[count*a+j],y=q[count*b+j];
+            best=fmax(best,fabs(x-y)/fmax(x,y));
+        }
+    }
+    out[3+i]=best;
 }
 __kernel void amr_score(__global const double *v,__global const double *a,__global const double *ids,
         __global const double *box,__global double2 *order,int nx,int ny,int nz,
@@ -98,9 +112,9 @@ inline int amr_key(int3 p,int w,int3 n,int f,int stride){
 }
 // Only the budget commit is ordered. At depth <=3 a trial visits at most 1+7+49 nodes.
 __kernel void amr_mark(__global const double2 *order,__global double *flags,
-        __global int *marks,int nx,int ny,int nz,int f,int stride,int limit,int count){
+        __global int *marks,__global const double *ids,__global const double *box,int nx,int ny,int nz,int f,int stride,int limit,int count){
     int3 n=(int3)(nx,ny,nz);
-    int used=0;
+    int used=0,changed=0;
     for(int i=0;i<count&&used<limit&&order[i].x>=0.;i++){
         int3 origin=2*amr_pos((int)(-order[i].y),n/2);
         for(int w=2;w<=f;w*=2){
@@ -127,13 +141,16 @@ __kernel void amr_mark(__global const double2 *order,__global double *flags,
             if(used+len<=limit){
                 for(int j=0;j<len;j++){
                     flags[keys[j]]=1.;
-                    vstore4(nodes[j],used++,marks+1);
+                    int4 node=nodes[j];
+                    if(box[5*(int)ids[amr_at(node.xyz,n)]+3]>=node.w)changed=1;
+                    used++;
                 }
                 break;
             }
         }
     }
     marks[0]=used;
+    marks[1]=changed;
 }
 __kernel void amr_offsets(__global double *flags,int roots,int stride){
     int offset=0;
@@ -213,6 +230,100 @@ __kernel void amr_metric(__global const double *box,__global const double *ids,
     G[10+5*n+i]=ids[i];
 }
 
+// Matrix-free Gauss projection after changing the tree. Ground outside the mesh.
+__kernel void amr_relax(__global const double *csr,__global const int *faces,
+        __global double *data,__global const double *x,__global double *y,int n,int m,int first){
+    int i=get_global_id(0);
+    double rhs=data[i],diagonal=0.,sum=0.;
+    for(int t=(int)csr[i];t<(int)csr[i+1];t++){
+        int pos=2*n+1+2*t,f=(int)csr[pos];
+        int a=faces[4*f],b=faces[4*f+1],j=a==i?b:a;
+        double value=csr[pos+1],weight=fabs(value)/data[n+f];
+        if(first)rhs-=value*data[n+m+f];
+        diagonal+=weight;
+        if(!first&&j>=0)sum+=weight*x[j];
+    }
+    if(first)data[i]=rhs;
+    y[i]=(rhs+sum)/diagonal;
+    data[n+2*m+i]=first?rhs:rhs+sum-x[i]*diagonal;
+}
+__kernel void amr_defect(__global double *data,int n,int m){
+    double a=0.,b=0.;
+    for(int i=0;i<n;i++){
+        double x=data[i],y=data[n+2*m+i];
+        a+=x*x;b+=y*y;
+    }
+    data[2*n+2*m]=b/fmax(a,1.e-280);
+}
+__kernel void amr_lift(__global const int *faces,__global double *data,__global const double *x,int n,int m){
+    int f=get_global_id(0),a=faces[4*f],b=faces[4*f+1];
+    data[n+m+f]+=((b<0?0.:x[b])-x[a])/data[n+f];
+}
+// Snapshot for CPU consumers. Neither map, trial flags nor incidence rows cross here.
+__kernel void amr_snapshot(__global const double *box,__global const double *links,
+        __global int *dst,int n){
+    int i=get_global_id(0);
+    if(!i)dst[0]=(int)links[0];
+    if(i<n)for(int j=0;j<5;j++)dst[1+5*i+j]=(int)box[5*i+j];
+    if(i<links[0]){
+        __global const double *f=links+1+5*i;
+        int at=1+5*n+6*i;
+        for(int j=0;j<4;j++)dst[at+j]=(int)f[j];
+        vstore2(as_int2(f[4]),0,dst+at+4);
+    }
+}
+// One thread per fluid and leaf, outward normal chosen from signed CSR area.
+inline double gas_p(__global const double *x){
+    double3 m=vload3(0,x+1);
+    return (2./3.)*(x[4]-.5*dot(m,m)/x[0]);
+}
+__kernel void amr_fluid(__global const double *src,__global double *dst,
+        __global const double *csr,__global const int *faces,__global const double *G,
+        int n,int width,int count,double dt){
+    int tid=get_global_id(0),i=tid/count,j=tid%count;
+    int off=(int)src[j],end=(int)src[j+1];
+    __global const double *q=src+count+1;
+    __global const double *x=q+i*width;
+    __global double *y=dst+i*width;
+    double p=gas_p(x+off),sound=sqrt((5./3.)*p/x[off]);
+    for(int k=off;k<end;k++)y[k]=0.;
+    for(int t=(int)csr[i];t<(int)csr[i+1];t++){
+        int pos=2*n+1+2*t,f=(int)csr[pos],a=faces[4*f],b=faces[4*f+1],d=faces[4*f+2];
+        double area=fabs(csr[pos+1]),s=i==a?faces[4*f+3]:-1.;
+        double v=s*x[off+d+1]/x[off],speed=fabs(v)+sound;
+        if(b<0){
+            y[off+d+1]-=s*area*(p+x[off]*v*(v+speed));
+            continue;
+        }
+        __global const double *z=q+(i==a?b:a)*width;
+        double r=gas_p(z+off),u=s*z[off+d+1]/z[off];
+        speed=fmax(speed,fabs(u)+sqrt((5./3.)*r/z[off]));
+        for(int k=off;k<end;k++)y[k]-=.5*area*((v+speed)*x[k]+(u-speed)*z[k]);
+        y[off+d+1]-=.5*area*s*(p+r);
+        y[off+4]-=.5*area*(v*p+u*r);
+    }
+    for(int k=off;k<end;k++)y[k]=x[k]+dt*y[k]/G[14+5*i];
+}
+__kernel void amr_divergence(__global const double *csr,__global const double *flux,
+        __global double *delta,int n,int width){
+    int t=get_global_id(0),i=t/width;
+    double sum=0.;
+    for(int j=(int)csr[i];j<(int)csr[i+1];j++){
+        int pos=2*n+1+2*j;
+        sum+=csr[pos+1]*flux[(int)csr[pos]*width+t%width];
+    }
+    delta[t]=sum;
+}
+__kernel void amr_summary(__global const double *csr,__global const double *flux,
+        __global const int *faces,__global double *delta,int n,int width){
+    int k=get_global_id(0);
+    double sum=0.;
+    for(int j=0;j<(int)csr[n];j++){
+        int pos=2*n+1+2*j,f=(int)csr[pos];
+        if(faces[4*f+1]<0)sum-=csr[pos+1]*flux[f*width+k];
+    }
+    delta[n*width+k]=sum;
+}
 __kernel void amr_rays(__global const double *x,__global const double *ids,
     __global double *out,int rays,int nz){
     int i=get_global_id(0);
@@ -371,6 +482,10 @@ def select(g,gas,wave):
     c.upload(v,data,'amr_norm')
     launch(c,'amr_norm',3,v,a,I(g.n))
     launch(c,'amr_wave',g.n,v,a,old,cells,*dims,d(g.threshold),d(debye))
+    fluids = getattr(getattr(getattr(getattr(gas,'cloud',None),'maxwell',None),'pic',None),'fluids',None)
+    if fluids:
+        c.upload(order,np.column_stack([q[:,0] for q in fluids.q]),'amr_species')
+        launch(c,'amr_species',g.n,order,P(c.static['amr_csr']),P(c.static['subfaces']),a,I(g.n),I(len(fluids.q)))
     n = g.ids.size//8
     size = 1<<(n-1).bit_length()
     launch(c,'amr_score',size,v,a,old,cells,order,*dims,I(getattr(g,'stable',False)),I(f),d(g.threshold))
@@ -380,17 +495,37 @@ def select(g,gas,wave):
         for j in reversed(range(level)):
             launch(c,'amr_sort',size,order,I(1<<level),I(1<<j))
     stride = 1+(f**3-1)//7
-    marks = np.empty(1+4*g.limit,np.int32)
+    marks = np.empty(2,np.int32)
     launch(c,'amr_clear',stride*g.parents,v)
-    launch(c,'amr_mark',1,order,v,a,*dims,I(f),I(stride),I(g.limit),I(n))
+    launch(c,'amr_mark',1,order,v,a,old,cells,*dims,I(f),I(stride),I(g.limit),I(n))
     c.read(a,0,marks,'amr_mark')
     if not 0<=marks[0]<=g.limit:
         raise ArithmeticError('Ошибка бюджета AMR.')
-    chosen = {tuple(map(int,row[::-1])) for row in marks[1:1+4*marks[0]].reshape(-1,4)}
-    if chosen==g.marks:
+    n = g.parents+7*int(marks[0])
+    if n==g.n and not marks[1]:
         return None
-    n = g.parents+7*len(chosen)
-    if 40*n>c.static_sizes['amr_cells']:
+    return assemble(g,c,n)
+
+
+def initial(g,card):
+    from types import SimpleNamespace
+    g.ids = SimpleNamespace(shape=tuple(g.factor*x for x in g.shape),size=g.factor**3*g.parents)
+    stride = 1+(g.factor**3-1)//7
+    launch(card,'amr_clear',stride*g.parents,P(card.scratch[0]))
+    assemble(g,card,g.parents)
+
+
+def assemble(g,c,n):
+    import weakref
+    d,f = ct.c_double,g.factor
+    dims = list(map(I,g.ids.shape[::-1]))
+    cells,old,new = (P(c.static[x]) for x in ('amr_cells','amr_ids','amr_next'))
+    stride = 1+(f**3-1)//7
+    v,a,order = map(P,c.scratch[:3])
+    if (40*n>c.static_sizes['amr_cells'] or (1+26*n)*8>c.static_sizes['amr_csr'] or
+            g.ids.size*8>c.static_sizes['amr_ids'] or g.ids.size*8>c.static_sizes['amr_next'] or
+            (11+54*n+g.ids.size)*8>c.static_sizes.get('pic_grid',c.sizes[0]) or
+            6*n*16>c.static_sizes['subfaces']):
         raise ValueError('Превышен резерв листьев AMR.')
     launch(c,'amr_offsets',1,v,I(g.parents),I(stride))
     launch(c,'expand_tree',g.parents,v,cells,*map(d,(*g.shape[:0:-1],f,stride)))
@@ -399,24 +534,76 @@ def select(g,gas,wave):
     launch(c,'amr_links',1,cells,a,order,I(n),*dims,d(g.area),I(f),*map(d,g.spacing))
     packed = P(c.static.get('pic_grid',c.scratch[0]))
     launch(c,'amr_metric',g.ids.size,cells,new,packed,I(n),*dims,I(f),*map(d,g.spacing))
-    launch(c,'amr_graph',1,order,packed,a,I(n),I(g.ids.size),P(c.static['subfaces']))
-    csr = np.empty(1+26*n)
-    c.read(a,0,csr,'amr_graph')
-    ptr = csr[:n+1].astype(np.int32)
-    pairs = csr[2*n+1:2*n+1+2*ptr[-1]].reshape(-1,2)
-    box,links = np.empty((n,5)),np.empty(1+30*n)
-    c.read(cells,0,box,'amr_paint')
-    c.read(order,0,links,'amr_links')
-    g.marks = chosen
+    graph = P(c.static['amr_csr'])
+    launch(c,'amr_graph',1,order,packed,graph,I(n),I(g.ids.size),P(c.static['subfaces']))
+    launch(c,'amr_snapshot',6*n,cells,order,a,I(n))
+    view = np.empty(1+41*n,np.int32)
+    c.read(a,0,view,'amr_snapshot')
+    box = view[1:1+5*n].reshape(n,5)
+    info = view[1+5*n:1+5*n+6*view[0]].reshape(-1,6)
+    faces = np.column_stack((info[:,:4],info[:,4:].copy().view(np.float64)))
+    g._marks = None
     g.cells,g.parent = box[:,:4].astype(int),box[:,4].astype(int)
     g.ids = LeafIndex(g)
     c.static['amr_ids'],c.static['amr_next'] = c.static['amr_next'],c.static['amr_ids']
     c.amr_owner = weakref.ref(g.ids)
-    from scipy.sparse import csr_matrix
-    faces = links[1:1+5*int(links[0])].reshape(-1,5)
-    incidence = csr_matrix((pairs[:,1].copy(),pairs[:,0].astype(np.int32),ptr),shape=(n,len(faces)))
-    g.finish(None,faces,incidence)
+    g.finish(None,faces,DeviceIncidence(c,n,len(faces),g.ids))
     c.owners['subfaces'] = weakref.ref(g.links)
     if 'pic_grid' in c.static:
         c.owners['pic_grid'] = weakref.ref(g.cells)
     return DeviceMap(g,c,old)
+
+
+class DeviceIncidence:
+    def __init__(self,c,n,m,owner):
+        self.card,self.n,self.m,self.owner = c,n,m,owner
+
+    def snapshot(self):
+        from scipy.sparse import csr_matrix
+        if self.card.amr_owner() is not self.owner:
+            raise RuntimeError('Устаревшая матрица связей AMR.')
+        n = self.n
+        csr = np.empty(1+26*n)
+        self.card.read(self.card.static['amr_csr'],0,csr,'amr_graph')
+        ptr = csr[:n+1].astype(np.int32)
+        pairs = csr[2*n+1:2*n+1+2*ptr[-1]].reshape(-1,2)
+        return csr_matrix((pairs[:,1].copy(),pairs[:,0].astype(np.int32),ptr),shape=(n,self.m))
+
+
+def transport(g,card,density):
+    n,width = density.shape
+    src,flux,dst = map(P,card.scratch[:3])
+    graph,faces = (P(card.static[x]) for x in ('amr_csr','subfaces'))
+    out = np.empty((n+1,width))
+    if any(a>b for a,b in zip((density.nbytes,len(g.a)*width*8,out.nbytes),card.sizes)):
+        raise ValueError('Недостаточно места для потоков AMR.')
+    card.upload(src,np.ascontiguousarray(density),'subfaces')
+    launch(card,'subfaces',len(g.a),src,flux,ct.c_double(n),ct.c_double(width),faces)
+    launch(card,'amr_divergence',n*width,graph,flux,dst,I(n),I(width))
+    launch(card,'amr_summary',width,graph,flux,faces,dst,I(n),I(width))
+    card.read(dst,0,out,'amr_divergence')
+    if not np.isfinite(out).all():
+        raise ArithmeticError('Ошибка суммирования потоков на GPU.')
+    return out[:-1],out[-1]
+
+
+def project(g,rhs,distance,E):
+    card = g._incidence.card
+    n,m = len(rhs),len(E)
+    data,x,y = map(P,card.scratch[:3])
+    graph,faces = (P(card.static[name]) for name in ('amr_csr','subfaces'))
+    if card.amr_owner() is not g.ids or (2*n+2*m+1)*8>card.sizes[0]:
+        raise ValueError('Проверьте поколение сетки и резерв проекции AMR.')
+    card.upload(data,np.r_[rhs,distance,E],'amr_relax')
+    norm = np.empty(1)
+    for step in range(2048):
+        launch(card,'amr_relax',n,graph,faces,data,x,y,I(n),I(m),I(not step))
+        x,y = y,x
+        if step in (0,3,7,15) or (step+1)%32==0:
+            launch(card,'amr_defect',1,data,I(n),I(m))
+            card.read(data,(2*n+2*m)*8,norm,'amr_defect')
+            if norm[0]<=1.e-20:
+                launch(card,'amr_lift',m,faces,data,x,I(n),I(m))
+                card.read(data,(n+m)*8,E,'amr_lift')
+                return
+    raise ArithmeticError('После изменения AMR проекция Гаусса не сошлась.')

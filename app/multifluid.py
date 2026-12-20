@@ -1,0 +1,254 @@
+"""Finite-volume neutral Euler fluids with advected bound states. SI internally."""
+import numpy as np
+from scipy.constants import k, h, c, physical_constants
+
+# sigma = coefficient / (statistical weight * kinetic energy in joules)
+OMEGA_UNIT = np.pi*physical_constants['Bohr radius'][0]**2*physical_constants['Rydberg constant times hc in J'][0]
+
+
+def validate(s):
+    lines = s.get('gas_lines',[])
+    drift = s.get('gas_velocity',[])
+    if not isinstance(lines,list) or not isinstance(drift,list):
+        raise ValueError('Ожидаются таблицы переходов и скоростей.')
+    if not lines and not drift:
+        return
+    gases = s.get('neutral_gases',[])
+    if not gases or s.get('cr_transition') or not s.get('pic_heat') or not s.get('mcc'):
+        raise ValueError('Для отдельных газов задайте смесь PIC-MCC, теплообмен и ноль в поле одиночного перехода CR.')
+    def valid(row,n):
+        return isinstance(row,list) and len(row)==n and all(type(x) in (int,float) and np.isfinite(x) for x in row)
+    if not isinstance(drift,list) or drift and (len(drift)!=len(gases) or
+            any(not valid(v,3) or max(map(abs,v))>1.e6 for v in drift)):
+        raise ValueError('Для каждого газа нужны три компоненты скорости до 10⁶ м/с.')
+    if not isinstance(lines,list) or len(lines)>256 or any(row[0]<=0 for row in gases):
+        raise ValueError('Нужны положительные концентрации и до 256 переходов.')
+    seen,weights = set(),{}
+    for row in lines:
+        if not valid(row,7):
+            raise ValueError('Формат перехода газа — номер, два уровня, два веса, A, Ω.')
+        j,l,u,a,b,A,omega = row
+        if not (j==int(j) and 1<=j<=len(gases) and 0<=l<u<=1.e9 and
+                int(a)==a and int(b)==b and 1<=min(a,b)<=max(a,b)<=1.e6 and 0<=A<=1.e18 and 0<=omega<=1.e8):
+            raise ValueError('Проверьте номер газа, уровни, веса и коэффициенты CR.')
+        if (j,l,u) in seen or weights.setdefault((j,l),a)!=a or weights.setdefault((j,u),b)!=b:
+            raise ValueError('Повтор перехода или разные веса одного уровня.')
+        seen.add((j,l,u))
+    if lines and any((j,0) not in weights for j in range(1,len(gases)+1)):
+        raise ValueError('Для каждого газа задайте хотя бы один переход с основного уровня 0.')
+    connected = {(j,0) for j,_ in weights}
+    for j,l,u in sorted(seen):
+        if (j,l) not in connected:
+            raise ValueError('Все уровни должны быть связаны с основным состоянием.')
+        connected.add((j,u))
+
+
+def layout(s):
+    # All edges of one species share a unique population per energy.
+    levels = sorted({(int(j)-1,x) for j,l,u,*_ in s.get('gas_lines',[]) for x in (l,u)})
+    idx = {x:i for i,x in enumerate(levels)}
+    edges = []
+    for j,l,u,a,b,A,omega in s.get('gas_lines',[]):
+        j = int(j)-1
+        edges.append((j,idx[j,l],idx[j,u],100*h*c*(u-l),OMEGA_UNIT*omega/a,OMEGA_UNIT*omega/b,A))
+    return levels,edges
+
+
+def stride(s):
+    levels,edges = layout(s)
+    return 16 if not (edges or s.get('gas_velocity')) else 20+2*(len(levels)+len(edges))
+
+
+def primitive(q):
+    v = q[:,1:4]/q[:,:1]
+    p = (2./3.)*(q[:,4]-.5*np.sum(v*q[:,1:4],axis=1))
+    if np.any(p<=0) or np.any(q[:,0]<=0) or not np.isfinite(q).all():
+        raise ArithmeticError('Нарушена положительность отдельного газа. Сократите шаг.')
+    return v,p,np.sqrt((5./3.)*p/q[:,0])
+
+
+def flux(g,q,v,p,sound):
+    # Local Lax-Friedrichs with specular ghost states on all outer faces.
+    a,b,d = g.a,g.b,g.axis
+    b = np.where(g.open,a,b)
+    va = g.sign*v[a,d]
+    vb = np.where(g.open,-va,g.sign*v[b,d])
+    speed = np.maximum(abs(va)+sound[a],abs(vb)+sound[b])
+    F = .5*((va+speed)[:,None]*q[a]+(vb-speed)[:,None]*q[b])
+    rows = np.arange(len(d))
+    F[rows,1+d] += .5*g.sign*(p[a]+p[b])
+    F[:,4] += .5*(va*p[a]+vb*p[b])
+    wall = np.flatnonzero(g.open)
+    F[wall] = 0.
+    F[wall,1+d[wall]] = g.sign[wall]*(p[a[wall]]+q[a[wall],0]*va[wall]*(va[wall]+speed[wall]))
+    return g.incidence@F/g.volume[:,None]
+
+
+class Fluids:
+    def __init__(self,p):
+        self.p = p
+        self.levels,self.edges = layout(p.s)
+        self.indices = [np.array([i for i,(g,_) in enumerate(self.levels) if g==j],int)
+                        for j in range(len(p.targets))]
+        self.energy = np.array([x*100*h*c for _,x in self.levels])
+        self.q = []
+        g = p.grid
+        drifts = p.s.get('gas_velocity') or [[0.,0.,0.]]*len(p.targets)
+        for j,row in enumerate(p.s['neutral_gases']):
+            n,T = row[0],row[10] if len(row)>10 else 300.
+            v = np.array(drifts[j])
+            q = np.zeros((g.n,5+len(self.indices[j])))
+            q[:,0] = n*p.masses[j]
+            q[:,1:4] = q[:,:1]*v
+            q[:,4] = 1.5*n*k*T+.5*q[:,0]*(v@v)
+            if self.edges:
+                q[:,5],q[:,6] = n*(1-row[8]),n*row[8]
+            self.q.append(q)
+        self.restart()
+
+    def totals(self):
+        V = self.p.grid.volume
+        return np.array([sum(V@q[:,4] for q in self.q),
+                         sum(V@(q[:,5:]@self.energy[ids]) for q,ids in zip(self.q,self.indices))])
+
+    def restart(self):
+        self.start = self.totals()
+        self.events = np.zeros((len(self.edges),3))
+        self.radiation = self.unresolved = 0.
+        self.steps = 0
+
+    def remap(self,move):
+        fields = move(np.column_stack(self.q))
+        self.q = np.split(fields,np.cumsum([x.shape[1] for x in self.q])[:-1],axis=1)
+
+    def exchange(self,dt):
+        # Local Maxwellian closure. Each pair conserves momentum and total energy.
+        rows = self.p.s['neutral_gases']
+        for i,x in enumerate(self.q):
+            for j,y in enumerate(self.q[:i]):
+                if min(len(rows[i]),len(rows[j]))<14:
+                    continue
+                sigma,inelastic = np.sqrt(np.array(rows[i][11:13])*rows[j][11:13])
+                if not (sigma or inelastic):
+                    continue
+                a,b = self.p.masses[[i,j]]
+                r,s = x[:,0],y[:,0]
+                u,P,_ = primitive(x)
+                v,Q,_ = primitive(y)
+                mu = a*b/(a+b)
+                drift = ((u-v)**2).sum(axis=1)
+                theta = mu*(P/r+Q/s+drift/3)
+                encounters = dt*(r/a)*(s/b)*np.sqrt(8*theta/(np.pi*mu))
+                rate = encounters*sigma*mu*(1/r+1/s)
+                decay = -np.expm1(-rate)
+                impulse = (v-u)*(decay/(1/r+1/s))[:,None]
+                x[:,1:4] += impulse
+                y[:,1:4] -= impulse
+                dissipated = .5*drift*decay*(2-decay)/(1/r+1/s)
+                cx,cy = 1.5*k*r/a,1.5*k*s/b
+                transfer = (1.5*P/cx-1.5*Q/cy)*(-np.expm1(-encounters*sigma*4*k*mu/(a+b)*(1/cx+1/cy)))/(1/cx+1/cy)
+                ex = 1.5*P-transfer+dissipated*b/(a+b)
+                ey = 1.5*Q+transfer+dissipated*a/(a+b)
+                if inelastic:
+                    from scipy.constants import e
+                    gap = .5*(rows[i][13]+rows[j][13])*e
+                    t = gap/theta
+                    loss = encounters*inelastic*gap*(1+t)*np.exp(-t)
+                    if np.any(loss>=np.minimum(ex*(a+b)/b,ey*(a+b)/a)):
+                        raise ArithmeticError('Уменьшите шаг неупругого обмена нейтралов.')
+                    self.unresolved += self.p.grid.volume@loss
+                    ex -= loss*b/(a+b)
+                    ey -= loss*a/(a+b)
+                x[:,4] = ex+.5*(x[:,1:4]**2).sum(axis=1)/r
+                y[:,4] = ey+.5*(y[:,1:4]**2).sum(axis=1)/s
+
+    def gpu_step(self,card,dt):
+        from kinetic_gpu import launch
+        from particle_gpu import P,I
+        import ctypes as ct
+        g = self.p.grid
+        offsets = np.cumsum([0]+[q.shape[1] for q in self.q])
+        fields = np.column_stack(self.q)
+        data = np.r_[offsets,fields.ravel()]
+        if (data.nbytes>card.static_sizes['fluid_in'] or fields.nbytes>card.static_sizes['fluid_out']
+                or card.amr_owner() is not g.ids):
+            raise ValueError('Проверьте резерв и сетку отдельных газов на GPU.')
+        src,dst,csr,faces,grid = (P(card.static[x]) for x in ('fluid_in','fluid_out','amr_csr','subfaces','pic_grid'))
+        card.upload(src,data,'amr_fluid')
+        launch(card,'amr_fluid',g.n*len(self.q),src,dst,csr,faces,grid,I(g.n),I(fields.shape[1]),I(len(self.q)),ct.c_double(dt))
+        card.read(dst,0,fields,'amr_fluid')
+        self.q = np.split(fields,offsets[1:-1],axis=1)
+
+    def advance(self,dt,progress,card=None):
+        g = self.p.grid
+        time = dt
+        for step in range(65536):
+            if step%16==0 and progress:
+                progress()
+            state = [primitive(q) for q in self.q]
+            rate = max(np.max(np.sum((abs(v)+a[:,None])/np.asarray(g.width).T,axis=1))
+                       for v,_,a in state)
+            tau = min(time,.42/rate)
+            if card:
+                self.gpu_step(card,tau)
+            else:
+                for q,values in zip(self.q,state):
+                    q += tau*flux(g,q,*values)
+            self.exchange(tau)
+            self.steps += 1
+            time -= tau
+            if time<=0:
+                break
+        else:
+            raise ValueError('Слишком много подшагов нейтралов. Сократите шаг газа.')
+        # Frozen upper states, competing spontaneous branches with a common lifetime.
+        b = self.p.bath
+        N = len(self.levels)
+        for j,(q,ids) in enumerate(zip(self.q,self.indices)):
+            primitive(q)
+            b[:,16+j] = q[:,0]/self.p.masses[j]
+            b[:,20+ids] = q[:,5:]*g.volume[:,None]
+        total = np.zeros(N)
+        for _,_,u,_,_,_,A in self.edges:
+            total[u] += A
+        change = np.zeros((g.n,N))
+        for i,(_,l,u,gap,_,_,A) in enumerate(self.edges):
+            if A:
+                number = b[:,20+u]*(-np.expm1(-total[u]*dt))*(A/total[u])
+                change[:,l] += number
+                change[:,u] -= number
+                self.events[i,2] += number.sum()
+                self.radiation += number.sum()*gap
+        b[:,20:20+N] += change
+        np.maximum(b[:,20:20+N],0.,out=b[:,20:20+N])
+
+    def finish(self,w):
+        N = len(self.levels)
+        b = self.p.bath
+        for i,(_,l,u,gap,*_) in enumerate(self.edges):
+            start = 20+2*N+2*i
+            counts = b[:,start:start+2]
+            diff = counts[:,0]-counts[:,1]
+            b[:,20+l] -= diff
+            b[:,20+u] += diff
+            self.events[i,:2] += counts.sum(axis=0)
+            w.cr_counts += counts.sum(axis=0)
+            w.cr_J += diff.sum()*gap
+        for q,ids in zip(self.q,self.indices):
+            q[:,5:] = np.maximum(0.,b[:,20+ids])/self.p.grid.volume[:,None]
+
+    def budget(self):
+        thermal,internal = self.totals()-self.start
+        return dict(thermal_change_J=thermal,internal_J=internal+self.unresolved,
+                    unresolved_J=self.unresolved,radiation_J=self.radiation)
+
+    def summary(self):
+        g = self.p.grid
+        components = []
+        for j,(q,ids) in enumerate(zip(self.q,self.indices)):
+            v,p,_ = primitive(q)
+            n = q[:,0]/self.p.masses[j]
+            components.append(dict(gas=j+1,atoms=g.volume@n,mass_kg=g.volume@q[:,0],
+                levels_cm=[self.levels[i][1] for i in ids],populations=(g.volume@q[:,5:]).tolist(),
+                fields=np.column_stack((n,v,p/(n*k),p)).tolist()))
+        return dict(self.budget(),components=components,events=self.events.tolist(),steps=self.steps)

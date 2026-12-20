@@ -24,7 +24,9 @@ def combined(pulse,material,w,strict):
         from mixture import audit
         b = audit(w)
         if w.neutral_state:
-            state = w.neutral_state.summary()
+            state = getattr(w.neutral_state,'budget',w.neutral_state.summary)()
+            if 'radiation_J' in state:
+                terms['bath_radiation'] = state['radiation_J']
             terms.update(bath_thermal=state['thermal_change_J'],bath_excitation=state['internal_J'])
         terms.pop('maxwell_heat_input',None)
         terms.pop('pic_surface_input',None)

@@ -353,7 +353,7 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
                 from octree import Octree
                 from angular import AngularSpectrum
                 gas.local = True
-                gas.grid = Octree(gas.shape, gas.spacing, opts['angular'], opts['interval'])
+                gas.grid = Octree(gas.shape, gas.spacing, opts['angular'], opts['interval'],gpu)
                 if 'upsilon' in opts['angular']:
                     from excitation import Excitation
                     gas.cr = Excitation(opts['angular'], gas.grid.n)
@@ -640,7 +640,9 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
         if gas.cloud is not None:
             budget['condensate'] = gas.cloud.energy
             if gas.cloud.maxwell is not None:
-                budget['maxwell_heat_input'] = -gas.cloud.maxwell.heat-getattr(gas.cloud.maxwell,'cr_J',0.)
+                budget['maxwell_heat_input'] = -gas.cloud.maxwell.heat
+                if not getattr(getattr(gas.cloud.maxwell,'pic',None),'fluids',None):
+                    budget['maxwell_heat_input'] -= getattr(gas.cloud.maxwell,'cr_J',0.)
                 if getattr(gas.cloud.maxwell,'target_J',0.):
                     budget['pic_surface_input'] = -gas.cloud.maxwell.target_J
     if film is not None:

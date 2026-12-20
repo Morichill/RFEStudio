@@ -10,6 +10,10 @@ def validate(s,cfg):
     line = s.get('cr_transition',0)
     if type(line)!=int or line<0 or not isinstance(rows,list) or not isinstance(tables,list):
         raise ValueError('Проверьте нейтральную смесь и номер перехода.')
+    if not all(isinstance(s.get(key,[]),list) for key in ('gas_velocity','gas_lines')):
+        raise ValueError('Проверьте формат таблиц нейтралов.')
+    if not rows and (s.get('gas_velocity') or s.get('gas_lines')):
+        raise ValueError('Сначала задайте состав нейтралов.')
     if not rows and not tables and not line:
         return
     if not s.get('mcc') or len(rows)!=len(s.get('species') or [0]) or not rows or len(tables)>len(rows):
@@ -20,6 +24,8 @@ def validate(s,cfg):
         if not isinstance(row,list) or len(row) not in (10,14) or any(
             type(x) not in (float,int) or not lo<=x<=hi for x,(lo,hi) in zip(row,bounds+[(1.,1.e7),(0.,1.e-14),(0.,1.e-14),(.001,1.e6)])):
             raise ValueError('Проверьте 10 или 14 параметров каждого нейтрального газа.')
+    import multifluid
+    multifluid.validate(s)
     for table in tables:
         lxcat.validate(table)
         if set(table)-{'elastic','excitation','impact'}:
@@ -55,6 +61,9 @@ def parameters(s):
     if not rows:
         params[0] = (0,s.get('neutral_m3',0.),s.get('excited_fraction',0.),s.get('g_ratio',1.),
                      s.get('cx_m2',0.),0.,0.,0.)
+    if s.get('gas_lines'):
+        from multifluid import layout
+        blocks.append(np.array(layout(s)[1]).ravel())
     return np.concatenate(blocks),params[:max(1,len(rows))]
 
 
@@ -71,7 +80,9 @@ def prepare(p,gas):
 
 def finish(w,gas):
     p = w.pic
-    w.channels += p.bath[:,4:].sum(axis=0)
+    w.channels += p.bath[:,4:16].sum(axis=0)
+    if p.fluids:
+        p.fluids.finish(w)
     if p.line:
         cr = gas.cr
         i,j,*_ = cr.edges[p.line-1]
@@ -91,6 +102,8 @@ def sample(p,idx,cell,energy,speed,h,rand,active):
     for j,(offset,n,f,ratio,*_) in enumerate(p.targets):
         xs = p.xs[int(offset):]
         gap = xs[6]*e
+        if p.fluids:
+            n = p.bath[cell,16+j]
         low,high = n*(1-f),n*f
         if p.line and j==0:
             low,high = p.bath[cell,0]/p.grid.volume[cell],p.bath[cell,1]/p.grid.volume[cell]
@@ -99,6 +112,13 @@ def sample(p,idx,cell,energy,speed,h,rand,active):
         down = (high*ratio*lxcat.sigma(xs,1,(energy+gap)/e)*(energy+gap)/np.maximum(energy,1e-60)
                 if f or p.line and not j else 0.)
         up = np.where(energy>gap,low*up,0.)
+        if p.edges:
+            up,down = np.zeros_like(energy),np.zeros_like(energy)
+            for species,l,u,delta,forward,reverse,_ in p.edges:
+                if species==j:
+                    scale = 1./(p.grid.volume[cell]*np.maximum(energy,1.e-60))
+                    up += (energy>delta)*p.bath[cell,20+l]*forward*scale
+                    down += p.bath[cell,20+u]*reverse*scale
         rates.append((ion*n,up,down,el*n,gap,xs[10]*e))
     total = sum(a+b+d+t for a,b,d,t,_,_ in rates)
     hit = active&(rand(1)<-np.expm1(-h*total*speed))
@@ -106,11 +126,13 @@ def sample(p,idx,cell,energy,speed,h,rand,active):
     kind = np.zeros(len(idx),int)
     event = np.zeros(len(idx),int)
     loss = np.zeros_like(energy)
+    ticket = np.zeros_like(energy)
     for j,(ion,up,down,el,gap,I) in enumerate(rates):
         choose = hit&(draw<ion+up+down+el)
         kind[choose] = j
         event[choose] = np.select((draw<ion,draw<ion+up,draw<ion+up+down),(1,2,3),4)[choose]
         loss[choose] = np.where(event[choose]==1,I,gap)
+        ticket[choose] = (draw-ion-np.where(event==3,up,0.))[choose]
         hit &= ~choose
         draw -= ion+up+down+el
     linked = (kind==0)&(event>=2)&(event<=3)&bool(p.line)
@@ -124,6 +146,30 @@ def sample(p,idx,cell,energy,speed,h,rand,active):
         else:
             v[11] += 1
             event[row] = 0
+    if p.edges:
+        linked = (event==2)|(event==3)
+        N = len(p.fluids.levels)
+        for row in np.flatnonzero(linked):
+            v = p.bath[cell[row]]
+            d = event[row]-2
+            amount = p.data[idx[row],15]
+            for i,(j,l,u,delta,forward,reverse,_) in enumerate(p.edges):
+                if j!=kind[row] or (not d and energy[row]<=delta):
+                    continue
+                source = u if d else l
+                scale = 1./(p.grid.volume[cell[row]]*max(energy[row],1.e-60))
+                ticket[row] -= v[20+source]*(reverse if d else forward)*scale
+                if ticket[row]<0:
+                    if v[20+N+source]+amount<=v[20+source]:
+                        v[20+N+source] += amount
+                        v[20+2*N+2*i+d] += amount
+                        loss[row] = delta
+                    else:
+                        v[11] += 1
+                        event[row] = 0
+                    break
+            else:
+                event[row] = 0
     np.add.at(p.bath,(cell[event>0],4+kind[event>0]),1.)
     return kind,event,loss,linked
 
@@ -138,9 +184,11 @@ def heavy(p,ids,h,rand):
     mi = p.mi[ids]
     rates = []
     for j,(_,n,_,_,cx,elastic,inelastic,gap) in enumerate(p.targets):
+        if p.fluids:
+            n = p.bath[cell,16+j]
         mu = mi*p.masses[j]/(mi+p.masses[j])
         rates.append((n*elastic,n*inelastic*(.5*mu*speed**2>gap),gap,mu))
-    charge = sum(row[1]*row[4]*((p.kind[ids]==j) if p.s.get('neutral_gases') else 1.)
+    charge = sum((p.bath[cell,16+j] if p.fluids else row[1])*row[4]*((p.kind[ids]==j) if p.s.get('neutral_gases') else 1.)
                  for j,row in enumerate(p.targets))
     total = charge+sum(el+ine for el,ine,_,_ in rates)
     draw = rand(35)*total
@@ -156,7 +204,7 @@ def heavy(p,ids,h,rand):
     for j,(el,ine,gap,mu) in enumerate(rates):
         use = hit&(draw<el+ine)
         if use.any():
-            loss = gap*(draw[use]>=el)
+            loss = gap*(draw>=el)[use]
             speed2 = np.maximum(0.,speed[use]**2-2*loss/mu[use])
             ma,mb = mi[use,None],p.masses[j]
             a[ids[use],11:14] = (ma*v[use]+mb*axis[use]*np.sqrt(speed2[:,None]))/(ma+mb)
