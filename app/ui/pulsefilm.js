@@ -1,6 +1,7 @@
 import {$,csv,esc,table} from './common.js'
 
 import './stark.js'
+import {ensemble} from './ensemble.js'
 import {lxControls} from './lxcat.js'
 
 const opts=[
@@ -22,6 +23,7 @@ const opts=[
  ['ln_lambda','Кулоновский логарифм',8,1,40],
  ['gauss_steps','Коррекции Гаусса за шаг PIC',0,0,64,1],
  ['pic_slots','Мест на пару с учётом вторичных',8,2,16,1],
+ ['pic_initial_seed','Инициализация электронов PIC · seed',271828,0,2147483647,1],
  ['pic_seed','Начальное число PIC-MCC',271828,0,2147483647,1],
  ['neutral_m3','Нейтралы, м⁻³',1e23,0,1e29],
  ['elastic_m2','Рассеяние e⁻, м²',1e-20,0,1e-14],
@@ -88,6 +90,7 @@ export function seriesInput(cfg,val,check){
  <small>Задайте начальное число узлов ниже предела и включите расширение окон. Память резервируется по верхнему пределу.</small>
  ${check('gas_local_te','Температура электронов по ячейкам · вычесть дрейф PIC',s?.gas_local_te)}
  ${check('gas_tensor','Тензор температуры, анизотропия и погрешность PIC',s?.gas_tensor)}
+ ${check('gas_eedf_cr','Связать ФРЭЭ с населённостями CR вместо случайных переходов PIC',s?.gas_eedf_cr)}
  ${check('gas_rates','Скорости реакций по локальной ФРЭЭ',s?.gas_rates)}
  <small>Включите локальную Tₑ или укажите границы энергий. Для скоростей используются все частицы без усреднения по интервалам. Оценки не добавляют повторных столкновений.</small>
  <label>Все электроны PIC · границы энергий, эВ<input id="ap-gas_eedf" placeholder="0.5 1 5 10 20" value="${esc((s?.gas_eedf||[]).join(' '))}"></label>
@@ -160,7 +163,7 @@ export function readSeries(c,read){
  const s=c.series=Object.fromEntries(opts.map(([key])=>[key,read('film-'+key)]))
  s.continue_plume=$('ap-continue').checked
  s.feedback=$('ap-feedback').checked
- for(const key of ['burst','backheat','recycle','separate','em','gpu_field','coherent','maxwell','leaf_wave','pic','wall_diffusion','ions','mcc','coulomb','local_pairs','pic_heat','gas_feedback','gas_motion','gas_doppler','gas_auto','gas_local','gas_adaptive','gas_local_te','gas_tensor','gas_rates','gas_independent','closed_energy','dense_pairs','face_ampere','energy_projection','field_amr','wall_fitted'])s[key]=$('ap-'+key).checked
+ for(const key of ['burst','backheat','recycle','separate','em','gpu_field','coherent','maxwell','leaf_wave','pic','wall_diffusion','ions','mcc','coulomb','local_pairs','pic_heat','gas_feedback','gas_motion','gas_doppler','gas_auto','gas_local','gas_adaptive','gas_local_te','gas_tensor','gas_rates','gas_eedf_cr','gas_independent','closed_energy','dense_pairs','face_ampere','energy_projection','field_amr','wall_fitted'])s[key]=$('ap-'+key).checked
  const species=$('ap-species').value.trim()
  if(species)s.species=species.split(/\n+/).map(line=>{
   const [name,...v]=line.trim().split(/\s+/)
@@ -219,6 +222,7 @@ export function readSeries(c,read){
  }
  if(s.gas_independent&&!cap)throw Error('Для независимых сеток задайте верхний предел узлов.')
  const eedf=$('ap-gas_eedf').value.trim()
+ if(s.gas_eedf_cr&&(!s.gas_rates||!s.gas_lines?.length))throw Error('Для связи ФРЭЭ с CR включите расчёт скоростей и задайте линии газа.')
  if((s.gas_tensor||s.gas_rates)&&!eedf&&!s.gas_local_te)throw Error('Включите локальную Tₑ или задайте границы ФРЭЭ.')
  if(eedf)s.gas_eedf=eedf.split(/\s+/).map(Number)
  if(eedf||s.gas_local_te)s.gas_sample=Number($('ap-gas_sample').value)
@@ -276,7 +280,7 @@ function tensorMeans(f){
   })
   return w?sum/w:null
  }
- return [...[0,1,2].map(d=>mean(j=>f.tensor_K[j][d])),mean(j=>f.effective[j]>1+1e-9?f.anisotropy[j]:null),mean(j=>f.effective[j]),mean(j=>f.temperature_se_K[j])]
+ return [...[0,1,2].map(d=>mean(j=>f.tensor_K[j][d])),mean(j=>f.effective[j]>1+1e-9?f.anisotropy[j]:null),mean(j=>f.effective[j]),mean(j=>f.temperature_se_K[j]),mean(j=>f.parallel_Pa?.[j]),mean(j=>f.perpendicular_Pa?.[j])]
 }
 
 function lineRows(dist,i){
@@ -320,10 +324,11 @@ export function seriesSummary({series:s}){
   const r=m?.neutrals?.redistribution
   return (r?.line_nodes||[]).map((count,j)=>[i+1,j+1,count,r.line_node_changes[j],r.line_limit_steps[j]])
  }))+
- table(['№','Шаг','Txx, К','Tyy, К','Tzz, К','Анизотропия','Nэфф ср.','SE(T) ср., К'],s.records.flatMap(({maxwell:m},i)=>(m?.neutrals?.electrons?.frames||[]).filter(f=>f.tensor_K).map(f=>{
+ table(['№','Шаг','Txx, К','Tyy, К','Tzz, К','Анизотропия','Nэфф ср.','SE(T) ср., К','P∥ ср., Па','P⊥ ср., Па'],s.records.flatMap(({maxwell:m},i)=>(m?.neutrals?.electrons?.frames||[]).filter(f=>f.tensor_K).map(f=>{
   const v=tensorMeans(f)
   return [i+1,f.step,...v.map(x=>x==null?'—':x.toPrecision(5))]
  })))+
+ (s.records.some(r=>r.maxwell?.neutrals?.eedf_cr)?table(['Окно','ФРЭЭ → CR','Ограничений по энергии'],s.records.map((r,i)=>[i+1,r.maxwell?.neutrals?.eedf_cr?'вкл.':'выкл.',r.maxwell?.neutrals?.cr_limited??0])):'')+
  table(['№','Последний шаг','Канал','Событий/с по объёму'],s.records.flatMap(({maxwell:m},i)=>{
   const f=m?.neutrals?.electrons?.frames?.at(-1)
   return (f?.rates||[]).map(r=>[i+1,f.step,r.channel,r.events_s.toExponential(5)])
@@ -380,7 +385,7 @@ export function seriesSummary({series:s}){
  ${table(['№','Возврат излучения, пДж','Пар слоя, пг','Нагрев газа паром, пДж','Пик своего B, Тл'],
  s.records.map((r,i)=>[i+1,...carry.slice(7,11).map(k=>fmt(r[k]))]))}
  <button id="ap-series-export" type="button">Вся серия CSV</button>
- ${s.records.some(r=>r.maxwell?.neutrals?.electrons?.frames?.[0]?.tensor_K)?'<button id="ap-tensor-export" type="button">Тензор Tₑ CSV</button>':''}
+ ${s.records.some(r=>r.maxwell?.neutrals?.electrons?.frames?.[0]?.tensor_K)?'<button id="ap-tensor-export" type="button">Тензор и давление CSV</button> <button id="ap-group-select" type="button">Сравнить запуски CSV</button><input id="ap-group" type="file" multiple hidden accept=".csv"><span id="ap-group-info" role="status"> Выберите CSV тензора с разными seed электронов и PIC-MCC.</span>':''}
  ${s.records.some(r=>r.maxwell?.neutrals?.electrons?.frames?.[0]?.rates)?'<button id="ap-rate-export" type="button">Реакции ФРЭЭ CSV</button>':''}
  ${s.records.some(r=>r.maxwell?.neutrals?.electrons?.frames)?'<button id="ap-eedf-export" type="button">Электроны AMR CSV</button>':''}
  ${s.records.some(r=>r.maxwell?.neutrals?.photo_hist?.length)?'<button id="ap-photo-export" type="button">Фотоэлектроны CSV</button>':''}
@@ -430,6 +435,8 @@ export function seriesPlots({series:s,cloud:n,wave3d:w}){
    }
    if(electrons?.frames?.[0]?.tensor_K&&electrons.frames.length>1){
     const ts=electrons.frames.map(f=>[f.time_s*1e12,...tensorMeans(f).slice(0,3)])
+    const pressures=electrons.frames.map(f=>[f.time_s*1e12,...tensorMeans(f).slice(6,8)])
+    if(pressures.every(r=>r[1]!=null))list.push(['Давление электронов · окно '+(j+1),'пс',['P∥, Па','P⊥, Па'],'pressure-'+(j+1),['time_ps','P_parallel_Pa','P_perp_Pa'],pressures,[0,1,2]])
     if(ts.every(r=>r[1]!=null))list.push(['Тензор Tₑ · окно '+(j+1),'пс',['Txx, К','Tyy, К','Tzz, К'],'tensor-'+(j+1),['time_ps','Txx_K','Tyy_K','Tzz_K'],ts,[0,1,2,3]])
    }
    if(electrons?.frames?.[0]?.rates&&electrons.frames.length>1){
@@ -503,9 +510,24 @@ export function seriesMaps({series:s,cloud:n}){
  const keys=['window','step','time_s','x_m','y_m','z_m','dx_m','dy_m','dz_m']
  const byFrame=fn=>s.records.flatMap(({maxwell:m},i)=>(m?.neutrals?.electrons?.frames||[]).flatMap(f=>
   f.cells.flatMap((row,j)=>fn(f,j,[i+1,f.step,f.time_s,...row.slice(0,6)]))))
+ if($('ap-group-select')){
+  const picker=$('ap-group'),status=$('ap-group-info')
+  $('ap-group-select').onclick=()=>picker.click()
+  picker.onchange=async()=>{
+   try{
+    const files=[...picker.files],batch=ensemble()
+    if(files.reduce((a,f)=>a+f.size,0)>64*1024*1024)throw Error('Для сравнения выберите до 64 МиБ CSV.')
+    for(const f of files)batch.add(await f.text())
+    const {header,rows}=batch.result()
+    csv('electron-ensemble',header,rows)
+    status.textContent=' Запусков '+files.length+' · общих строк '+rows.length
+   }catch(e){status.textContent=e.message}
+   finally{picker.value=''}
+  }
+ }
  if($('ap-tensor-export'))$('ap-tensor-export').onclick=()=>csv('temperature-tensor',
-  [...keys,'Txx_K','Tyy_K','Tzz_K','Txy_K','Txz_K','Tyz_K','Tmin_K','Tmid_K','Tmax_K','anisotropy','N_eff','SE_T_K'],
-  byFrame((f,j,row)=>f.tensor_K?[[...row,...f.tensor_K[j],...f.principal_K[j],f.effective[j]>1+1e-9?f.anisotropy[j]:'',f.effective[j],f.temperature_se_K[j]??'']]:[]))
+  [...keys,'Txx_K','Tyy_K','Tzz_K','Txy_K','Txz_K','Tyz_K','Tmin_K','Tmid_K','Tmax_K','anisotropy','N_eff','SE_T_K','Bx_T','By_T','Bz_T','P_parallel_Pa','P_perp_Pa','pic_seed','pic_initial_seed'],
+  byFrame((f,j,row)=>f.tensor_K?[[...row,...f.tensor_K[j],...f.principal_K[j],f.effective[j]>1+1e-9?f.anisotropy[j]:'',f.effective[j],f.temperature_se_K[j]??'',...(f.B_T?.[j]??['','','']),f.parallel_Pa?.[j]??'',f.perpendicular_Pa?.[j]??'',f.pic_seed??'',f.pic_initial_seed??'']]:[]))
  if($('ap-rate-export'))$('ap-rate-export').onclick=()=>csv('reaction-rates',
   [...keys,'channel','k_m3_s','SE_k_m3_s','events_m-3_s-1'],
   byFrame((f,j,row)=>(f.rates||[]).map(r=>[...row,r.channel,r.coefficient_m3s[j],r.se_m3s[j]??'',r.rate_m3s[j]])))
