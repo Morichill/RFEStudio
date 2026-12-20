@@ -1,5 +1,6 @@
 """Time-step study for a fixed delay. Prints SI-derived observables as CSV."""
 from pathlib import Path
+import argparse
 import sys
 import tempfile
 
@@ -9,8 +10,10 @@ import processing
 from tests.test_pulsefilm import train,ignore
 
 
-def check():
+def check(fixed=False):
     spec,opt = train()
+    if fixed:
+        opt['coupled']['volume']['spatial']['angular']['parents'] = 0
     options = opt['coupled']['series']
     options.update(continue_plume=True,feedback=True,gap_ns=.05)
     scheduler = capacity.Scheduler(tempfile.gettempdir())
@@ -18,7 +21,7 @@ def check():
     _,token = scheduler.check(need,hold=True)
     try:
         print('step_ns,gas_pg,dust_pg,peak_Te_K,second_gas_abs_uJ,second_target_abs_uJ')
-        for dt in (.01,.005,.0025):
+        for dt in (.01,.005,.0025,.00125,.000625):
             options['gap_step_ns'] = dt
             result = processing.solve(spec,opt,ignore)
             a,b = result['series']['records']
@@ -29,4 +32,6 @@ def check():
 
 
 if __name__=='__main__':
-    check()
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--fixed',action='store_true',help='Disable octree refinement')
+    check(parser.parse_args().fixed)
