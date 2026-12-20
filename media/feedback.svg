@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="380" viewBox="0 0 1000 380" role="img" aria-labelledby="caption"><title id="caption">Энергия спонтанного излучения и доля повторно поглощённых фотонов</title><rect width="1000" height="380" rx="18" fill="#101d31"/><g font-family="Segoe UI,Arial,sans-serif" fill="#e6f0ff">
+<text x="34" y="44" font-size="25" fill="#e6f0ff" text-anchor="start">Излучение двух нейтральных газов</text>
+<text x="966" y="43" font-size="17" fill="#a7c3e9" text-anchor="end">3 импульса   ·   4 перехода   ·   AMR</text>
+<rect x="34.000" y="75" width="721.603" height="20" fill="#46dcca"/>
+<rect x="755.603" y="75" width="210.397" height="20" fill="#8bb6ff"/>
+<text x="34" y="128" font-size="20" fill="#46dcca" text-anchor="start">41,15 фДж поглощено повторно</text>
+<text x="966" y="128" font-size="20" fill="#8bb6ff" text-anchor="end">12,00 фДж вышло из области</text>
+<text x="34" y="182" font-size="16" fill="#a7c3e9" text-anchor="start">Газ и уровни, см⁻¹</text>
+<text x="270" y="182" font-size="16" fill="#a7c3e9" text-anchor="start">Доля поглощённых фотонов для каждой линии</text>
+<text x="34" y="220" font-size="18" fill="#e6f0ff" text-anchor="start">A    8 000 → 0</text>
+<rect x="270.000" y="207" width="424.780" height="14" fill="#46dcca"/>
+<rect x="694.780" y="207" width="165.220" height="14" fill="#8bb6ff"/>
+<text x="966" y="220" font-size="18" fill="#e6f0ff" text-anchor="end">72,0 %</text>
+<text x="34" y="260" font-size="18" fill="#e6f0ff" text-anchor="start">A    12 000 → 0</text>
+<rect x="270.000" y="247" width="573.161" height="14" fill="#46dcca"/>
+<rect x="843.161" y="247" width="16.839" height="14" fill="#8bb6ff"/>
+<text x="966" y="260" font-size="18" fill="#e6f0ff" text-anchor="end">97,1 %</text>
+<text x="34" y="300" font-size="18" fill="#e6f0ff" text-anchor="start">B    10 000 → 0</text>
+<rect x="270.000" y="287" width="542.200" height="14" fill="#46dcca"/>
+<rect x="812.200" y="287" width="47.800" height="14" fill="#8bb6ff"/>
+<text x="966" y="300" font-size="18" fill="#e6f0ff" text-anchor="end">91,9 %</text>
+<text x="34" y="340" font-size="18" fill="#e6f0ff" text-anchor="start">B    15 000 → 10 000</text>
+<rect x="270.000" y="327" width="560.935" height="14" fill="#46dcca"/>
+<rect x="830.935" y="327" width="29.065" height="14" fill="#8bb6ff"/>
+<text x="966" y="340" font-size="18" fill="#e6f0ff" text-anchor="end">95,1 %</text>
+</g></svg>
