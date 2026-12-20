@@ -1,5 +1,6 @@
 import {$,csv,esc,table} from './common.js'
 
+import './stark.js'
 import {lxControls} from './lxcat.js'
 
 const opts=[
@@ -81,6 +82,17 @@ export function seriesInput(cfg,val,check){
  <input id="ap-gas_opacity" placeholder="1e-20 1e-19 2e-20 3e-19" value="${esc(s?.gas_opacity?.join(' ')||'')}"></label>
  ${check('gas_auto','Автоширины · температура газа и времена жизни уровней',s?.gas_auto)}
  ${check('gas_local','Пересчитывать профиль в каждой ячейке AMR',s?.gas_local)}
+ ${check('gas_adaptive','Расширять спектральные окна при нагреве и дрейфе',s?.gas_adaptive)}
+ <small>Число узлов сохраняется. При расширении проверьте разрешение узких линий на 17 и 33 узлах.</small>
+ <details id="ap-stark-panel"><summary>Таблицы STARK-B · электронное уширение</summary>
+ <label>Номер линии CR для импорта<input id="ap-stark-line" type="number" value="1" min="1" max="16"></label>
+ <label>Импорт для одной линии<input id="ap-stark-file" type="file" accept=".txt,.dat,.tsv,.csv,.ascii"></label>
+ <small id="ap-stark-status" role="status">Одна плотность. Колонки STARK-B 1, 5, 7, 9 через табуляцию или четыре значения N, λ, T, We. Импорт заменяет строки выбранной линии.</small>
+ <label>Линия CR · N, см⁻³ · λ, Å · T, К · We, Å
+ <textarea id="ap-gas_stark" rows="4">${esc((s?.gas_stark||[]).map(x=>x.join(' ')).join('\n'))}</textarea></label>
+ <label>Температура электронов, К · 0 для оценки по PIC<input id="ap-gas_te_K" type="number" min="0" step="any" value="${esc(s?.gas_te_K??0)}"></label>
+ <small>Для табличных линий обнулите ручное уширение Штарка. Вне таблицы берётся ближайшая граница. Сверьте переход и условия применимости в <a href="https://stark-b.obspm.fr/index.php/description" target="_blank" rel="noopener">STARK-B</a>.</small>
+ </details>
  <label>Уширение по линиям · сечение дефазировки, м² и γ Штарка, см⁻¹ при nₑ = 10²² м⁻³
  <textarea id="ap-gas_broadening" rows="2" placeholder="2e-19 0.001">${esc((s?.gas_broadening||[]).map(x=>x.join(' ')).join('\n'))}</textarea></label>
  <small>Включите автоширины. Для одного теплового и естественного уширения оставьте таблицу пустой и не задавайте добавочные σ и γ.</small>
@@ -108,6 +120,8 @@ export function seriesInput(cfg,val,check){
 
  <label>Фотоионизация основного уровня · сечения по газам, м²
  <textarea id="ap-gas_photo" rows="2" placeholder="0 1e-20&#10;0 0">${esc((s?.gas_photo||[]).map(x=>x.join(' ')).join('\n'))}</textarea></label>
+ <label>Границы энергии фотоэлектронов, эВ<input id="ap-gas_photo_edges" placeholder="0.1 0.5 1 2" value="${esc((s?.gas_photo_edges||[]).join(' '))}"></label>
+ <small>Границы включают раздельное рождение пар PIC по ветвям. Может потребоваться больше слотов. Пустое поле сохраняет усреднение.</small>
  <small>Для каждого канала континуума строки соответствуют каскадам, столбцы газам. Первый канал нагревает газ, второй создаёт пары PIC выше порога. Пустая таблица отключает канал.</small>
  <small>Пустое поле сечения линии означает свободный выход линейчатого излучения без спектральной сетки. Введите одно эффективное сечение на переход. Укажите 0 для прозрачной линии. В режиме истощения ионизация расходует атомы основного уровня. Если запас меньше веса макрочастицы, событие отклоняется.</small>
  <small>Любая из этих таблиц включает отдельные жидкости. Включите передачу тепла и поставьте 0 для одиночного перехода CR. Нумерация газов с 1. Таблица линий заменяет возбуждение LXCat. Начальная возбуждённая доля относится к первому возбуждённому уровню. Пустые скорости означают покой.</small>
@@ -137,7 +151,7 @@ export function readSeries(c,read){
  const s=c.series=Object.fromEntries(opts.map(([key])=>[key,read('film-'+key)]))
  s.continue_plume=$('ap-continue').checked
  s.feedback=$('ap-feedback').checked
- for(const key of ['burst','backheat','recycle','separate','em','gpu_field','coherent','maxwell','leaf_wave','pic','wall_diffusion','ions','mcc','coulomb','local_pairs','pic_heat','gas_feedback','gas_motion','gas_doppler','gas_auto','gas_local','closed_energy','dense_pairs','face_ampere','energy_projection','field_amr','wall_fitted'])s[key]=$('ap-'+key).checked
+ for(const key of ['burst','backheat','recycle','separate','em','gpu_field','coherent','maxwell','leaf_wave','pic','wall_diffusion','ions','mcc','coulomb','local_pairs','pic_heat','gas_feedback','gas_motion','gas_doppler','gas_auto','gas_local','gas_adaptive','closed_energy','dense_pairs','face_ampere','energy_projection','field_amr','wall_fitted'])s[key]=$('ap-'+key).checked
  const species=$('ap-species').value.trim()
  if(species)s.species=species.split(/\n+/).map(line=>{
   const [name,...v]=line.trim().split(/\s+/)
@@ -189,6 +203,13 @@ export function readSeries(c,read){
   })
   s.neutral_tables=$('lx-list').gasTables().slice(0,s.neutral_gases.length)
  }
+ const stark=$('ap-gas_stark').value.trim(),te=Number($('ap-gas_te_K').value)
+ if(stark)s.gas_stark=stark.split(/\n+/).map(r=>r.trim().split(/\s+/).map(Number))
+ if(te)s.gas_te_K=te
+ if(te&&!stark)throw Error('Загрузите таблицу STARK-B или обнулите температуру электронов.')
+ if((stark||s.gas_adaptive)&&!s.gas_local)throw Error('Для STARK-B и адаптации включите локальные профили.')
+ const edges=$('ap-gas_photo_edges').value.trim()
+ if(edges)s.gas_photo_edges=edges.split(/\s+/).map(Number)
  const lifetime=Number($('ap-gas_memory_ns').value)
  if(!(lifetime>=0&&lifetime<=1e15)||lifetime&&!memory)throw Error('Для длительной памяти задайте ненулевую долю PRD и положительное время.')
  if(lifetime)s.gas_memory_ns=lifetime
@@ -226,6 +247,14 @@ export function readSeries(c,read){
 const header=['shot','added_pg','evaporated_pg','film_pg','mean_height_nm','R','T','A','target_uJ','film_uJ','merged','split','mass_error','R_in','T_in','A_in','target_pg']
 const carry=['in_gas_pg','out_gas_pg','in_dust_pg','out_dust_pg','gas_abs_uJ','drag_heat_J','drag_impulse_Ns','backheat_pJ','recycled_pg','recycled_pJ','peak_B_T','isolated_uJ','interference_uJ']
 const fmt=x=>Number(x.toPrecision(5))
+function photoRows(s){
+ return s.records.flatMap(({maxwell:m},i)=>{
+  const gas=m?.neutrals,edges=gas?.photo_edges_eV||[]
+  return (gas?.photo_hist||[]).flatMap((bins,j)=>bins.map(([count,J],b)=>
+    [i+1,j+1,edges[b-1]??0,edges[b]??'∞',count,J]))
+ })
+}
+
 export function seriesSummary({series:s}){
  if(!s)return ''
  const burst=s.records[0].timeline.length>0
@@ -250,6 +279,11 @@ export function seriesSummary({series:s}){
  }))+
  table(['№','Строка каскада','Заселено атомов'],s.records.flatMap(({maxwell:m},i)=>(m?.neutrals?.cascade_atoms||[]).map((x,j)=>[i+1,j+1,fmt(x)])))+
  table(['№','Линия CR','σ окна, см⁻¹','γ окна, см⁻¹'],s.records.flatMap(({maxwell:m},i)=>(m?.neutrals?.redistribution?.widths_cm||[]).map((v,j)=>[i+1,j+1,...v.map(x=>x.toPrecision(5))])))+
+ table(['№','Линия','Расширений окна','Tₑ min, К','Tₑ max, К','Шаги за пределами STARK-B'],s.records.flatMap(({maxwell:m},i)=>{
+  const r=m?.neutrals?.redistribution
+  return r?.expansions?.length||r?.stark_clamped?.length?r.widths_cm.map((_,j)=>[i+1,j+1,r.expansions?.[j]??0,...(r.electron_K.length?r.electron_K.map(x=>x.toPrecision(5)):['—','—']),r.stark_clamped?.[j]??0]):[]
+ }))+
+ table(['№','Газ','От, эВ','До, эВ','Фотоэлектроны','Энергия, фДж'],photoRows(s).filter(r=>r[4]>0).map(r=>[...r.slice(0,4),fmt(r[4]),fmt(r[5]*1e15)]))+
  table(['№','Линия','σ min','σ max','γ min','γ max','Ударное max','Штарк max · см⁻¹'],s.records.flatMap(({maxwell:m},i)=>(m?.neutrals?.redistribution?.local_widths_cm||[]).map((v,j)=>[i+1,j+1,...v.map(x=>x.toPrecision(5))])))+
  table(['№','Каскад','Газ','Фотоионизации','Поглощено, фДж'],s.records.flatMap(({maxwell:m},i)=>(m?.neutrals?.photo_counts||[]).flatMap((row,j)=>row.flatMap((x,g)=>x>0?[[i+1,j+1,g+1,fmt(x),fmt(m.neutrals.photo_energy_J[j][g]*1e15)]]:[]))))+
  table(['№','Газ','Кинетическая энергия фотопар, фДж'],s.records.flatMap(({maxwell:m},i)=>(m?.neutrals?.photo_excess_J||[]).flatMap((x,j)=>x>0?[[i+1,j+1,fmt(x*1e15)]]:[])))+
@@ -292,6 +326,7 @@ export function seriesSummary({series:s}){
  ${table(['№','Возврат излучения, пДж','Пар слоя, пг','Нагрев газа паром, пДж','Пик своего B, Тл'],
  s.records.map((r,i)=>[i+1,...carry.slice(7,11).map(k=>fmt(r[k]))]))}
  <button id="ap-series-export" type="button">Вся серия CSV</button>
+ ${s.records.some(r=>r.maxwell?.neutrals?.photo_hist?.length)?'<button id="ap-photo-export" type="button">Фотоэлектроны CSV</button>':''}
  ${s.records.some(r=>r.maxwell?.neutrals?.redistribution?.spectrum)?'<button id="ap-spectrum-export" type="button">Спектр газа CSV</button>':''}
  ${s.records.some(r=>r.maxwell?.neutrals?.components)?'<button id="ap-gas-export" type="button">Нейтральные газы 3D CSV</button>':''}
  <button id="ap-path-export"  type="button">Траектории CSV</button>
@@ -376,6 +411,8 @@ export function seriesMaps({series:s,cloud:n}){
  $('ap-series-export').onclick=()=>csv('series',[...header,'pulse_uJ','peak_field_V_m','contacts','energy_error','FDTD_R','FDTD_T','FDTD_A',...carry],
    s.rows.map((r,i)=>[...r,s.records[i].pulse_uJ,s.records[i].peak_field,s.records[i].hits,s.records[i].energy_error,
      ...['R','T','A'].map(k=>s.fdtd[i]?.[k]??''),...carry.map(k=>s.records[i][k])]))
+ if($('ap-photo-export'))$('ap-photo-export').onclick=()=>csv('photoelectrons',
+  ['window','gas','low_eV','high_eV','electrons','kinetic_J'],photoRows(s))
  if($('ap-spectrum-export'))$('ap-spectrum-export').onclick=()=>csv('gas-spectrum',
   ['window','source_line','wavenumber_cm_inverse','escaped_photons'],
   s.records.flatMap(({maxwell:m},i)=>{
