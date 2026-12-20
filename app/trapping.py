@@ -79,7 +79,10 @@ def deposit_continuum(f,emit,cross):
     from multifluid import primitive
     g = f.p.grid
     density = np.column_stack([q[:,0]/m for q,m in zip(f.q,f.p.masses)])
-    kappa = cross@density.T
+    # At most four gases. Sum opacity per species without a small GEMM.
+    kappa = np.zeros_like(emit)
+    for j in range(len(f.q)):
+        kappa += cross[:,j,None]*density[:,j]
     photo = f.p.s.get('gas_photo')
     if photo:
         from scipy.constants import e
@@ -88,7 +91,8 @@ def deposit_continuum(f,emit,cross):
         photons = np.array([threshold[j]-f.energy[target] for j,target,_ in f.capture_levels])
         sigma = np.asarray(photo)*(photons[:,None]>=threshold[None,:])
         ground = np.maximum(0.,np.column_stack([f.p.bath[:,20+ids[0]] for ids in f.indices]))/g.volume[:,None]
-        kappa += sigma@ground.T
+        for j in range(len(f.q)):
+            kappa += sigma[:,j,None]*ground[:,j]
     if f.progress:
         f.progress()
     if f.card:

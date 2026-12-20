@@ -69,7 +69,13 @@ def prepare(spec,g,upper,velocity):
         tagged = spec.previous
         if spec.lifetime:
             levels = spec.rates[:,0]
-            tagged = tagged@(levels[:,None]==levels[None,:])
+            # Reduce the lines of each upper level directly. Small dense
+            # GEMM gave wrong rows on the emulated aarch64 BLAS backend.
+            shared = np.empty_like(tagged)
+            for level in np.unique(levels):
+                group = levels==level
+                shared[:,group] = tagged[:,group].sum(axis=1,keepdims=True)
+            tagged = shared
             spec.limit = np.divide(upper,tagged,out=np.ones_like(upper),where=tagged>upper)
         factor = np.divide(spec.prd*spec.decor,np.maximum(upper,tagged),
                            out=factor,where=(spec.previous>0)&(upper>0))

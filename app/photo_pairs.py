@@ -81,7 +81,7 @@ def ionize(f,j,absorbed,energy,threshold):
     level = 20+f.indices[j][0]
     if np.any(w>=p.bath[cell,level]):
         raise ArithmeticError('Фотоионизация исчерпала основной уровень. Сократите шаг газа.')
-    excess = np.maximum(energy-threshold,0.)@numbers[:,cell]
+    excess = (np.maximum(energy-threshold,0.)[:,None]*numbers[:,cell]).sum(axis=0)
     mass = p.masses[j]
     v = q[cell,1:4]/q[cell,:1]
     # Preserve atom momentum and kinetic energy despite using the same heavy
@@ -100,7 +100,7 @@ def ionize(f,j,absorbed,energy,threshold):
     kinetic = .5*m*np.sum(v*v,axis=1)
     q[cell,:5] -= np.column_stack((m,m[:,None]*v,kinetic))/p.grid.volume[cell,None]
     f.exchange_J -= kinetic.sum()
-    f.impulse[j] -= m@v
+    f.impulse[j] -= (m[:,None]*v).sum(axis=0)
     f.ionized[j] += w.sum()
     f.photo_counts[:,j] += numbers.sum(axis=1)
     f.photo_energy[:,j] += absorbed.sum(axis=1)
