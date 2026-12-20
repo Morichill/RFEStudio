@@ -4,6 +4,8 @@ const opts=[
  ['shots','Импульсов',3,1,32,1],['gap_ns','Пауза после расчёта, нс',.05,0,1e12],['gap_step_ns','Макс. шаг факела в паузе, нс',.01,1e-6,1e3],
  ['period_ns','Период на общей шкале, нс',.05,0,1e9],
  ['regrid_ns','Интервал AMR в паузе, нс',.01,1e-6,1e6],
+ ['probe_Vm','Начальная волна Максвелла, В/м',0,0,1e7],
+ ['em_steps','Подшаги поля за шаг газа',2,1,64,1],
  ['relax_ns','Релаксация тепла, нс',100,1e-4,1e12],
  ['bins','Размерных фракций',8,3,16,1],['tracers','Пробных частиц',24,0,128,1],
  ['screen_nm','Экранирование, нм · 0 без поля взвеси',1,0,1e6],
@@ -20,11 +22,17 @@ export function seriesInput(cfg,val,check){
  ${check('continue','Сохранять факел между импульсами',s?s.continue_plume:true)}
  ${check('feedback','Обратное влияние взвеси на газ и нагрев при торможении',s?s.feedback:true)}
  ${check('burst','Общая временная шкала · перекрывающиеся импульсы',s?.burst)}
- <small>Период задаёт сдвиг стартов, 0 означает одновременное воздействие. Интенсивности складываются. На общей шкале нет отдельных пауз, охлаждение задаётся после всей серии. В таблице одна строка за серию.</small>
+ <small>Период задаёт сдвиг стартов, 0 означает одновременное воздействие. По умолчанию складываются интенсивности. На общей шкале нет отдельных пауз, охлаждение задаётся после всей серии. В таблице одна строка за серию.</small>
+ ${check('coherent','Когерентная интерференция · общая шкала',s?.coherent)}
+ <label>Фазы в общей плоскости, ° <input id="ap-phase_deg" placeholder="0 90 180" value="${esc(s?.phase_deg?.join(' ')||'')}"></label>
+ <label>Углы линейной поляризации, ° <input id="ap-polar_deg" placeholder="0 0 0" value="${esc(s?.polar_deg?.join(' ')||'')}"></label>
+ <small>По одному значению на импульс. Пустые поля задают нули. Фазы уже учитывают оптическую задержку. При когерентном сложении энергия на входе может измениться.</small>
  ${check('backheat','Нагрев мишени излучением в паузе при сохранении факела',s?.backheat)}
  ${check('recycle','Возвращать пар покрытия в факел',s?.recycle)}
  ${check('separate','Собственные скорости фракций · требуется обратное влияние',s?.separate)}
- ${check('em','Самосогласованные поля E и B · нужны скорости фракций, зарядка и экранирование',s?.em)}
+ ${check('em','Самосогласованные поля E и B · нужны скорости фракций и зарядка',s?.em)}
+ ${check('maxwell','Максвелл — Друде 3D · динамические поля факела',s?.maxwell)}
+ <small>Включите обратное влияние, отдельные скорости, зарядку и поля E и B. Вместо Пуассона рассчитывается периодическая волновая задача для тока взвеси и электронов. Пробная волна имеет длину расчётной области по z. Лазер задаётся отдельно огибающей.</small>
  ${check('gpu_field','Пуассон в видеопамяти при выборе GPU',s?.gpu_field)}
  <div class="ls-params">${opts.map(([key,name,x,lo,hi,step])=>val('film-'+key,name,s?.[key]??x,lo,hi,step)).join('')}</div>
  <label>Множители мощности через пробел · пусто для одинаковых импульсов
@@ -37,7 +45,14 @@ export function readSeries(c,read){
  const s=c.series=Object.fromEntries(opts.map(([key])=>[key,read('film-'+key)]))
  s.continue_plume=$('ap-continue').checked
  s.feedback=$('ap-feedback').checked
- for(const key of ['burst','backheat','recycle','separate','em','gpu_field'])s[key]=$('ap-'+key).checked
+ for(const key of ['burst','backheat','recycle','separate','em','gpu_field','coherent','maxwell'])s[key]=$('ap-'+key).checked
+ if(s.coherent){
+  for(const key of ['phase_deg','polar_deg']){
+   const raw=$('ap-'+key).value.trim()
+   s[key]=raw?raw.split(/\s+/).map(Number):Array(s.shots).fill(0)
+   if(s[key].length!==s.shots||!s[key].every(Number.isFinite))throw Error('Укажите по одному углу на импульс.')
+  }
+ }
  if($('ap-powers').value.trim()){
   s.powers=$('ap-powers').value.trim().split(/\s+/).map(Number)
   if(s.powers.length!==s.shots||!s.powers.every(x=>x>=1e-8&&x<=100))throw Error('Укажите по одному множителю мощности от 10⁻⁸ до 100 на импульс.')
@@ -45,7 +60,7 @@ export function readSeries(c,read){
 }
 
 const header=['shot','added_pg','evaporated_pg','film_pg','mean_height_nm','R','T','A','target_uJ','film_uJ','merged','split','mass_error','R_in','T_in','A_in','target_pg']
-const carry=['in_gas_pg','out_gas_pg','in_dust_pg','out_dust_pg','gas_abs_uJ','drag_heat_J','drag_impulse_Ns','backheat_pJ','recycled_pg','recycled_pJ','peak_B_T']
+const carry=['in_gas_pg','out_gas_pg','in_dust_pg','out_dust_pg','gas_abs_uJ','drag_heat_J','drag_impulse_Ns','backheat_pJ','recycled_pg','recycled_pJ','peak_B_T','isolated_uJ','interference_uJ']
 const fmt=x=>Number(x.toPrecision(5))
 export function seriesSummary({series:s}){
  if(!s)return ''
@@ -54,12 +69,17 @@ export function seriesSummary({series:s}){
  return `<h3>Эволюция покрытия · ${burst?'общая шкала, '+(s.records[0].timeline[0].length-5):rows.length} имп.</h3>
  ${table(['№','мкДж','Приход, пг','Испарилось, пг','Слой, пг','Среднее, нм','A до, %','A после, %'],rows)}
  <p>R, T и A экрана усреднены по пучку. Графики и карты доступны в списках ниже. История мишени и плазмы относится к последнему импульсу.</p>
+ ${burst?table(['По отдельности, мкДж','Интерференция, мкДж','На входе, мкДж'],[[
+ fmt(s.records[0].isolated_uJ),fmt(s.records[0].interference_uJ),fmt(s.records[0].pulse_uJ)]]):''}
+ ${s.records[0].maxwell?'<h3>Максвелл — Друде · поля факела</h3>'+table(['№','Энергия поля и тока, пДж','Нагрев, пДж','Невязка','Макс. шаг, рад'],
+ s.records.map(({maxwell:m},i)=>[i+1,fmt(m.final_J*1e12),fmt(m.heat_J*1e12),fmt(m.error),fmt(m.phase_step)]))+
+ '<button id="ap-fields-export" type="button">Поля 3D CSV</button>':''}
  <h3>Факел и взвесь</h3>
  ${table(['№','Газ до, пг','Газ после, пг','Взвесь до, пг','Взвесь после, пг','Поглощено газом, мкДж','Нагрев трением, пДж'],
  s.records.map((r,i)=>[i+1,...carry.slice(0,5).map(k=>fmt(r[k])),fmt(r.drag_heat_J*1e12)]))}
  <p>${burst?'На общей шкале время относится к концу интервала, мощность усреднена по интервалу.':'Значения «после» учитывают паузу до следующего импульса. После последнего импульса паузы нет.'}</p>
  ${table(['№','Возврат излучения, пДж','Пар слоя, пг','Нагрев газа паром, пДж','Пик своего B, Тл'],
- s.records.map((r,i)=>[i+1,...carry.slice(7).map(k=>fmt(r[k]))]))}
+ s.records.map((r,i)=>[i+1,...carry.slice(7,11).map(k=>fmt(r[k]))]))}
  <button id="ap-series-export" type="button">Вся серия CSV</button>
  <button id="ap-path-export" type="button">Траектории CSV</button>
  <p>Максимум поля взвеси в последнем расчёте ${fmt(s.records.at(-1).peak_field)} В/м. Столкновений пробных частиц ${s.records.at(-1).hits}.</p>`
@@ -72,7 +92,7 @@ export function seriesPlots({series:s,cloud:n,wave3d:w}){
   if(trace.length){
    const pulses=Array.from({length:trace[0].length-5},(_,i)=>'P'+(i+1))
    const cols=['end_ns','total_W','target_uJ','gas_pg','layer_pg',...pulses.map(p=>p+'_W')]
-   list.push(['Перекрытие · мощность','нс',['Сумма, Вт',...pulses],'burst',cols,trace,[0,1,...pulses.map((_,i)=>5+i)]],
+   list.push(['Перекрытие · мощность','нс',['На входе, Вт',...pulses],'burst',cols,trace,[0,1,...pulses.map((_,i)=>5+i)]],
     ['Общая шкала · поглощение мишени','нс',['мкДж'],'burst-dose',cols,trace,[0,2]],
     ['Общая шкала · массы','нс',['Газ, пг','Слой, пг'],'burst-mass',cols,trace,[0,3,4]])
   }else list.push(['Серия · масса покрытия','имп.',['Приход, пг','Удалено, пг','Осталось, пг'],'film',header,s.rows,[0,1,2,3]],
@@ -80,6 +100,11 @@ export function seriesPlots({series:s,cloud:n,wave3d:w}){
    ['Серия · поглощение до и после','имп.',['A до','A после'],'absorption',header,s.rows,[0,15,7]])
   s.spectra.forEach((spec,i)=>list.push([trace.length?'Экран после серии':'Экран после импульса '+(i+1),'нм',['R','T','A'],'film-'+(i+1),['lambda_nm','R','T','A'],spec]))
   s.records.forEach((pop,j)=>{
+  if(pop.maxwell){
+   const cols=['time_ns','E_V_m','B_T','J_A_m2','energy_pJ','heat_pJ','work_pJ']
+   for(const [id,name,labels,idx] of [['electric','Электрическое поле',['В/м'],[0,1]],['induction','Магнитная индукция',['Тл'],[0,2]],['current','Электронный ток',['А/м²'],[0,3]],['emenergy','Энергия',['Поле и ток, пДж','Тепло, пДж','Работа источника, пДж'],[0,4,5,6]]])
+    list.push(['Максвелл · '+name+' · '+(j+1),'нс',labels,id+'-'+(j+1),cols,pop.maxwell.history,idx])
+  }
   if(pop.velocity_m_s.length)list.push(['Скорости фракций · '+(j+1),'№',['vx','vy','vz'],'speeds-'+(j+1),
    ['bin','vx_m_s','vy_m_s','vz_m_s'],pop.velocity_m_s.map((v,i)=>[i+1,...v])])
   if(pop.gap.length>1){
@@ -113,6 +138,12 @@ export function seriesMaps({series:s,cloud:n}){
  $('ap-series-export').onclick=()=>csv('series',[...header,'pulse_uJ','peak_field_V_m','contacts','energy_error','FDTD_R','FDTD_T','FDTD_A',...carry],
    s.rows.map((r,i)=>[...r,s.records[i].pulse_uJ,s.records[i].peak_field,s.records[i].hits,s.records[i].energy_error,
      ...['R','T','A'].map(k=>s.fdtd[i]?.[k]??''),...carry.map(k=>s.records[i][k])]))
+ if(s.records[0].maxwell)$('ap-fields-export').onclick=()=>csv('fields-3d',
+ ['window','ix','iy','iz','Ex_Vm','Ey_Vm','Ez_Vm','Bx_T','By_T','Bz_T','Jx_Am2','Jy_Am2','Jz_Am2','Sx_Wm2','Sy_Wm2','Sz_Wm2','rho_Cm3'],
+ s.records.flatMap(({maxwell:m},i)=>{
+  const [,ny,nx]=m.shape
+  return m.fields.map((v,j)=>[i+1,j%nx,Math.floor(j/nx)%ny,Math.floor(j/(nx*ny)),...v])
+ }))
  const paths=s.paths
  $('ap-path-export').disabled=!paths.length
  $('ap-path-export').onclick=()=>csv('tracers',['shot','time_ns','id','x_um','y_um','z_um','active'],
