@@ -81,7 +81,7 @@ export function draw(data){
  if(!menu)return
  maps(data)
  const list=plots(data)
- if(data.series)menu.selectedIndex=list.findIndex(row=>row[3]==='film')
+ if(data.series)menu.selectedIndex=list.findIndex(row=>row[3]==='film'||row[3]==='burst')
  menu.onchange=()=>{
   const [,unit,labels,name,header,rows,indices]=list[menu.selectedIndex]
   chart($('ap-chart'),indices?rows.map(r=>indices.map(i=>r[i])):rows,labels,false,null,unit)
