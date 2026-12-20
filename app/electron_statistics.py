@@ -111,8 +111,10 @@ def cpu(p,cell,v,w,dv,params,gas,raw,mom):
         add(9+2*j,w*(value-raw[cell,8+2*j]/mom[cell,0])**2)
 
 
-def measure(p,mom,with_rates,cpu_state):
+def measure(p,mom,with_rates,cpu_state,kinetics_only=False):
     rows = list(channels(p)) if with_rates else []
+    if kinetics_only:
+        rows = rows[-2*len(p.edges):]
     params = [x[1] for x in rows]
     n = p.grid.n
     raw = np.zeros((n,8+2*len(rows)))
@@ -126,11 +128,17 @@ def measure(p,mom,with_rates,cpu_state):
             card.upload(src,np.concatenate((np.ravel(params),gas.ravel())),'kinetic_stats')
         xs = card.resident('pic_xs',p.xs,lambda:p.xs)
         launch(card,'gas_zero',raw.size,dst)
-        for variance in (0,1):
+        for variance in ((0,) if kinetics_only else (0,1)):
             launch(card,'kinetic_stats',len(p.data),P(card.static['pic_pairs']),geometry(p),
                    P(card.static['electron_fields']),xs,src,dst,I(len(rows)),
                    I(gas.shape[1] if rows else 0),ct.c_double(m_e),I(variance))
-        pitch = raw.shape[1]
+        p.cr_pitch = pitch = raw.shape[1]
+        if kinetics_only:
+            launch(card,'cr_weights',n,dst,I(pitch),I(n))
+            weights = np.empty(n)
+            card.read(dst,8*n*pitch,weights,'cr_weights')
+            effective = np.divide(mom[:,0]**2,weights,out=np.zeros(n),where=weights>0)
+            return dict(effective=effective)
         launch(card,'principal_temperature',n,dst,I(pitch),I(n))
         packed = np.empty(raw.size+3*n)
         card.read(dst,0,packed,'kinetic_stats')
@@ -142,6 +150,8 @@ def measure(p,mom,with_rates,cpu_state):
     w = mom[:,0]
     neff = np.divide(w*w,raw[:,0],out=np.zeros(n),where=raw[:,0]>0)
     raw[:,1:] /= np.where(w>0,w,1.)[:,None]
+    if kinetics_only:
+        return dict(effective=neff,rates=[dict(coefficient_m3s=col) for col in raw[:,8::2].T])
     tensor = raw[:,1:7]*(m_e/k)
     T = tensor[:,:3].sum(1)/3
     if p.gpu:
@@ -170,7 +180,18 @@ def measure(p,mom,with_rates,cpu_state):
         pressure = k*w/p.grid.volume
         def defined(values):
             return [float(max(0.,v)) if ok else None for v,ok in zip(values,valid&(norm>0))]
-        result.update(B_T=field.tolist(),parallel_Pa=defined(pressure*projected),
+        # Swisdak Q from the residual relative to the gyrotropic tensor.
+        # Avoid subtracting two nearly equal rotational invariants.
+        perp = np.maximum(0.,.5*(tensor[:,:3].sum(1)-projected))
+        bb = np.column_stack((x*x,y*y,z*z,x*y,x*z,y*z))
+        residual = tensor-(projected-perp)[:,None]*bb
+        residual[:,:3] -= perp[:,None]
+        denom = perp*(perp+2*projected)
+        good = valid&(norm>0)&(denom>1.e-14*trace**2)
+        num = .5*(residual[:,:3]**2).sum(1)+(residual[:,3:]**2).sum(1)
+        Q = np.clip(np.divide(num,denom,out=np.zeros_like(num),where=good),0.,1.)
+        result.update(agyrotropy_Q=[float(v) if ok else None for v,ok in zip(Q,good)],
+                      B_T=field.tolist(),parallel_Pa=defined(pressure*projected),
                       perpendicular_Pa=defined(.5*pressure*(tensor[:,:3].sum(1)-projected)))
     if rows:
         rates = []

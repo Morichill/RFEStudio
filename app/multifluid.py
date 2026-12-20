@@ -216,7 +216,9 @@ class Fluids:
         self.impulse = np.zeros((len(self.q),3))
         self.starved = 0.
         self.events = np.zeros((len(self.edges),3))
-        self.cr_limited = 0
+        self.cr_limited = self.cr_retries = self.cr_floor = self.cr_gpu = 0
+        self.cr_steps = 0
+        self.cr_min = 1.
         self.eedf_counts = np.zeros((len(self.edges),2))
         self.radiation = self.unresolved = 0.
         self.steps = 0
@@ -505,7 +507,9 @@ class Fluids:
             components.append(dict(gas=j+1,atoms=g.volume@n,mass_kg=g.volume@q[:,0],
                 levels_cm=[self.levels[i][1] for i in ids],populations=(g.volume@q[:,5:]).tolist(),
                 fields=np.column_stack((n,v,p/(n*k),p)).tolist()))
-        return dict(self.budget(),cr_limited=self.cr_limited,eedf_cr=bool(self.p.s.get('gas_eedf_cr')),electrons=self.electron_diag.summary(self.p),continuum_heat_J=self.continuum_heat.tolist(),
+        return dict(self.budget(),cr_retries=self.cr_retries,cr_min_fraction=self.cr_min,
+                    cr_floor=self.cr_floor,cr_substeps=self.cr_steps,cr_gpu_systems=self.cr_gpu,
+                    cr_limited=self.cr_limited,eedf_cr=bool(self.p.s.get('gas_eedf_cr')),electrons=self.electron_diag.summary(self.p),continuum_heat_J=self.continuum_heat.tolist(),
                     photo_edges_eV=self.photo_edges.tolist(),
                     photo_hist=self.photo_hist.tolist() if self.photo_edges.size else [],
                     photo_counts=self.photo_counts.tolist(),photo_energy_J=self.photo_energy.tolist(),

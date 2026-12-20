@@ -160,6 +160,9 @@ def pic_buffers(cfg):
     if s.get('gas_photo'):
         from photo_pairs import capacity as scan_capacity
         topology['photo_blocks'] = scan_capacity(pairs)
+    if s.get('gas_eedf_cr'):
+        import cr_device
+        topology.update(cr_device.reserve(s,leaves,pairs,len(multifluid.layout(s)[0])))
     if s.get('gas_rates') or s.get('gas_tensor'):
         gases = len(s['neutral_gases'])
         channels = (3*gases+2*len(s.get('gas_lines',[]))) if s.get('gas_rates') else 0

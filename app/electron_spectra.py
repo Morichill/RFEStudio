@@ -36,6 +36,11 @@ def validate(s):
     local = s.get('gas_local_te',False)
     if any(type(s.get(name,False))!=bool for name in ('gas_tensor','gas_rates','gas_independent','gas_eedf_cr')):
         raise ValueError('Проверьте параметры диагностики электронов и сетки.')
+    fraction = s.get('gas_cr_fraction',0.)
+    selective = s.get('gas_cr_selective',False)
+    if (type(fraction) not in (float,int) or not 0<=fraction<=1 or type(selective)!=bool
+            or (fraction or selective) and not s.get('gas_eedf_cr')):
+        raise ValueError('Для адаптации и перераспределения нужна связь ФРЭЭ с CR и доля энергии от 0 до 1.')
     if s.get('gas_eedf_cr') and not (s.get('gas_rates') and s.get('gas_lines')):
         raise ValueError('Для связи ФРЭЭ с CR нужны линии газа и расчёт скоростей реакций.')
     if (s.get('gas_tensor') or s.get('gas_rates')) and not (edges or local):
@@ -54,7 +59,7 @@ def validate(s):
         raise ValueError('Для автоузлов включите адаптивные окна и выберите предел выше начального числа узлов.')
 
 
-def sample(p,edges,extra=None):
+def sample(p,edges,extra=None,kinetics_only=False):
     cpu_state = None
     n = p.grid.n
     bins = len(edges)+1 if len(edges) else 0
@@ -91,7 +96,7 @@ def sample(p,edges,extra=None):
         raise ArithmeticError('Недопустимый момент распределения электронов.')
     if extra is not None:
         from electron_statistics import measure
-        extra.update(measure(p,moments,p.s.get('gas_rates',False),cpu_state))
+        extra.update(measure(p,moments,p.s.get('gas_rates',False),cpu_state,kinetics_only))
     moments[:,4] *= m_e/(3*k)
     np.divide(moments[:,1:],moments[:,:1],out=moments[:,1:],where=moments[:,:1]>0)
     hist[:,:,1] *= e
@@ -114,7 +119,7 @@ class Diagnostics:
         if not save and not self.local and not coupled:
             return
         extra = {} if (save or coupled) and (p.s.get('gas_tensor') or p.s.get('gas_rates')) else None
-        moments,hist = sample(p,self.edges if save else (),extra)
+        moments,hist = sample(p,self.edges if save else (),extra,kinetics_only=coupled and not save)
         if save:
             g = p.grid
             size = g.cells[:,3,None]*g.spacing/g.factor
@@ -122,7 +127,7 @@ class Diagnostics:
             cells = np.column_stack((centre,size,moments,hist.reshape(g.n,-1)))
             frame = dict(step=self.step,time_s=self.time,cells=cells.tolist(),bins=hist.sum(0).tolist())
             if extra:
-                frame.update(extra,pic_seed=p.s.get('pic_seed',271828),pic_initial_seed=p.s.get('pic_initial_seed',271828))
+                frame.update(extra,base_m=g.spacing.tolist(),pic_seed=p.s.get('pic_seed',271828),pic_initial_seed=p.s.get('pic_initial_seed',271828))
             if self.frames and self.frames[-1]['step']==self.step:
                 self.frames[-1] = frame
             else:
