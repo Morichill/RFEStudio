@@ -97,7 +97,9 @@ def estimate(kind,d,nbytes=0):
                                         L = len(series['gas_widths'])
                                         bands = L*series.get('gas_nodes',17)
                                         results = 160*series['shots']*(bands+L*L)
-                                        ram += leaves*L*256+bands*(L+1)*128+results
+                                        ram += leaves*L*384+bands*(L+1)*128+results+L*4099*32
+                                        if series.get('gas_prd') or series.get('gas_doppler'):
+                                            ram += leaves*bands*32+leaves*series.get('gas_nodes',17)*80
                                         disk += results
                                     if series.get('gas_opacity'):
                                         ram += 128*voxels*8**spatial['angular'].get('depth',1)

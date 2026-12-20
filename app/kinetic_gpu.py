@@ -4,8 +4,22 @@ import numpy as np
 from scipy.constants import c,e,m_e,epsilon_0
 from particle_gpu import I,P,S,U,check
 
-NAMES = ('pic_reduce','gas_spectrum','gas_photons','pic_attenuate','pic_moments','pic_stokes','pic_reconstruct','pic_group','pic_pairs_step','pic_clear','pic_bin','pic_push','pic_kick','pic_residual','pic_correct')
+NAMES = ('gas_zero','gas_norm','pic_sources','pic_reduce','gas_spectrum','gas_photons','pic_attenuate','pic_moments','pic_stokes','pic_reconstruct','pic_group','pic_pairs_step','pic_clear','pic_bin','pic_push','pic_kick','pic_residual','pic_correct')
 KERNELS = r"""
+// Only changing counters and reaction terms are needed by the fluid solver.
+__kernel void pic_sources(__global const double *bath,__global double *out,
+                          int stride,int levels,int lines,int gases){
+    int i=get_global_id(0);
+    __global const double *q=bath+i*stride;
+    __global double *r=out+i*(13+2*lines+6*gases);
+    r[0]=q[0];
+    for(int k=0;k<12;k++)r[1+k]=q[4+k];
+    for(int k=0;k<2*lines;k++)r[13+k]=q[20+2*levels+k];
+    for(int j=0;j<gases;j++){
+        int k=stride-48+12*j;
+        for(int l=0;l<6;l++)r[13+2*lines+6*j+l]=q[k+(l<4?l+2:l+6)];
+    }
+}
 // Retain spatial fields, sum inventory and energy counters on device.
 __kernel void pic_reduce(__global const double *rows,__global const double *stats,
                          __global double *out,int n){
@@ -885,7 +899,22 @@ def advance(wave,card,cloud,h,groups,external):
         card.read(X,0,stats,'pic_bin')
     collect(p,rows,stats)
     if p.mcc:
-        card.read(bath,0,p.bath,'pic_bath')
+        species = len(p.fluids.q) if p.feedback else 0
+        edges = len(p.edges)
+        width = 13+2*edges+6*species
+        if p.fluids and width*g.n*8<=card.sizes[2]:
+            nlevels = len(p.fluids.levels)
+            packet = np.empty((g.n,width))
+            launch(card,'pic_sources',g.n,bath,tmp,I(p.stride),I(nlevels),I(edges),I(species))
+            card.read(tmp,0,packet,'pic_sources')
+            p.bath[:,0] = packet[:,0]
+            p.bath[:,4:16] = packet[:,1:13]
+            p.bath[:,20+2*nlevels:20+2*nlevels+2*edges] = packet[:,13:13+2*edges]
+            for j in range(species):
+                off = 13+2*edges+6*j
+                p.fluids.pool(j)[:,[2,3,4,5,10,11]] = packet[:,off:off+6]
+        else:
+            card.read(bath,0,p.bath,'pic_bath')
     p.pending_current = h
     wave.j = rows[:,:3]/g.volume[:,None]
     wave.work += rows[:,19].sum()

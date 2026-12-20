@@ -160,6 +160,10 @@ def pic_buffers(cfg):
     if s.get('gas_lines') or s.get('gas_velocity'):
         if s.get('gas_widths'):
             L = len(s['gas_widths'])
+            if s.get('gas_doppler') or s.get('gas_prd'):
+                topology['gas_shape'] = 8*L*4099
+            if s.get('gas_prd'):
+                topology['gas_hist0'] = topology['gas_hist1'] = 8*leaves*L*s.get('gas_nodes',17)
             topology['gas_bands'] = 8*L*s.get('gas_nodes',17)*(2+2*L)
         width = 5*len(s['neutral_gases'])+len(multifluid.layout(s)[0])
         topology.update(fluid_in=8*(5+leaves*width),fluid_out=8*leaves*width)

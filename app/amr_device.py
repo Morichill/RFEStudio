@@ -506,6 +506,8 @@ class DeviceMap:
                     if wave.stokes:
                         add(wave.stokes,'external',0)
                     if wave.pic and wave.pic.fluids:
+                        if wave.pic.fluids.spectrum:
+                            wave.pic.fluids.spectrum.forget()
                         for j,x in enumerate(wave.pic.fluids.q):
                             add(wave.pic.fluids.q,j,1,x)
         state = np.column_stack(arrays)

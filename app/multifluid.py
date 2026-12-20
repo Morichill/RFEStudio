@@ -26,6 +26,15 @@ def validate(s):
         raise ValueError('Для профиля задайте список ширин и 9, 17 или 33 узла.')
     if widths and not (len(widths)==len(lines)==len(opacity)<=16):
         raise ValueError('Задайте σ и сечение для каждого из не более 16 переходов.')
+    gamma = s.get('gas_gamma',[])
+    prd = s.get('gas_prd',0.)
+    cascade = s.get('gas_cascade',[])
+    if (type(prd) not in (float,int) or not 0<=prd<=1 or type(s.get('gas_doppler',False))!=bool
+            or not isinstance(gamma,list) or gamma and len(gamma)!=len(widths)
+            or (prd or s.get('gas_doppler')) and not widths):
+        raise ValueError('Проверьте σ, полуширины γ и долю когерентного рассеяния от 0 до 1.')
+    if not isinstance(cascade,list) or cascade and not (lines and feedback):
+        raise ValueError('Для каскадов нужны обратная связь и таблица переходов.')
     if not lines and not drift:
         return
     gases = s.get('neutral_gases',[])
@@ -52,6 +61,26 @@ def validate(s):
     for width,(_,l,u,*_) in zip(widths,lines):
         if type(width) not in (float,int) or not 0<width<(u-l)/4:
             raise ValueError('Ширина σ должна быть положительной и меньше четверти волнового числа.')
+    for w,y,(_,l,u,*_) in zip(widths,gamma,lines):
+        if type(y) not in (float,int) or not 0<=y<(u-l)/4 or 4*np.hypot(w,y)>=u-l:
+            raise ValueError('Проверьте полуширину γ и положительность частот профиля.')
+    shares = np.zeros(len(gases))
+    used = set()
+    decays = {(j,l) for j,l,*_ in lines if l==0}
+    for j,l,u,_,_,A,_ in sorted(lines,key=lambda row:row[2]):
+        if A and (j,l) in decays:
+            decays.add((j,u))
+    for row in cascade:
+        if not valid(row,3):
+            raise ValueError('Каскад задаётся строками из номера газа, уровня и доли захвата.')
+        j,x,f = row
+        if (j,x) not in decays or x<=0 or (j,x) in used or not 0<f<=1:
+            raise ValueError('Нужен уникальный возбуждённый уровень с путём распада и долей от 0 до 1.')
+        used.add((j,x))
+        idx = int(j)-1
+        shares[idx] += f
+        if shares[idx]>1 or x*100*h*c>=gases[idx][3]*1.602176634e-19:
+            raise ValueError('Доли превышают единицу или уровень выше порога ионизации.')
     if lines and any((j,0) not in weights for j in range(1,len(gases)+1)):
         raise ValueError('Для каждого газа задайте хотя бы один переход с основного уровня 0.')
     connected = {(j,0) for j,_ in weights}
@@ -122,6 +151,8 @@ class Fluids:
             if self.edges:
                 q[:,5],q[:,6] = n*(1-row[8]),n*row[8]
             self.q.append(q)
+        self.capture_levels = [(int(j)-1,self.levels.index((int(j)-1,x)),f)
+                               for j,x,f in p.s.get('gas_cascade',[])]
         self.spectrum = None
         if p.s.get('gas_widths'):
             from redistribution import Spectrum
@@ -136,6 +167,8 @@ class Fluids:
     def restart(self):
         if self.spectrum:
             self.spectrum.restart()
+        self.captured = np.zeros(len(self.capture_levels))
+        self.binding = self.continuum = 0.
         self.start = self.totals()
         self.reabsorbed = np.zeros(len(self.edges))
         self.absorbed_J = self.exchange_J = 0.
@@ -148,6 +181,8 @@ class Fluids:
         self.steps = 0
 
     def remap(self,move):
+        if self.spectrum:
+            self.spectrum.forget()
         fields = move(np.column_stack(self.q))
         self.q = np.split(fields,np.cumsum([x.shape[1] for x in self.q])[:-1],axis=1)
 
@@ -268,16 +303,20 @@ class Fluids:
                     self.absorbed_J += absorbed.sum()*gap
                     escaped -= absorbed.sum()
                 self.radiation += max(0.,escaped)*gap
+        if self.spectrum and not source.any():
+            self.spectrum.forget()
         if self.spectrum and source.any():
             kappa = np.column_stack([b[:,20+l]/g.volume*opacity[i] for i,(_,l,*_) in enumerate(self.edges)])
-            received,thermal,escaped = self.spectrum.solve(g,source,kappa,card,progress)
+            velocity = [q[:,1:4]/q[:,:1] for q in self.q]
+            received,thermal,escaped = self.spectrum.solve(g,source,kappa,card,progress,
+                velocity=velocity,upper=b[:,[20+edge[2] for edge in self.edges]])
             self.radiation += escaped
             for i,(j,l,u,gap,*_) in enumerate(self.edges):
                 amount = received[:,i]
                 pump[:,l] -= amount
                 change[:,u] += amount
                 self.reabsorbed[i] += amount.sum()
-                self.absorbed_J += amount.sum()*gap+thermal[:,i].sum()
+                self.absorbed_J += amount.sum()*gap+thermal[:,i].sum()+self.spectrum.emission[i]
                 self.q[j][:,4] += thermal[:,i]/g.volume
             if np.any(-pump>b[:,20:20+N]*(1.+1.e-12)):
                 raise ArithmeticError('Поглощение исчерпало нижний уровень. Уменьшите шаг газа.')
@@ -353,6 +392,16 @@ class Fluids:
                 self.returned[j] += pool[:,11].sum()
                 if N:
                     b[:,20+ids[0]] -= lost
+                    for index,(species,target,share) in enumerate(self.capture_levels):
+                        if species!=j:
+                            continue
+                        number = share*pool[:,11]
+                        b[:,20+ids[0]] -= number
+                        b[:,20+target] += number
+                        self.captured[index] += number.sum()
+                        binding = number.sum()*self.p.s['neutral_gases'][j][3]*1.602176634e-19
+                        self.binding += binding
+                        self.continuum += binding-number.sum()*self.energy[target]
                 self.ionized[j] += pool[:,2].sum()
                 self.impulse[j] += pool[:,3:6].sum(axis=0)
                 q[:,0] -= lost*self.p.masses[j]/V
@@ -366,7 +415,8 @@ class Fluids:
     def budget(self):
         thermal,internal = self.totals()-self.start
         return dict(thermal_change_J=thermal,internal_J=internal+self.unresolved,
-                    unresolved_J=self.unresolved,radiation_J=self.radiation)
+                    unresolved_J=self.unresolved,radiation_J=self.radiation,
+                    capture_binding_J=self.binding,free_bound_J=self.continuum)
 
     def summary(self):
         g = self.p.grid
@@ -377,7 +427,7 @@ class Fluids:
             components.append(dict(gas=j+1,atoms=g.volume@n,mass_kg=g.volume@q[:,0],
                 levels_cm=[self.levels[i][1] for i in ids],populations=(g.volume@q[:,5:]).tolist(),
                 fields=np.column_stack((n,v,p/(n*k),p)).tolist()))
-        return dict(self.budget(),redistribution=self.spectrum.summary() if self.spectrum else {},
+        return dict(self.budget(),cascade_atoms=self.captured.tolist(),redistribution=self.spectrum.summary() if self.spectrum else {},
                     reabsorbed=self.reabsorbed.tolist(),absorbed_J=self.absorbed_J,
                     ionized=self.ionized.tolist(),returned=self.returned.tolist(),impulse_Ns=self.impulse.tolist(),starved=self.starved,
                     exchange_J=self.exchange_J,components=components,events=self.events.tolist(),steps=self.steps)

@@ -27,6 +27,8 @@ def combined(pulse,material,w,strict):
             state = getattr(w.neutral_state,'budget',w.neutral_state.summary)()
             if 'radiation_J' in state:
                 terms['bath_radiation'] = state['radiation_J']
+                if state.get('capture_binding_J'):
+                    terms.update(free_bound=state['free_bound_J'],binding_release=-state['capture_binding_J'])
             terms.update(bath_thermal=state['thermal_change_J'],bath_excitation=state['internal_J'])
         terms.pop('maxwell_heat_input',None)
         terms.pop('pic_surface_input',None)
