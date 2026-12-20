@@ -190,7 +190,9 @@ class GPU:
                 from dense_gpu import KERNELS as DENSE
                 from quantum_gpu import KERNELS as QUANTUM
                 from afterpulse_gpu import KERNELS as AFTER
-                code += DENSE+QUANTUM+KERNELS+GAS+AFTER
+                from nanoflow_gpu import KERNELS as NANO
+                from parcel_gpu import KERNELS as PARCEL
+                code += DENSE+QUANTUM+KERNELS+GAS+AFTER+NANO+PARCEL
                 if spatial:
                     from profile_gpu import KERNELS as PROFILES
                     code += PROFILES
@@ -208,7 +210,7 @@ class GPU:
             self.buffers = [new('MemObject', self.context, 1, size, None, method='Buffer') for size in sizes]
             if extended:
                 self.kernels = {name: new('Kernel', prog, name.encode())
-                                for name in ('acoustic', 'dipoles', 'laser', 'shield', 'react', 'spectrum', 'euler', 'rays3', 'subfaces')}
+                                for name in ('parcel', 'parcel_bins', 'nano_growth', 'nano_flux', 'acoustic', 'dipoles', 'laser', 'shield', 'react', 'spectrum', 'euler', 'rays3', 'subfaces')}
                 if spatial:
                     self.kernels['profile_w'] = new('Kernel', prog, b'profile_w')
                 if angular:
@@ -289,6 +291,57 @@ class GPU:
         if not np.isfinite(dest).all():
             raise ArithmeticError('Ошибка вычислений OpenCL в ядре '+name)
         return dest
+
+    def parcel(self, steps, params, report):
+        # State and cohort history stay in shared scratch across 64-step blocks.
+        cl = self.cl
+        a, b = map(P, self.scratch[:2])
+        if steps not in (256,512,1024) or len(params) != 14:
+            raise ValueError('Неверная конфигурация роста частиц.')
+        size = S(64)
+        def dispatch(name, args):
+            kernel = self.kernels[name]
+            for i, arg in enumerate(args):
+                check(cl.clSetKernelArg(kernel, i, ct.sizeof(arg), ct.byref(arg)), name)
+            check(cl.clEnqueueNDRangeKernel(self.queue, kernel, 1, None, ct.byref(size),
+                                             ct.byref(size), 0, None, None), name)
+        self.upload(self.scratch[0], np.asarray(params, dtype=np.float64), 'parcel')
+        for start in range(0, steps, 64):
+            report(99, 'OpenCL · рост и осаждение наночастиц')
+            dispatch('parcel', [a, b, I(start), I(steps)])
+        dispatch('parcel_bins', [b, a, I(steps)])
+        history = np.empty((steps,10))
+        bins = np.empty((64,2,128))
+        self.read(self.scratch[1], 0, history, 'parcel')
+        self.read(self.scratch[0], 0, bins, 'parcel_bins')
+        if not np.isfinite(history).all() or not np.isfinite(bins).all():
+            raise ArithmeticError('Ошибка OpenCL при росте частиц.')
+        return history, bins.sum(axis=0)
+
+    def nano(self, grid, data, params, deposit):
+        """One upload, two in-order kernels and a single compact readback."""
+        n, nf = grid.n, len(grid.links)
+        length = 4*n+2*nf
+        src = np.ascontiguousarray(np.column_stack((data, grid.scale)), dtype=np.float64)
+        if src.shape != (n, 12) or src.nbytes > self.sizes[0] or (length+6*n)*8 > self.sizes[1]:
+            raise ValueError('Превышен размер буферов переноса частиц.')
+        links = self.resident('subfaces', grid.links,
+                              lambda: np.ascontiguousarray(grid.links[:, :4], dtype=np.int32))
+        self.upload(self.scratch[0], src, 'nano_growth')
+        dest = P(self.scratch[1])
+        growth = [P(self.scratch[0]), dest, *map(ct.c_double, params), ct.c_int(length)]
+        flux = [dest, links, ct.c_int(n), *map(ct.c_double, (deposit, grid.spacing[0], grid.spacing[2]))]
+        for name, count, args in [('nano_growth', n, growth), ('nano_flux', nf, flux)]:
+            kernel = self.kernels[name]
+            for i, arg in enumerate(args):
+                check(self.cl.clSetKernelArg(kernel, i, ct.sizeof(arg), ct.byref(arg)), name)
+            check(self.cl.clEnqueueNDRangeKernel(self.queue, kernel, 1, None, ct.byref(S(count)),
+                                                 None, 0, None, None), name)
+        result = np.empty(length)
+        self.read(self.scratch[1], 0, result, 'nano_flux')
+        if not np.isfinite(result).all():
+            raise ArithmeticError('Ошибка OpenCL в переносе частиц.')
+        return result[:4*n].reshape(n,4), result[4*n:].reshape(nf,2)*grid.face_area[:, None]
 
     def evaluate(self, particles, cfg, d):
         radius = 2.2*d

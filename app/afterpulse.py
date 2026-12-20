@@ -105,62 +105,74 @@ def aerosol(opt, mass, area, atom, rho, tb, latent, ambient, gpu, report):
     height = opt['height_um']*1e-6
     volume = atom/rho
     sigma, alpha = opt['sigma'], opt['sticking']
-    number, radius = np.zeros((2, steps))
-    vapor, deposited = mass, 0.
-    history = [[0., float(tb), mass*1e15, 0., 0.]]
-    sizes, amounts = [], []
-    limited = 0
-    for i in range(steps):
-        if i % 64 == 0:
-            report(99, 'Конденсация и осаждение наночастиц')
-        time = (i+.5)*dt
-        depth = height+opt['expansion']*time
-        cell = depth*area
-        T = ambient+(tb-ambient)*np.exp(-time/(opt['cooling_ns']*1e-9))
-        kt = k*T
-        sat = 101325*np.exp(latent*atom/k*(1/tb-1/T))
-        p = vapor*kt/(atom*cell)
-        if p > sat and alpha and vapor > 1e-230:
-            log_s = np.log(p)-np.log(101325)-latent*atom/k*(1/tb-1/T)
-            critical = 2*sigma*volume/(kt*max(log_s, 1e-20))
-            barrier = 4*np.pi*sigma*critical**2/(3*kt)
-            rate = alpha*volume*(p/kt)**2*np.sqrt(2*sigma/(np.pi*atom))*np.exp(-barrier)
-            radius[i] = max(critical, (3*volume/(4*np.pi))**(1/3))
-            # Ignore subnormal cohort weights before cubing SI radii.
-            births = rate*cell*dt
-            number[i] = births if births > 1e-200 else 0.
-            dr = dt*alpha*(p-sat)*np.sqrt(atom/(2*np.pi*kt))/rho
-            old = radius[:i]**3
-            change = (radius[:i]+dr)**3-old
-            demand = 4*np.pi*rho/3*(number[:i]@change+number[i]*radius[i]**3)
-            available = vapor*(1-sat/p)
-            ratio = min(1., available/demand) if demand else 1.
-            limited += int(ratio < 1.)
-            number[i] *= ratio
-            radius[:i] = np.cbrt(old+ratio*change)
-            vapor = max(0., vapor-ratio*demand)
-        r, count = radius[:i+1], number[:i+1]
-        caught = count*(-np.expm1(-opt['deposit']*dt/depth))
-        count -= caught
-        deposited += 4*np.pi*rho/3*(caught@r**3)
-        suspended = 4*np.pi*rho/3*(count@r**3)
-        # Group deposits by log diameter without growing deposited particles.
-        active = caught > 1e-240
-        if active.any():
-            sizes.append(r[active])
-            amounts.append(caught[active])
-        history.append([(i+1)*dt*1e9, float(T), vapor*1e15, suspended*1e15, deposited*1e15])
+    if gpu:
+        raw, (counts, volumes) = gpu.parcel(steps, [mass, area, atom, rho, tb, latent, ambient,
+            dt, height, opt['expansion'], opt['cooling_ns']*1e-9, alpha, sigma, opt['deposit']], report)
+        vapor, suspended, deposited = raw[-1, 1:4]
+        limited = int(raw[:, 9].sum())
+        history = [[0., float(tb), mass*1e15, 0., 0.]]
+        history.extend(np.column_stack((np.arange(1, steps+1)*dt*1e9, raw[:,0], raw[:,1:4]*1e15)).tolist())
+    else:
+        counts = volumes = np.array([])
+        number, radius = np.zeros((2, steps))
+        vapor, deposited = mass, 0.
+        history = [[0., float(tb), mass*1e15, 0., 0.]]
+        sizes, amounts = [], []
+        limited = 0
+        for i in range(steps):
+            if i % 64 == 0:
+                report(99, 'Конденсация и осаждение наночастиц')
+            time = (i+.5)*dt
+            depth = height+opt['expansion']*time
+            cell = depth*area
+            T = ambient+(tb-ambient)*np.exp(-time/(opt['cooling_ns']*1e-9))
+            kt = k*T
+            sat = 101325*np.exp(latent*atom/k*(1/tb-1/T))
+            p = vapor*kt/(atom*cell)
+            if p > sat and alpha and vapor > 1e-230:
+                log_s = np.log(p)-np.log(101325)-latent*atom/k*(1/tb-1/T)
+                critical = 2*sigma*volume/(kt*max(log_s, 1e-20))
+                barrier = 4*np.pi*sigma*critical**2/(3*kt)
+                rate = alpha*volume*(p/kt)**2*np.sqrt(2*sigma/(np.pi*atom))*np.exp(-barrier)
+                radius[i] = max(critical, (3*volume/(4*np.pi))**(1/3))
+                # Ignore subnormal cohort weights before cubing SI radii.
+                births = rate*cell*dt
+                number[i] = births if births > 1e-200 else 0.
+                dr = dt*alpha*(p-sat)*np.sqrt(atom/(2*np.pi*kt))/rho
+                old = radius[:i]**3
+                change = (radius[:i]+dr)**3-old
+                demand = 4*np.pi*rho/3*(number[:i]@change+number[i]*radius[i]**3)
+                available = vapor*(1-sat/p)
+                ratio = min(1., available/demand) if demand else 1.
+                limited += int(ratio < 1.)
+                number[i] *= ratio
+                radius[:i] = np.cbrt(old+ratio*change)
+                vapor = max(0., vapor-ratio*demand)
+            r, count = radius[:i+1], number[:i+1]
+            caught = count*(-np.expm1(-opt['deposit']*dt/depth))
+            count -= caught
+            deposited += 4*np.pi*rho/3*(caught@r**3)
+            suspended = 4*np.pi*rho/3*(count@r**3)
+            # Group deposits by log diameter without growing deposited particles.
+            active = caught > 1e-240
+            if active.any():
+                sizes.append(r[active])
+                amounts.append(caught[active])
+            history.append([(i+1)*dt*1e9, float(T), vapor*1e15, suspended*1e15, deposited*1e15])
+        if sizes:
+            r, count = np.concatenate(sizes), np.concatenate(amounts)
+            edges = np.geomspace(r.min()*.999, r.max()*1.001, 129)
+            ids = np.searchsorted(edges, r)-1
+            counts = np.bincount(ids, count)
+            volumes = np.bincount(ids, count*r**3)
     error = abs(vapor+suspended+deposited-mass)/max(mass, 1e-300)
     if not np.isfinite(error) or error > 1e-8:
         raise ArithmeticError('Нарушен баланс массы наночастиц.')
     radii = weights = np.array([])
     histogram = []
-    if sizes:
-        r, count = np.concatenate(sizes), np.concatenate(amounts)
-        edges = np.geomspace(r.min()*.999, r.max()*1.001, 129)
-        ids = np.searchsorted(edges, r)-1
-        counts = np.bincount(ids, count)
-        volumes = np.bincount(ids, count*r**3)
+    if counts.any():
+        if abs(volumes.sum()*4*np.pi*rho/3-deposited) > 1e-8*max(mass, 1e-300):
+            raise ArithmeticError('Нарушен баланс осаждённой фракции.')
         keep = counts > 0
         counts, volumes = counts[keep], volumes[keep]
         radii = np.cbrt(volumes/counts)

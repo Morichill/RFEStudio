@@ -60,6 +60,12 @@ def estimate(kind,d,nbytes=0):
                 if "acoustic" in controls or "aerosol" in controls:
                     ram += 128*MiB
                     disk += 8*MiB
+                if controls.get("grains", {}).get("fdtd"):
+                    ram += 512*MiB
+                    disk += 16*MiB
+                if "wave3d" in controls or "nano" in controls:
+                    ram += 128*MiB
+                    disk += 16*MiB
                 if "volume" in controls:
                     grid3d = controls['volume']
                     voxels = grid3d['nz']*controls['side']**2

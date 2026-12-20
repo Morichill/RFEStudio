@@ -171,11 +171,14 @@ class Octree:
         electronic = gas.ee+gas.sea() if gas.cold_enabled else gas.ee
         state = np.column_stack((gas.pop, gas.momentum, electronic, gas.eh+.5*gas.mass*gas.speed**2,
                                  *(getattr(gas, key) for key in names)))/self.length[:, None]
+        old_volume = self.volume
         self.build(split)
         new = self.ids.ravel()
         weights = self.length[new]/np.bincount(new)[new]
         remap = csr_matrix((weights, (new, old)), shape=(self.n, len(state)))
         u = remap @ state
+        if getattr(gas, "cloud", None) is not None:
+            gas.cloud.remap(remap, old_volume, self)
         if gas.cr is not None:
             gas.cr.values = remap @ (gas.cr.values/gas.length[:, None])
         gas.length, gas.area = self.length, self.weight*self.area

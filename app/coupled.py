@@ -24,6 +24,12 @@ def settings(options, layers):
     _num(c.get('grey'), 'Серое поглощение, м²/кг', 0, 1e10)
     import afterpulse
     afterpulse.validate(c)
+    import nanoflow
+    nanoflow.validate(c)
+    import thermosound
+    thermosound.validate(c, layers)
+    import grains
+    grains.validate(c)
     if 'volume' in c:
         import spectral
         spectral.validate(c['volume'], c['side']**2)
@@ -296,6 +302,9 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
     else:
         gas = KineticPlume(plasma, nr, wavelength, areas)
         gas.radiation = np.zeros(nr)
+    if 'nano' in c:
+        from nanoflow import Cloud
+        gas.cloud = Cloud(gas, c, rho[0], p['tb'][0], p['vapor'][0], ambient)
     evaluate = gpu.evaluate if gpu else particle_cpu.evaluate
     device = gpu.name if gpu else 'CPU · NumPy'
     if extended and gas.local:
@@ -309,6 +318,7 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
     frames = [capture(0., x, v, mass, rho, temp, liquid, d, base)[0]]
     snapshots = set(np.linspace(0, len(weights)-1, 17, dtype=int))
     heat_map = np.zeros((len(weights), n//nr)) if 'acoustic' in c else None
+    heat3 = np.zeros((len(weights), side, side, n//nr)) if 'wave3d' in c else None
     for j, fraction in enumerate(weights):
         duration = times[j+1]-times[j]
         incident = fluence*(fraction/duration)
@@ -374,6 +384,8 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
                 if fraction:
                     source += dt*loss-reserve
                 heat_map[j] += source.reshape(nr, -1).sum(axis=0)/(nr*area)
+                if heat3 is not None:
+                    heat3[j] += source.reshape(heat3.shape[1:])
             carriers *= 1-decay
             pairs *= 1-decay
 
@@ -501,6 +513,8 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
                   gas=(plume['remaining_uJ']+plume['escaped_uJ'])*1e-6, radiation=escaped)
     if extended:
         budget['viscous_input'] = -viscous
+        if gas.cloud is not None:
+            budget['condensate'] = gas.cloud.energy
     error = abs(pulse-sum(budget.values()))/pulse
     mass_error = abs(original.sum()-mass.sum()-vaporized)/original.sum()
     if not np.isfinite(error+mass_error) or max(error, mass_error) > 1e-7:
@@ -521,6 +535,14 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
             warnings.append('Плавление или абляция. Прямая линейная фотоакустика даёт только ориентировочную оценку.')
         if signal['integral_error'] > .01:
             warnings.append('Сигнал недоразрешён по времени. Сократите интервал остывания.')
+    if heat3 is not None:
+        import thermosound
+        s = slice(0, n//nr)
+        extra['wave3d'] = thermosound.solve(c, times, heat3, rho[s], dz[s], layer[s], d, report)
+    if 'nano' in c:
+        extra['cloud'] = gas.cloud.result(gas.grid)
+        if gas.cloud.limited:
+            warnings.append('Быстрый перенос частиц. Проверьте сходимость по времени.')
     if 'aerosol' in c:
         import afterpulse
         particles = afterpulse.aerosol(c['aerosol'], plume['volume']['escaped_pg']*1e-15,
@@ -537,6 +559,9 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report):
                 warnings.append('Размер частиц велик для дипольной модели или толщины слоя. Спектр эффективной среды оценочный.')
         else:
             warnings.append('Осадка нет. Показан спектр чистой подложки.')
+    if 'grains' in c:
+        import grains
+        grains.solve(c, extra, warnings, report)
     return dict(model='coupled', **extra, device=device, buffer_bytes=gpu.bytes if gpu else 0,
                 spray=spray_data, steps=steps, history=log, plasma=plume, warnings=warnings,
                 pulse_uJ=float(pulse*1e6), absorbed_uJ=float(absorbed*1e6),

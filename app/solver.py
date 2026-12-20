@@ -223,7 +223,7 @@ def _courant(spec, i):
     return c
 
 
-def _point(mp, spec, i, update):
+def _point(mp, spec, i, update, patch=None):
     periodic = _periodic(spec)
     wavelength = spec["wavelengths"][i]
     wave = wavelength / 1000
@@ -253,7 +253,10 @@ def _point(mp, spec, i, update):
     elif periodic:
         options = dict(dimensions=3, k_point=mp.Vector3())
         # A lateral shift or a tilted island can break either mirror plane.
-        if _mirrored(spec):
+        if patch is not None:
+            # The substrate enters the rear PML. Never wrap it over the source.
+            options["ensure_periodicity"] = False
+        if patch is None and _mirrored(spec):
             options["symmetries"] = [
                 mp.Mirror(mp.X, phase=-1 if ex else 1),
                 mp.Mirror(mp.Y, phase=1 if ex else -1)]
@@ -308,7 +311,7 @@ def _point(mp, spec, i, update):
         data = ref.get_flux_data(incoming)
     finally:
         ref.reset_meep()
-    sample = create(_geometry(mp,spec,i,z_front))
+    sample = create(patch(z_front) if patch else _geometry(mp,spec,i,z_front))
     try:
         update(i,1,0)
         front, back = flux(sample,z_refl), flux(sample,z_trans)

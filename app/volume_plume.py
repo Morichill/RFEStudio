@@ -70,6 +70,7 @@ class VolumePlume(KineticPlume):
         self.gpu = gpu
         self.grid = None
         self.local = False
+        self.cloud = None
         self.cr = None
         n = self.nr*nz
         super().__init__(cfg, n, wavelength, np.full(n, d*d))
@@ -247,6 +248,8 @@ class VolumePlume(KineticPlume):
 
     def step(self, vapor, carried, dt):
         if not (vapor.any() or self.mass.any()):
+            if self.cloud is not None:
+                self.cloud.step(self, dt)
             return
         face = self.grid.bottom if self.local else slice(0, self.nr)
         self.supplied += vapor.sum()
@@ -301,6 +304,8 @@ class VolumePlume(KineticPlume):
         if self.cold_enabled:
             self.ee += np.maximum(0., keep*old_sea-self.sea())
         self.state()
+        if self.cloud is not None:
+            self.cloud.step(self, dt)
         if self.grid:
             self.grid.adapt(self)
         self.max_z = np.maximum(self.max_z, self.mean)
@@ -308,6 +313,8 @@ class VolumePlume(KineticPlume):
 
     def sample(self, time):
         super().sample(time)
+        if self.cloud is not None:
+            self.cloud.sample()
         if self.cr is not None:
             self.cr.sample(time, self.area)
             if self.cr.continuum.quantum.active:
@@ -321,7 +328,8 @@ class VolumePlume(KineticPlume):
 
     def results(self, area):
         r = super().results(self.area)
-        mass_error = abs(self.supplied-self.lost-self.mass@self.area/area[0])/max(self.supplied, 1e-300)
+        condensed = self.cloud.total/area[0] if self.cloud is not None else 0.
+        mass_error = abs(self.supplied-condensed-self.lost-self.mass@self.area/area[0])/max(self.supplied, 1e-300)
         if not np.isfinite(mass_error) or mass_error > 1e-7:
             raise ArithmeticError('Нарушен баланс массы объёмной плазмы.')
         velocity = np.divide(self.momentum, self.mass[:, None], out=np.zeros_like(self.momentum),
