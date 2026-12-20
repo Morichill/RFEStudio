@@ -81,8 +81,20 @@ export function seriesInput(cfg,val,check){
  <input id="ap-gas_opacity" placeholder="1e-20 1e-19 2e-20 3e-19" value="${esc(s?.gas_opacity?.join(' ')||'')}"></label>
  <label>Перекрытие линий · σ по строкам CR, см⁻¹ (пусто для независимых линий)
  <input id="ap-gas_widths" placeholder="600 650 700 450" value="${esc(s?.gas_widths?.join(' ')||'')}"></label>
- <label>Узлы на профиль ±4σ<select id="ap-gas_nodes">${[9,17,33].map(n=>`<option ${n===(s?.gas_nodes??17)?'selected':''}>${n}</option>`).join('')}</select></label>
- <small>Пустое поле означает свободный выход фотонов. Введите одно эффективное сечение на переход. Укажите 0 для прозрачной линии. В режиме истощения ионизация расходует атомы основного уровня. Если запас меньше веса макрочастицы, событие отклоняется.</small>
+ <div class="spectralOptions">
+ <strong>Спектральный перенос</strong>
+ <label>Профиль Фойгта · полуширины γ, см⁻¹
+ <input id="ap-gas_gamma" placeholder="100 200 150 80" value="${esc(s?.gas_gamma?.join(' ')||'')}"></label>
+ <small>По одному γ на переход. Оставьте пустым для гауссовых линий.</small>
+ <label>Память частоты · от 0 до 1<input id="ap-gas_prd" type="number" min="0" max="1" step="any" value="${esc(s?.gas_prd??0)}"></label>
+ <small>0 — полное перераспределение. 1 — сохранение частоты для поглощений предыдущего шага в той же линии.</small>
+ ${check('gas_doppler','Доплеровский сдвиг по скорости газа',s?.gas_doppler)}
+ <label>Узлы на профиль<select id="ap-gas_nodes">${[9,17,33].map(n=>`<option ${n===(s?.gas_nodes??17)?'selected':''}>${n}</option>`).join('')}</select></label>
+ </div>
+ <label>Каскады рекомбинации · № газа, уровень в см⁻¹, доля
+ <textarea id="ap-gas_cascade" rows="2" placeholder="1 12000 0.4&#10;2 15000 0.6">${esc((s?.gas_cascade||[]).map(x=>x.join(' ')).join('\n'))}</textarea></label>
+ <small>Неуказанная доля возвращается на основной уровень. Для каскада нужен путь распада к нему в таблице CR.</small>
+ <small>Пустое поле сечения означает свободный выход фотонов. Введите одно эффективное сечение на переход. Укажите 0 для прозрачной линии. В режиме истощения ионизация расходует атомы основного уровня. Если запас меньше веса макрочастицы, событие отклоняется.</small>
  <small>Любая из этих таблиц включает отдельные жидкости. Включите передачу тепла и поставьте 0 для одиночного перехода CR. Нумерация газов с 1. Таблица линий заменяет возбуждение LXCat. Начальная возбуждённая доля относится к первому возбуждённому уровню. Пустые скорости означают покой.</small>
  <small>Для связи с CR укажите номер перехода нейтрала из списка спектральных линий, включите кинетику уровней и назначьте газу 1 таблицу возбуждения с тем же порогом.</small>
  ${check('closed_energy','Общий баланс мишени, газа, PIC и излучения · нужны теплообмен и проекция',s?.closed_energy)}
@@ -110,14 +122,14 @@ export function readSeries(c,read){
  const s=c.series=Object.fromEntries(opts.map(([key])=>[key,read('film-'+key)]))
  s.continue_plume=$('ap-continue').checked
  s.feedback=$('ap-feedback').checked
- for(const key of ['burst','backheat','recycle','separate','em','gpu_field','coherent','maxwell','leaf_wave','pic','wall_diffusion','ions','mcc','coulomb','local_pairs','pic_heat','gas_feedback','gas_motion','closed_energy','dense_pairs','face_ampere','energy_projection','field_amr','wall_fitted'])s[key]=$('ap-'+key).checked
+ for(const key of ['burst','backheat','recycle','separate','em','gpu_field','coherent','maxwell','leaf_wave','pic','wall_diffusion','ions','mcc','coulomb','local_pairs','pic_heat','gas_feedback','gas_motion','gas_doppler','closed_energy','dense_pairs','face_ampere','energy_projection','field_amr','wall_fitted'])s[key]=$('ap-'+key).checked
  const species=$('ap-species').value.trim()
  if(species)s.species=species.split(/\n+/).map(line=>{
   const [name,...v]=line.trim().split(/\s+/)
   if(![3,9].includes(v.length)||!v.map(Number).every(Number.isFinite))throw Error('Введите имя, массу, пропорцию и заряд иона.')
   return [name,...v.map(Number)]
  })
- for(const [name,width] of [['gas_velocity',3],['gas_lines',7]]){
+ for(const [name,width] of [['gas_velocity',3],['gas_lines',7],['gas_cascade',3]]){
   const rows=$('ap-'+name).value.trim()
   if(rows)s[name]=rows.split(/\n+/).map(line=>{
    const values=line.trim().split(/\s+/).map(Number)
@@ -137,6 +149,15 @@ export function readSeries(c,read){
   s.gas_nodes=Number($('ap-gas_nodes').value)
   if(s.gas_widths.length!==s.gas_opacity?.length||s.gas_widths.length>16||!s.gas_widths.every((x,i)=>x>0&&4*x<s.gas_lines[i][2]-s.gas_lines[i][1]))throw Error('Для каждой из максимум 16 строк задайте сечение и σ меньше четверти волнового числа.')
  }
+ const gamma=$('ap-gas_gamma').value.trim(), memory=Number($('ap-gas_prd').value)
+ if(gamma){
+  s.gas_gamma=gamma.split(/\s+/).map(Number)
+  if(s.gas_gamma.length!==s.gas_widths?.length||!s.gas_gamma.every(x=>Number.isFinite(x)&&x>=0))throw Error('Укажите неотрицательные γ по числу строк σ.')
+ }
+ if(!(memory>=0&&memory<=1))throw Error('Память частоты задаётся от 0 до 1.')
+ if(memory)s.gas_prd=memory
+ if((s.gas_doppler||memory)&&!widths)throw Error('Для сдвига и памяти частоты заполните сечения и σ.')
+ if(s.gas_cascade&&!s.gas_feedback)throw Error('Для каскадов включите возврат атомов.')
  const gas=$('ap-neutral_gases').value.trim()
  if(gas){
   s.neutral_gases=gas.split(/\n+/).map(line=>{
@@ -190,6 +211,9 @@ export function seriesSummary({series:s}){
  const b=m?.neutrals
  return b?.components?[[i+1,fmt(b.absorbed_J*1e15),fmt(b.radiation_J*1e15),fmt(b.exchange_J*1e15),b.starved]]:[]
  }))+
+ table(['№','Строка каскада','Заселено атомов'],s.records.flatMap(({maxwell:m},i)=>(m?.neutrals?.cascade_atoms||[]).map((x,j)=>[i+1,j+1,fmt(x)])))+
+ table(['№','Энергия связи, фДж','Континуум, фДж'],s.records.flatMap(({maxwell:m},i)=>m?.neutrals?.cascade_atoms?.length?[[i+1,fmt(m.neutrals.capture_binding_J*1e15),fmt(m.neutrals.free_bound_J*1e15)]]:[]))+
+ table(['№','Строка CR','Фотоны с памятью частоты'],s.records.flatMap(({maxwell:m},i)=>(m?.neutrals?.redistribution?.coherent_photons||[]).map((x,j)=>[i+1,j+1,x.toExponential(4)])))+
  table(['№','Линия источника','Линия поглощения','Фотонов'],s.records.flatMap(({maxwell:m},i)=>(m?.neutrals?.redistribution?.transfer||[]).flatMap((row,j)=>row.flatMap((x,k)=>x>0?[[i+1,j+1,k+1,x.toExponential(4)]]:[]))))+
  table(['№','Строка CR','Тепло перераспределения, Дж'],s.records.flatMap(({maxwell:m},i)=>(m?.neutrals?.redistribution?.heat_J||[]).map((x,j)=>[i+1,j+1,x.toExponential(4)])))+
  table(['№','Газ','Ионизовано','Вернулось','Δ атомов','Δpₓ, Н·с','Δpᵧ, Н·с','ΔpZ, Н·с'],s.records.flatMap(({maxwell:m},i)=>(m?.neutrals?.impulse_Ns||[]).map((v,j)=>[i+1,j+1,fmt(m.neutrals.ionized[j]),fmt(m.neutrals.returned?.[j]||0),fmt((m.neutrals.returned?.[j]||0)-m.neutrals.ionized[j]),...v.map(x=>x.toExponential(4))]))):'')+
@@ -244,6 +268,12 @@ export function seriesPlots({series:s,cloud:n,wave3d:w}){
   s.spectra.forEach((spec,i)=>list.push([trace.length?'Экран после серии':'Экран после импульса '+(i+1),'нм',['R','T','A'],'film-'+(i+1),['lambda_nm','R','T','A'],spec]))
   s.records.forEach((pop,j)=>{
   if(pop.maxwell){
+   const dist=pop.maxwell.neutrals?.redistribution
+   if(dist?.nodes)for(let i=0;i<dist.transfer.length;i++){
+    const rows=dist.spectrum.slice(i*dist.nodes,(i+1)*dist.nodes)
+    list.push(['Выход фотонов · окно '+(j+1)+' · линия '+(i+1),'см⁻¹',['Фотонов на узел'],
+      'photons-'+(j+1)+'-'+(i+1),['wavenumber_cm_inverse','escaped_photons'],rows,[0,1]])
+   }
    for(const component of pop.maxwell.neutrals?.components||[]){
     const planes=new Map()
     const width=pop.maxwell.cells.reduce((max,c)=>Math.max(max,c[5]),0)
