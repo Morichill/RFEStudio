@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 432" font-family="Arial, sans-serif" fill="#f0f6ff"><rect width="960" height="432" rx="16" fill="#101d31"/>
+<text x="36" y="47" font-size="26" text-anchor="start" fill="#eef6ff">Смесь ионов   /   Куда перешла энергия за 516 шагов PIC</text>
+<text x="36" y="82" font-size="17" text-anchor="start" fill="#bad1e5">Три перекрывающихся импульса   ·   OpenCL   ·   синтетические параметры</text>
+<text x="36" y="135" font-size="19" text-anchor="start" fill="#eef6ff">Начальная энергия и внешние источники</text>
+<text x="920" y="135" font-size="24" text-anchor="end" fill="#46dcca">654,480 фДж</text>
+<rect x="36.000" y="155" height="38" width="778.345" fill="#46dcca"/>
+<circle cx="43" cy="238" r="6" fill="#46dcca"/>
+<text x="61" y="244" font-size="18" text-anchor="start" fill="#eef6ff">Кинетическая энергия</text>
+<text x="457" y="244" font-size="18" text-anchor="end" fill="#46dcca">576,257 фДж</text>
+<rect x="814.345" y="155" height="38" width="60.420" fill="#8bb6ff"/>
+<circle cx="43" cy="281" r="6" fill="#8bb6ff"/>
+<text x="61" y="287" font-size="18" text-anchor="start" fill="#eef6ff">Ионизация</text>
+<text x="457" y="287" font-size="18" text-anchor="end" fill="#8bb6ff">44,733 фДж</text>
+<rect x="874.765" y="155" height="38" width="24.011" fill="#ffce77"/>
+<circle cx="43" cy="324" r="6" fill="#ffce77"/>
+<text x="61" y="330" font-size="18" text-anchor="start" fill="#eef6ff">Вылет из области¹</text>
+<text x="457" y="330" font-size="18" text-anchor="end" fill="#ffce77">17,777 фДж</text>
+<rect x="898.776" y="155" height="38" width="13.417" fill="#ed98ba"/>
+<circle cx="503" cy="238" r="6" fill="#ed98ba"/>
+<text x="521" y="244" font-size="18" text-anchor="start" fill="#eef6ff">Без получателя</text>
+<text x="917" y="244" font-size="18" text-anchor="end" fill="#ed98ba">9,933 фДж</text>
+<rect x="912.193" y="155" height="38" width="6.260" fill="#b3a2f7"/>
+<circle cx="503" cy="281" r="6" fill="#b3a2f7"/>
+<text x="521" y="287" font-size="18" text-anchor="start" fill="#eef6ff">Передано мишени</text>
+<text x="917" y="287" font-size="18" text-anchor="end" fill="#b3a2f7">4,635 фДж</text>
+<rect x="918.453" y="155" height="38" width="1.547" fill="#eef5ff"/>
+<circle cx="503" cy="324" r="6" fill="#eef5ff"/>
+<text x="521" y="330" font-size="18" text-anchor="start" fill="#eef6ff">Поле</text>
+<text x="917" y="330" font-size="18" text-anchor="end" fill="#eef5ff">1,145 фДж</text>
+<text x="36" y="377" font-size="16" text-anchor="start" fill="#bad1e5">¹ Боковые и верхняя границы. Энергия нижней границы учтена отдельно.</text>
+<text x="36" y="404" font-size="16" text-anchor="start" fill="#bad1e5">За одну синхронизацию поправка не превышала 0,027% тепловой энергии электронов.</text>
+</svg>

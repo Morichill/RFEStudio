@@ -14,6 +14,9 @@ const opts=[
  ['seed_ne','Начальная nₑ PIC, м⁻³ · 0 из факела',0,0,1e27],
  ['ion_u','Масса иона, а.е.м.',40,1,300],['ion_K','Начальная T ионов, К',300,0,1e7],
  ['z_max','Максимальный заряд иона',1,1,4,1],
+ ['excited_fraction','Доля возбуждённых нейтралов',0,0,1],
+ ['g_ratio','Веса уровней g₀/g₁',1,1e-6,1e6],
+ ['opal_eV','Ширина спектра вторичных, эВ · 0 поровну',0,0,1e5],
  ['ln_lambda','Кулоновский логарифм',8,1,40],
  ['gauss_steps','Коррекции Гаусса за шаг PIC',0,0,64,1],
  ['pic_slots','Мест на пару с учётом вторичных',8,2,16,1],
@@ -54,12 +57,20 @@ export function seriesInput(cfg,val,check){
  ${check('leaf_wave','Максвелл на листьях AMR · открытые границы и PML',s?.leaf_wave)}
  ${check('pic','Электроны PIC вместо тока Друде · только с AMR',s?.pic)}
  <small>Для AMR включите динамику Максвелла. Начните с 10 фс, без паузы и остывания. Шаг ограничен скоростью света. PML занимает края внутри области. Без подвижных ионов фон неподвижен.</small>
- ${check('ions','Подвижные однозарядные ионы · нужен PIC',s?.ions)}
+ ${check('ions','Подвижные ионы · нужен PIC',s?.ions)}
  ${check('mcc','PIC-MCC · столкновения, ионизация и рекомбинация · нужны ионы',s?.mcc)}
  ${check('coulomb','Кулоновские столкновения e–e, e–i и i–i · нужны ионы',s?.coulomb)}
  ${check('local_pairs','Рекомбинация со случайным ионом листа · PIC-MCC',s?.local_pairs)}
  ${check('pic_heat','Передача энергии PIC газу и поверхности мишени · PIC-MCC',s?.pic_heat)}
  ${lxControls}
+ <details><summary>Смесь ионов и баланс энергии</summary>
+ <label>Имя, масса в а.е.м., относительная доля и Z через пробел · один сорт на строку
+ <textarea id="ap-species" rows="4" placeholder="A 4 3 1&#10;B 40 1 2">${esc((s?.species||[]).map(x=>x.join(' ')).join('\n'))}</textarea></label>
+ <small>До четырёх сортов. Нужно по две частицы на сорт, Z не выше заданного максимума. Пустое поле оставляет один сорт. Нейтральная мишень одна, новые ионы принадлежат первому сорту. Для своих ступеней допишите три пары «порог в эВ сечение в м²» от +1 до +4. Они заменят общие таблицы ионов этого сорта.</small>
+ ${check('dense_pairs','Экранирование и блокировка Паули · нужны кулоновские пары',s?.dense_pairs)}
+ ${check('face_ampere','Закон Ампера на гранях · PML и коррекции Гаусса задайте равными 0',s?.face_ampere)}
+ ${check('energy_projection','Согласовать энергию поля и электронов · нужны токи на гранях',s?.energy_projection)}
+ <small>Проекция сохраняет импульс электронов и останавливает расчёт при поправке свыше 5% их тепловой энергии за синхронизацию. Для диагностики сначала отключите её. Для девозбуждения задайте таблицу возбуждения, долю и отношение весов уровней.</small></details>
  <details><summary>Последовательная ионизация · Z от 1 до 4</summary>
  <small>При Z выше 1 используется локальный подбор пар. Таблицы LXCat заменяют значения соответствующей ступени. Без таблиц и с нулевыми сечениями повышения заряда нет.</small>
  <label>Пороги 1→2, 2→3, 3→4, эВ<input id="ap-ion_thresholds" value="${esc((s?.ion_thresholds||[30,50,80]).join(' '))}"></label>
@@ -80,7 +91,13 @@ export function readSeries(c,read){
  const s=c.series=Object.fromEntries(opts.map(([key])=>[key,read('film-'+key)]))
  s.continue_plume=$('ap-continue').checked
  s.feedback=$('ap-feedback').checked
- for(const key of ['burst','backheat','recycle','separate','em','gpu_field','coherent','maxwell','leaf_wave','pic','wall_diffusion','ions','mcc','coulomb','local_pairs','pic_heat','field_amr','wall_fitted'])s[key]=$('ap-'+key).checked
+ for(const key of ['burst','backheat','recycle','separate','em','gpu_field','coherent','maxwell','leaf_wave','pic','wall_diffusion','ions','mcc','coulomb','local_pairs','pic_heat','dense_pairs','face_ampere','energy_projection','field_amr','wall_fitted'])s[key]=$('ap-'+key).checked
+ const species=$('ap-species').value.trim()
+ if(species)s.species=species.split(/\n+/).map(line=>{
+  const [name,...v]=line.trim().split(/\s+/)
+  if(![3,9].includes(v.length)||!v.map(Number).every(Number.isFinite))throw Error('Введите имя, массу, пропорцию и заряд иона.')
+  return [name,...v.map(Number)]
+ })
  const tables=$('lx-list').selectedTables()
  if(Object.keys(tables).length)s.lxcat=tables
  for(const key of ['ion_thresholds','ion_cross']){
@@ -123,6 +140,13 @@ export function seriesSummary({series:s}){
  s.records.map(({maxwell:m},i)=>[i+1,...m.charge_states,m.pair_events[4],m.pair_events[5],m.pair_events[7]]))+
  table(['№','e–e','i–i','e–i','Вне малых углов','Газ, пДж','Мишень, пДж','Без приёмника, пДж'],
  s.records.map(({maxwell:m},i)=>[i+1,...m.pair_events.slice(0,4),fmt(m.heat_J*1e12),fmt(m.pic_target_J*1e12),fmt(m.pic_unused_J*1e12)]))+
+ (s.records.some(r=>r.maxwell.species?.length)?
+ table(['№','Сорт','Ионов с учётом веса','Заряд в e'],s.records.flatMap(({maxwell:m},i)=>(m.species||[]).map(([name,n,q])=>[i+1,esc(name),fmt(n),fmt(q)])))+
+ table(['№','Девозбуждения','Блокировки','Вторичные, пДж','Ионизация, пДж','Вылет, пДж'],
+ s.records.map(({maxwell:{balance:b}},i)=>[i+1,b?.superelastic||0,b?.blocked||0,...['secondary_J','ionization_J','escape_J'].map(k=>fmt((b?.[k]||0)*1e12))]))+
+ table(['№','Ток','Дефект обмена, пДж','Проекция, пДж','Макс. поправка, %','Дисбаланс, пДж','Отн. остаток учёта'],
+ s.records.map(({maxwell:m},i)=>[i+1,m.face_ampere?'Грани':'Объём',fmt((m.balance?.exchange_J||0)*1e12),fmt((m.balance?.projected_J||0)*1e12),fmt((m.balance?.max_projection||0)*100),fmt((m.balance?.physical_J||0)*1e12),fmt(m.balance?.relative||0)]))+
+ '<small>Дисбаланс включает влияние численной схемы. Остаток учёта исключает измеренные поправки. Для закона Ампера на гранях показана одна невязка Гаусса в обеих колонках. Полная разбивка энергии в JSON.</small>':'')+
  table(['№','Гаусс до, Кл/м³','После, Кл/м³','Поправка энергии, пДж'],
  s.records.map(({maxwell:m},i)=>[i+1,fmt(m.gauss_before),fmt(m.gauss_after),fmt(m.correction_J*1e12)])):'')+
  '<button id="ap-fields-export" type="button">Поля 3D CSV</button>':''}
