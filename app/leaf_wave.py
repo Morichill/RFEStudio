@@ -119,11 +119,15 @@ class LeafWave:
         self.u,self.q,self.j = [v.reshape(g.n,*x.shape[1:]).copy() for v,x in zip(pieces,fields[:3])]
         if self.stokes:
             extra = pieces[-1][:,0]*g.volume
+        if self.pic and self.pic.fluids:
+            self.pic.fluids.remap(move)
+        self.restore_mesh(before,extra if self.stokes else None)
+
+    def restore_mesh(self,before,extra):
+        g = self.g
         self.vol = g.volume
         self.faces = Faces(g,self.opt.get('pml',0))
         if self.pic:
-            if self.pic.fluids:
-                self.pic.fluids.remap(move)
             self.pic.rebin(g)
             if self.stokes:
                 from face_ampere import Stokes

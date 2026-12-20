@@ -12,7 +12,7 @@ def validate(s,cfg):
         raise ValueError('Проверьте нейтральную смесь и номер перехода.')
     if not all(isinstance(s.get(key,[]),list) for key in ('gas_velocity','gas_lines')):
         raise ValueError('Проверьте формат таблиц нейтралов.')
-    if not rows and (s.get('gas_velocity') or s.get('gas_lines')):
+    if not rows and (s.get('gas_velocity') or s.get('gas_lines') or s.get('gas_feedback') or s.get('gas_opacity')):
         raise ValueError('Сначала задайте состав нейтралов.')
     if not rows and not tables and not line:
         return
@@ -119,7 +119,8 @@ def sample(p,idx,cell,energy,speed,h,rand,active):
                     scale = 1./(p.grid.volume[cell]*np.maximum(energy,1.e-60))
                     up += (energy>delta)*p.bath[cell,20+l]*forward*scale
                     down += p.bath[cell,20+u]*reverse*scale
-        rates.append((ion*n,up,down,el*n,gap,xs[10]*e))
+        ground = p.bath[cell,20+p.fluids.indices[j][0]]/p.grid.volume[cell] if p.feedback and p.edges else n
+        rates.append((ion*ground,up,down,el*n,gap,xs[10]*e))
     total = sum(a+b+d+t for a,b,d,t,_,_ in rates)
     hit = active&(rand(1)<-np.expm1(-h*total*speed))
     draw = rand(2)*total
@@ -194,6 +195,7 @@ def heavy(p,ids,h,rand):
     draw = rand(35)*total
     hit = rand(5)<-np.expm1(-h*total*speed)
     cx = hit&(draw<charge)
+    recipient = p.kind[ids].copy()
     a[ids[cx],11:14] = 0.
     p.events[1] += cx.sum()
     draw -= charge
@@ -204,6 +206,7 @@ def heavy(p,ids,h,rand):
     for j,(el,ine,gap,mu) in enumerate(rates):
         use = hit&(draw<el+ine)
         if use.any():
+            recipient[use] = j
             loss = gap*(draw>=el)[use]
             speed2 = np.maximum(0.,speed[use]**2-2*loss/mu[use])
             ma,mb = mi[use,None],p.masses[j]
@@ -213,6 +216,13 @@ def heavy(p,ids,h,rand):
         hit &= ~use
         draw -= el+ine
     loss = .5*mi*a[ids,7]*((v*v).sum(axis=1)-(a[ids,11:14]**2).sum(axis=1))
+    if p.feedback:
+        for j in range(len(p.targets)):
+            use = recipient==j
+            pool = p.fluids.pool(j)
+            np.add.at(pool[:,3:6],cell[use],(mi[use]*a[ids[use],7])[:,None]*(v[use]-a[ids[use],11:14]))
+            np.add.at(pool[:,10],cell[use],loss[use])
+        return
     p.ledger[4] += loss.sum()
     if p.s.get('pic_heat'):
         np.add.at(p.release,cell,loss)

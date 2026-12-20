@@ -292,24 +292,24 @@ class Octree:
                                  int(flags.sum()), self.n])
 
     def remap(self, gas, split, wave=None):
-        if split is not None:
-            old = self.ids.ravel()
-        names = ('absorbed', 'reflected', 'injected', 'escaped', 'radiation')
-        electronic = gas.ee+gas.sea() if gas.cold_enabled else gas.ee
-        state = np.column_stack((gas.pop, gas.momentum, electronic, gas.eh+.5*gas.mass*gas.speed**2,
-                                 *(getattr(gas, key) for key in names)))/self.length[:, None]
-        old_volume = self.volume
         if split is None:
             from amr_device import select
             remap = select(self,gas,wave)
             if remap is None:
                 return
             self.history.append([self.attempts,*[float(w.min()*1e6) for w in self.width],(self.n-self.parents)//7,self.n])
-        else:
-            self.build(split,gas.gpu)
-            new = self.ids.ravel()
-            weights = self.length[new]/np.bincount(new)[new]
-            remap = csr_matrix((weights, (new, old)), shape=(self.n, len(state)))
+            remap.transfer(gas)
+            return
+        old = self.ids.ravel()
+        names = ('absorbed', 'reflected', 'injected', 'escaped', 'radiation')
+        electronic = gas.ee+gas.sea() if gas.cold_enabled else gas.ee
+        state = np.column_stack((gas.pop, gas.momentum, electronic, gas.eh+.5*gas.mass*gas.speed**2,
+                                 *(getattr(gas, key) for key in names)))/self.length[:, None]
+        old_volume = self.volume
+        self.build(split,gas.gpu)
+        new = self.ids.ravel()
+        weights = self.length[new]/np.bincount(new)[new]
+        remap = csr_matrix((weights, (new, old)), shape=(self.n, len(state)))
         from grid_ops import gather
         if gas.cr is not None:
             state = np.column_stack((state,gas.cr.values/gas.length[:,None]))
@@ -330,11 +330,8 @@ class Octree:
             setattr(gas, key, column.copy())
         gas.pending, gas.light_e = np.zeros((2, self.n))
         previous = np.vstack((gas.peaks, gas.max_z)).T
-        if split is None:
-            peaks = remap.apply(previous,True).T
-        else:
-            peaks = np.zeros((6,self.n))
-            np.maximum.at(peaks.T,new,previous[old])
+        peaks = np.zeros((6,self.n))
+        np.maximum.at(peaks.T,new,previous[old])
         gas.peaks, gas.max_z = peaks[:5], peaks[5]
         gas.state()
 

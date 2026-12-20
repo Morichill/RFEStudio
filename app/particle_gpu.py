@@ -154,7 +154,7 @@ def pic_buffers(cfg):
     import neutral_gas,multifluid
     pairs = leaves*s.get('ppc',8)*(s.get('pic_slots',8) if s.get('mcc') and neutral_gas.births(s) else 1)
     depth = vol['spatial']['angular'].get('depth',1)
-    topology = dict(amr_csr=8*(1+26*leaves),amr_ids=8*n*8**depth,amr_next=8*n*8**depth,amr_cells=40*leaves)
+    topology = dict(amr_active=4,amr_prev=40*leaves,amr_csr=8*(1+26*leaves),amr_ids=8*n*8**depth,amr_next=8*n*8**depth,amr_cells=40*leaves)
     if not s.get('pic'):
         return topology
     if s.get('gas_lines') or s.get('gas_velocity'):
@@ -238,7 +238,8 @@ class GPU:
                 code += amr_device.KERNELS
             if pic and 'pic_pairs' in pic:
                 from kinetic_gpu import NAMES,KERNELS as PIC
-                code += PIC
+                from trapping import KERNELS as PHOTONS
+                code += PIC+PHOTONS
             source = ct.c_char_p(code.encode())
             prog = new('Program', self.context, 1, ct.byref(source), None, method='ProgramWithSource')
             if cl.clBuildProgram(prog, 0, None, None, None, None):

@@ -22,7 +22,7 @@ __kernel void gather_map(__global const double *x,__global double *out,
 }
 // One root per worker, Morton order matches the recursive CPU path.
 // Marks are breadth-first flags for up to three refinement levels.
-__kernel void expand_tree(__global const double *input,__global double *out,
+inline void do_expand_tree(__global const double *input,__global double *out,
                           double nx0,double ny0,double factor0,double stride0){
     int id=get_global_id(0),nx=(int)nx0,ny=(int)ny0,f=(int)factor0;
     int base=id*(int)stride0,row=(int)input[base++];
@@ -41,6 +41,7 @@ __kernel void expand_tree(__global const double *input,__global double *out,
         m+=width*width*width;
     }
 }
+__kernel void expand_tree(__global const double *input,__global double *out,double nx0,double ny0,double factor0,double stride0){do_expand_tree(input,out,nx0,ny0,factor0,stride0);}
 __kernel void paint_leaves(__global const double *box,__global double *ids,double nx0,double ny0){
     int i=get_global_id(0), nx=(int)nx0,ny=(int)ny0;
     int4 cell=convert_int4(vload4(i,box));
@@ -50,7 +51,7 @@ __kernel void paint_leaves(__global const double *box,__global double *ids,doubl
 }
 // Consume paint_leaves inputs and outputs in place. A balanced positive
 // face has at most four neighbours, ordered by leaf id to match CPU CSR.
-__kernel void leaf_faces(__global const double *box,__global const double *ids,
+inline void do_leaf_faces(__global const double *box,__global const double *ids,
                          __global double *out,int nx,int ny,int nz,int stride){
     int t=get_global_id(0),i=t/3,d=t%3;
     int4 b=convert_int4(vload4(0,box+stride*i));
@@ -74,6 +75,7 @@ __kernel void leaf_faces(__global const double *box,__global const double *ids,
     }
     for(int j=0;j<4;j++){out[8*t+j]=neighbours[j];out[8*t+4+j]=amount[j];}
 }
+__kernel void leaf_faces(__global const double *box,__global const double *ids,__global double *out,int nx,int ny,int nz,int stride){do_leaf_faces(box,ids,out,nx,ny,nz,stride);}
 __kernel void refine_score(__global const double *x,__global double *out,
                            double nx0,double ny0,double nz0){
     int i=get_global_id(0), nx=(int)nx0,ny=(int)ny0,nz=(int)nz0;

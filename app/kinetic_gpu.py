@@ -4,7 +4,7 @@ import numpy as np
 from scipy.constants import c,e,m_e,epsilon_0
 from particle_gpu import I,P,S,U,check
 
-NAMES = ('pic_attenuate','pic_moments','pic_stokes','pic_reconstruct','pic_group','pic_pairs_step','pic_clear','pic_bin','pic_push','pic_kick','pic_residual','pic_correct')
+NAMES = ('gas_photons','pic_attenuate','pic_moments','pic_stokes','pic_reconstruct','pic_group','pic_pairs_step','pic_clear','pic_bin','pic_push','pic_kick','pic_residual','pic_correct')
 KERNELS = r"""
 #pragma OPENCL EXTENSION cl_khr_int64_base_atomics : enable
 #define QE 1.602176634e-19
@@ -223,7 +223,21 @@ inline int reserve_level(volatile __global double *p,double cap,double weight){
     }
 }
 inline int bath_size(__global const double *cfg){return max(16,-(int)cfg[57]);}
-inline int line_count(__global const double *cfg){return (bath_size(cfg)-20)/2-(int)cfg[59];}
+inline int pic_levels(__global const double *cfg){return (int)(cfg[59]<0?-1-cfg[59]:cfg[59]);}
+inline int line_count(__global const double *cfg){return (bath_size(cfg)-20-(cfg[59]<0?44:0))/2-pic_levels(cfg);}
+inline void recoil(__global double *out,double3 impulse,double energy){
+    for(int d=0;d<3;d++)accumulate(out+3+d,impulse[d]);
+    if(energy)accumulate(out+10,energy);
+}
+inline int ion_reserve(__global double *pool,__global double *out,int N,double weight){
+    int at=(int)out[0];
+    if(!reserve_level(out+2,nextafter(out[1],0.),weight))return 0;
+    if(at&&!reserve_level(pool+at+N,pool[at],weight)){
+        accumulate(out+2,-weight);
+        return 0;
+    }
+    return 1;
+}
 inline double density_at(__global const double *cfg,__global const double *pool,int j){
     return cfg[57]<0?pool[16+j]:cfg[61+8*j];
 }
@@ -240,7 +254,8 @@ inline double4 channels(__global const double *cfg,__global const double *xs,
             if(en>q[3])up+=pool[20+(int)q[1]]*q[4]*scale;
             down+=pool[20+(int)q[2]]*q[5]*scale;
         }
-        return (double4)(density*section(x,2,en/QE),up,down,density*section(x,0,en/QE));
+        double ground=cfg[59]<0?pool[(int)pool[bath_size(cfg)-44+11*j]]/V:density;
+        return (double4)(ground*section(x,2,en/QE),up,down,density*section(x,0,en/QE));
     }
     double low=density*(1-b[2]),high=density*b[2],ratio=b[3],gap=QE*x[6];
     if(cfg[57]>0&&!j){low=pool[0]/V;high=pool[1]/V;gap=cfg[58];ratio=cfg[59];}
@@ -306,7 +321,7 @@ __kernel void pic_push(__global double *D,__global double *A,__global const doub
                     if(choice>=ion&&choice<ion+excite+reverse){
                         if(cfg[57]<0&&line_count(cfg)>0){
                             linked=1;accepted=0;
-                            int N=(int)cfg[59];
+                            int N=pic_levels(cfg);
                             double ticket=choice-ion-(level?excite:0.),scale=1./(V*fmax(en,1.e-60));
                             for(int r=0;r<line_count(cfg);r++){
                                 __global const double *q=xs+(int)cfg[58]+7*r;
@@ -329,8 +344,13 @@ __kernel void pic_push(__global double *D,__global double *A,__global const doub
                     double z=2*luck(ix,tick,3,seed)-1,phi=2*PI*luck(ix,tick,4,seed);
                     double r=sqrt(1-z*z);
                     double3 dir=(double3)(r*cos(phi),r*sin(phi),z);
+                    __global double *out=pool+(cfg[59]<0?bath_size(cfg)-44+11*kind:0);
+                    double3 initial_v=v;
                     if(choice<ion){
                         if(!vacant)accumulate(a+17,1.);
+                        else if(cfg[59]<0&&!ion_reserve(pool,out,pic_levels(cfg),p[15])){
+                            accumulate(pool,1.);accumulate(pool+4+kind,-1.);
+                        }
                         else{
                             uint bit=vacant&(-vacant);
                             vacant^=bit;
@@ -348,6 +368,15 @@ __kernel void pic_push(__global double *D,__global double *A,__global const doub
                             vstore3(vload3(0,p),0,kid+8);
                             vstore3(-v,1,kid);
                             vstore3((double3)(0.),1,kid+8);
+                            if(cfg[59]<0){
+                                double z1=2*luck(ix,tick,38,seed)-1,angle=2*PI*luck(ix,tick,39,seed);
+                                double r1=sqrt(1-z1*z1),mw=cfg[22+kind]*p[15];
+                                double3 mean=vload3(0,out+6);
+                                double3 vi=mean+sqrt(fmax(0.,out[9]-dot(mean,mean)))*(double3)(r1*cos(angle),r1*sin(angle),z1);
+                                vstore3(vi,1,kid+8);
+                                recoil(out,-mw*vi,-.5*mw*dot(vi,vi));
+                                initial_v+=v;
+                            }
                             kid[7]=kid[15]=p[15];kid[6]=kid[14]=1.;
                             accumulate(a+15,1.);
                         }
@@ -364,6 +393,7 @@ __kernel void pic_push(__global double *D,__global double *A,__global const doub
                     }else{
                         vstore3(speed*dir,1,p);accumulate(a+13,1.);
                     }
+                    if(cfg[59]<0)recoil(out,ME*p[15]*(initial_v-vload3(1,p)),0.);
                     }
                 }
             }
@@ -383,12 +413,15 @@ __kernel void pic_push(__global double *D,__global double *A,__global const doub
                     cx+=w.x;hard+=w.y+w.z;
                 }
                 if(luck(ix,tick,5,seed)<-expm1(-dt*(cx+hard)*speed)){
+                    double3 old_v=v;
+                    int recipient=kind;
                     double select=luck(ix,tick,35,seed)*(cx+hard)-cx;
                     if(select<0.){
                         v=(double3)(0.);accumulate(A+32*i+14,1.);
                     }else for(int j=0;j<ng;j++){
                         double3 w=heavy_channels(cfg,pool,j,kind,mass,v2);
                         if(select<w.y+w.z){
+                            recipient=j;
                             int inelastic=select>=w.y;
                             double mb=cfg[22+j],mu=mass*mb/(mass+mb);
                             double loss=inelastic?cfg[67+8*j]:0.;
@@ -403,8 +436,11 @@ __kernel void pic_push(__global double *D,__global double *A,__global const doub
                         select-=w.y+w.z;
                     }
                     double released=.5*mass*p[7]*(v2-dot(v,v));
-                    accumulate(stats+33*i+19,released);
-                    if(cfg[18])accumulate(stats+33*i+12,released);
+                    if(cfg[59]<0)recoil(pool+bath_size(cfg)-44+11*recipient,mass*p[7]*(old_v-v),released);
+                    else{
+                        accumulate(stats+33*i+19,released);
+                        if(cfg[18])accumulate(stats+33*i+12,released);
+                    }
                 }
             }
             double3 E=vload3(2,cfg),B=(double3)(0.,0.,cfg[9]);
@@ -726,6 +762,8 @@ def advance(wave,card,cloud,h,groups,external):
                 p.line,p.gap,p.ratio_cr,p.targets.ravel()]
     if p.fluids:
         cfg[57:60] = -p.stride,len(p.xs)-7*len(p.edges),len(p.fluids.levels)
+        if p.feedback:
+            cfg[59] = -1-cfg[59]
     rows = np.zeros((g.n,32))
     a,b,tmp = map(P,card.scratch[:3])
     card.upload(L,cfg,'pic_push')

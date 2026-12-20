@@ -87,9 +87,15 @@ def estimate(kind,d,nbytes=0):
                             from spatial import angular_limit
                             leaves = angular_limit(spatial, voxels)
                             series = controls.get('series',{})
+                            if gpu:
+                                # Combined AMR state plus tiled upload and output views.
+                                ram += leaves*8*(64+6*series.get('bins',0))*4
                             if series.get('leaf_wave'):
                                 import neutral_gas,multifluid
                                 if series.get("gas_lines") or series.get("gas_velocity"):
+                                    if series.get('gas_opacity'):
+                                        ram += 128*voxels*8**spatial['angular'].get('depth',1)
+                                        disk += 128*len(series['gas_opacity'])*series['shots']
                                     disk += leaves*series["shots"]*512*len(series["neutral_gases"])
                                     ram += leaves*(256*multifluid.stride(series)+2048*series["shots"]*len(series["neutral_gases"]))
                                 points = sum(len(row['data']) for table in series.get('neutral_tables',[])

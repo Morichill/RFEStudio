@@ -74,6 +74,7 @@ class Kinetic:
             v = np.random.default_rng(self.seed).normal(size=(self.n//2,3))*np.sqrt(k*s.get('ion_K',300.)/self.mi[::2,None][:self.n//2])
             a[::2,11:14],a[1::2,11:14] = v,-v
         import multifluid
+        self.feedback = s.get('gas_feedback',False)
         self.stride = multifluid.stride(s)
         self.fluids = multifluid.Fluids(self) if self.stride>16 else None
         self.edges = self.fluids.edges if self.fluids else []
@@ -136,6 +137,8 @@ class Kinetic:
         loss_i = .5*self.mi[js]*a[js,7]*(a[js,11:14]**2).sum(axis=1)
         speed = np.linalg.norm(a[idx,3:6],axis=1)
         energy = .5*m_e*speed**2
+        if self.feedback:
+            previous = a[idx,3:6].copy()
         kind,event,loss,linked = neutral_gas.sample(self,idx,cell,energy,speed,h,u,~recombine)
         birth,excited,down,scatter = (event==j for j in range(1,5))
         a[idx[excited],3:6] *= np.sqrt(1-loss[excited]/energy[excited])[:,None]
@@ -165,6 +168,12 @@ class Kinetic:
                 free[target,family] = False
             self.events[4] += (birth&(dest<0)).sum()
             birth &= dest>=0
+            if self.feedback:
+                for row in np.flatnonzero(birth):
+                    if not self.fluids.reserve(kind[row],cell[row],a[idx[row],15]):
+                        birth[row] = False
+                        self.bath[cell[row],0] += 1
+                        self.bath[cell[row],4+kind[row]] -= 1
             ids = idx[birth]
             available = energy[birth]-loss[birth]
             sec = .5*available
@@ -184,6 +193,27 @@ class Kinetic:
             a[child,7] = a[child,15] = a[ids,15]
             a[child,6] = a[child,14] = 1.
             self.events[2] += len(ids)
+            if self.feedback:
+                z,phi = 2*u(38)[birth]-1,2*np.pi*u(39)[birth]
+                r = np.sqrt(1-z*z)
+                axis = np.column_stack((r*np.cos(phi),r*np.sin(phi),z))
+                for j in range(len(self.targets)):
+                    mask = kind[birth]==j
+                    rows = cell[birth][mask]
+                    pool = self.fluids.pool(j)
+                    mean = pool[rows,6:9]
+                    thermal = np.sqrt(np.maximum(0.,pool[rows,9]-(mean*mean).sum(axis=1)))
+                    vi = mean+thermal[:,None]*axis[mask]
+                    a[child[mask],11:14] = vi
+                    mass = self.masses[j]*a[child[mask],7]
+                    np.add.at(pool[:,3:6],rows,-mass[:,None]*vi)
+                    np.add.at(pool[:,10],rows,-.5*mass*(vi*vi).sum(axis=1))
+                previous[birth] += v
+        if self.feedback:
+            for j in range(len(self.targets)):
+                mask = (kind==j)&(birth|scatter|excited|down)
+                momentum = (previous[mask]-a[idx[mask],3:6])*m_e*a[idx[mask],15,None]
+                np.add.at(self.fluids.pool(j)[:,3:6],cell[mask],momentum)
         if self.mobile:
             idx = np.flatnonzero(a[:,14])
             neutral_gas.heavy(self,idx,h,u)

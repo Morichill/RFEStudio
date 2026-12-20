@@ -11,6 +11,13 @@ def validate(s):
     drift = s.get('gas_velocity',[])
     if not isinstance(lines,list) or not isinstance(drift,list):
         raise ValueError('Ожидаются таблицы переходов и скоростей.')
+    feedback = s.get('gas_feedback',False)
+    opacity = s.get('gas_opacity',[])
+    if type(feedback)!=bool or not isinstance(opacity,list) or (opacity and (len(opacity)!=len(lines)
+            or any(type(x) not in (int,float) or not 0<=x<=1.e-12 for x in opacity))):
+        raise ValueError('Для каждой линии укажите сечение поглощения от 0 до 10⁻¹² м².')
+    if feedback and not (s.get('ions') and (lines or drift)):
+        raise ValueError('Для отдачи нужны подвижные ионы и раздельные газы.')
     if not lines and not drift:
         return
     gases = s.get('neutral_gases',[])
@@ -56,7 +63,7 @@ def layout(s):
 
 def stride(s):
     levels,edges = layout(s)
-    return 16 if not (edges or s.get('gas_velocity')) else 20+2*(len(levels)+len(edges))
+    return 16 if not (edges or s.get('gas_velocity')) else 20+2*(len(levels)+len(edges))+44*int(s.get("gas_feedback",False))
 
 
 def primitive(q):
@@ -113,6 +120,11 @@ class Fluids:
 
     def restart(self):
         self.start = self.totals()
+        self.reabsorbed = np.zeros(len(self.edges))
+        self.absorbed_J = self.exchange_J = 0.
+        self.ionized = np.zeros(len(self.q))
+        self.impulse = np.zeros((len(self.q),3))
+        self.starved = 0.
         self.events = np.zeros((len(self.edges),3))
         self.radiation = self.unresolved = 0.
         self.steps = 0
@@ -212,15 +224,58 @@ class Fluids:
         for _,_,u,_,_,_,A in self.edges:
             total[u] += A
         change = np.zeros((g.n,N))
+        opacity = self.p.s.get('gas_opacity',[])
+        pump = np.zeros_like(change)
         for i,(_,l,u,gap,_,_,A) in enumerate(self.edges):
             if A:
                 number = b[:,20+u]*(-np.expm1(-total[u]*dt))*(A/total[u])
                 change[:,l] += number
                 change[:,u] -= number
                 self.events[i,2] += number.sum()
-                self.radiation += number.sum()*gap
+                escaped = number.sum()
+                if opacity and opacity[i] and escaped:
+                    from trapping import absorb
+                    if progress:
+                        progress()
+                    absorbed = absorb(g,number,b[:,20+l]/g.volume*opacity[i],card)
+                    if np.any(absorbed>np.maximum(0.,b[:,20+l]+pump[:,l])*(1.+1.e-12)):
+                        raise ArithmeticError('Поглощение исчерпало нижний уровень. Уменьшите шаг газа.')
+                    pump[:,l] -= absorbed
+                    change[:,u] += absorbed
+                    self.reabsorbed[i] += absorbed.sum()
+                    self.absorbed_J += absorbed.sum()*gap
+                    escaped -= absorbed.sum()
+                self.radiation += max(0.,escaped)*gap
+        change += pump
         b[:,20:20+N] += change
+        if np.any(b[:,20:20+N]<-1.e-11*np.maximum(1.,b[:,20:20+N].sum(axis=1,keepdims=True))):
+            raise ArithmeticError('Уменьшите шаг газовой кинетики для совместного распада и поглощения.')
         np.maximum(b[:,20:20+N],0.,out=b[:,20:20+N])
+        if getattr(self.p,'feedback',False):
+            for j,(q,ids) in enumerate(zip(self.q,self.indices)):
+                pool = self.pool(j)
+                pool[:,0] = 20+ids[0] if N else 0
+                pool[:,1] = (q[:,0]/self.p.masses[j])*g.volume
+                pool[:,6:9] = q[:,1:4]/q[:,:1]
+                pool[:,9] = 2*q[:,4]/q[:,0]
+
+    def pool(self,j):
+        start = self.p.stride-44+11*j
+        return self.p.bath[:,start:start+11]
+
+    def reserve(self,j,cell,weight):
+        pool = self.pool(j)
+        at = int(pool[cell,0])
+        if at:
+            v = self.p.bath[cell]
+            if v[at+len(self.levels)]+weight>v[at]:
+                return False
+        if pool[cell,2]+weight>=pool[cell,1]:
+            return False
+        if at:
+            v[at+len(self.levels)] += weight
+        pool[cell,2] += weight
+        return True
 
     def finish(self,w):
         N = len(self.levels)
@@ -234,6 +289,21 @@ class Fluids:
             self.events[i,:2] += counts.sum(axis=0)
             w.cr_counts += counts.sum(axis=0)
             w.cr_J += diff.sum()*gap
+        if getattr(self.p,'feedback',False):
+            V = self.p.grid.volume
+            self.starved += b[:,0].sum()
+            for j,(q,ids) in enumerate(zip(self.q,self.indices)):
+                pool = self.pool(j)
+                lost = pool[:,2]
+                if N:
+                    b[:,20+ids[0]] -= lost
+                self.ionized[j] += lost.sum()
+                self.impulse[j] += pool[:,3:6].sum(axis=0)
+                q[:,0] -= lost*self.p.masses[j]/V
+                q[:,1:4] += pool[:,3:6]/V[:,None]
+                q[:,4] += pool[:,10]/V
+                self.exchange_J += pool[:,10].sum()
+                primitive(q)
         for q,ids in zip(self.q,self.indices):
             q[:,5:] = np.maximum(0.,b[:,20+ids])/self.p.grid.volume[:,None]
 
@@ -251,4 +321,6 @@ class Fluids:
             components.append(dict(gas=j+1,atoms=g.volume@n,mass_kg=g.volume@q[:,0],
                 levels_cm=[self.levels[i][1] for i in ids],populations=(g.volume@q[:,5:]).tolist(),
                 fields=np.column_stack((n,v,p/(n*k),p)).tolist()))
-        return dict(self.budget(),components=components,events=self.events.tolist(),steps=self.steps)
+        return dict(self.budget(),reabsorbed=self.reabsorbed.tolist(),absorbed_J=self.absorbed_J,
+                    ionized=self.ionized.tolist(),impulse_Ns=self.impulse.tolist(),starved=self.starved,
+                    exchange_J=self.exchange_J,components=components,events=self.events.tolist(),steps=self.steps)

@@ -88,7 +88,7 @@ def coupled(adapter,kinetic=False):
             [6.e25,2.e-20,2.e-20,6.,1.e-16,3.e-16,4.e-16,.008,.1,.7]],
             neutral_tables=[dict(zip(lxcat.CHANNELS[:3],blocks)),{}])
     if kinetic==6:
-        cfg['series'].update(gas_velocity=[[300.,0.,0.],[-100.,0.,20.]],
+        cfg['series'].update(gas_feedback=True,gas_opacity=[1.e-20,1.e-19,2.e-20,3.e-19],gas_velocity=[[300.,0.,0.],[-100.,0.,20.]],
             gas_lines=[[1,0,8000,1,3,1.e8,200],[1,0,12000,1,5,2.e8,250],
                        [2,0,10000,1,3,1.e8,210],[2,10000,15000,3,5,1.e8,400]])
     if kinetic==5:
@@ -119,6 +119,8 @@ def coupled(adapter,kinetic=False):
                 assert m['pair_events'][4]>0
                 if kinetic==6:
                     print('Transitions',m['neutrals']['events'])
+                    print('Feedback',m['neutrals']['ionized'],m['neutrals']['impulse_Ns'],m['neutrals']['absorbed_J'])
+                    assert min(m['neutrals']['ionized'])>0 and m['neutrals']['absorbed_J']>0
                     assert all(sum(a[:2])>0 for a in m['neutrals']['events'])
                     assert record['global_energy']['relative']<1.e-7
                 elif kinetic==5:
@@ -129,7 +131,8 @@ def coupled(adapter,kinetic=False):
             pair.append(m)
         if kinetic==6:
             a,b = (x['neutrals'] for x in pair)
-            np.testing.assert_allclose(a['events'],b['events'],rtol=1.e-8)
+            for key in ('events','ionized','reabsorbed','impulse_Ns'):
+                np.testing.assert_allclose(a[key],b[key],rtol=1.e-8,atol=1.e-32)
             for x,y in zip(a['components'],b['components']):
                 for key in ('fields','populations'):
                     np.testing.assert_allclose(x[key],y[key],rtol=1.e-8,atol=1.e-9)
@@ -151,7 +154,7 @@ def adaptive(adapter):
     from tests.test_volume_plume import gas
     from particle_gpu import GPU
     cap = 125*8**3*8
-    card = GPU(adapter,125,True,True,True,dict(amr_csr=8*(1+26*8192),amr_ids=cap,amr_next=cap,amr_cells=8192*40))
+    card = GPU(adapter,125,True,True,True,dict(amr_active=4,amr_prev=8192*40,amr_csr=8*(1+26*8192),amr_ids=cap,amr_next=cap,amr_cells=8192*40))
     try:
         for depth in (1,2,3):
             rng = np.random.default_rng(2443)

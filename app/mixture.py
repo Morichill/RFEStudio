@@ -90,7 +90,8 @@ def audit(w):
     side = escape-w.wall_in
     # Outgoing kinetic energy and heat must reach the receiver exactly once.
     unheated = 0. if w.opt.get('pic_heat') else capture+excite+gain
-    sinks = neutral+stage+routed+side+unheated-gain+w.cr_J+w.pml_J
+    transfer = p.fluids.exchange_J if getattr(p,'feedback',False) else 0.
+    sinks = transfer+neutral+stage+routed+side+unheated-gain+w.cr_J+w.pml_J
     # Work on particles is measured at Boris, independently of field kicks.
     exchange = work-bias+w.work-w.dust_work
     numerical = (w.wave_loss+w.removed-w.pml_J) if w.stokes else 0.
@@ -98,7 +99,7 @@ def audit(w):
                 -sinks-w.wave_loss-w.removed+numerical+w.pml_J)
     residual = physical+exchange+w.correction+w.projected-numerical
     scale = max(1e-200,w.start+w.initial_kinetic+abs(bias)+abs(exchange)+abs(w.correction)+abs(excite))
-    return dict(cr_J=w.cr_J,pml_J=w.pml_J,superelastic=int(super_count),boris_J=work,ionization_J=neutral+stage,
+    return dict(neutral_exchange_J=transfer,cr_J=w.cr_J,pml_J=w.pml_J,superelastic=int(super_count),boris_J=work,ionization_J=neutral+stage,
                 excitation_J=excite,capture_cx_J=capture,escape_J=escape,secondary_J=secondary,
                 blocked=int(blocked),bias_J=bias,initial_kinetic_J=w.initial_kinetic,
                 dust_J=w.dust_work,projected_J=w.projected,projected_abs_J=w.projected_abs,
