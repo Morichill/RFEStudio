@@ -1,5 +1,7 @@
 import {$,csv,esc,table} from './common.js'
 
+import {lxControls} from './lxcat.js'
+
 const opts=[
  ['shots','Импульсов',3,1,32,1],['gap_ns','Пауза после расчёта, нс',.05,0,1e12],['gap_step_ns','Макс. шаг факела в паузе, нс',.01,1e-6,1e3],
  ['period_ns','Период на общей шкале, нс',.05,0,1e9],
@@ -11,6 +13,8 @@ const opts=[
  ['pic_K','Начальная T электронов PIC, К',300,0,1e6],
  ['seed_ne','Начальная nₑ PIC, м⁻³ · 0 из факела',0,0,1e27],
  ['ion_u','Масса иона, а.е.м.',40,1,300],['ion_K','Начальная T ионов, К',300,0,1e7],
+ ['z_max','Максимальный заряд иона',1,1,4,1],
+ ['ln_lambda','Кулоновский логарифм',8,1,40],
  ['gauss_steps','Коррекции Гаусса за шаг PIC',0,0,64,1],
  ['pic_slots','Мест на пару с учётом вторичных',8,2,16,1],
  ['pic_seed','Начальное число PIC-MCC',271828,0,2147483647,1],
@@ -52,6 +56,14 @@ export function seriesInput(cfg,val,check){
  <small>Для AMR включите динамику Максвелла. Начните с 10 фс, без паузы и остывания. Шаг ограничен скоростью света. PML занимает края внутри области. Без подвижных ионов фон неподвижен.</small>
  ${check('ions','Подвижные однозарядные ионы · нужен PIC',s?.ions)}
  ${check('mcc','PIC-MCC · столкновения, ионизация и рекомбинация · нужны ионы',s?.mcc)}
+ ${check('coulomb','Кулоновские столкновения e–e, e–i и i–i · нужны ионы',s?.coulomb)}
+ ${check('local_pairs','Рекомбинация со случайным ионом листа · PIC-MCC',s?.local_pairs)}
+ ${check('pic_heat','Передача энергии PIC газу и поверхности мишени · PIC-MCC',s?.pic_heat)}
+ ${lxControls}
+ <details><summary>Последовательная ионизация · Z от 1 до 4</summary>
+ <small>При Z выше 1 используется локальный подбор пар. Таблицы LXCat заменяют значения соответствующей ступени. Без таблиц и с нулевыми сечениями повышения заряда нет.</small>
+ <label>Пороги 1→2, 2→3, 3→4, эВ<input id="ap-ion_thresholds" value="${esc((s?.ion_thresholds||[30,50,80]).join(' '))}"></label>
+ <label>Сечения выше порога, м²<input id="ap-ion_cross" value="${esc((s?.ion_cross||[0,0,0]).join(' '))}"></label></details>
  ${check('field_amr','Уточнять AMR по фронту поля и дебаевской длине',s?.field_amr)}
  <small>Сечения, концентрация нейтралов и коэффициент рекомбинации — учебный пример. Подберите их для своего газа. При выборе GPU частицы остаются в видеопамяти. Нужны OpenCL FP64 и 64-битные атомарные операции.</small>
  ${check('wall_diffusion','Диффузионное сопротивление у подложки · отдельные скорости',s?.wall_diffusion)}
@@ -68,7 +80,13 @@ export function readSeries(c,read){
  const s=c.series=Object.fromEntries(opts.map(([key])=>[key,read('film-'+key)]))
  s.continue_plume=$('ap-continue').checked
  s.feedback=$('ap-feedback').checked
- for(const key of ['burst','backheat','recycle','separate','em','gpu_field','coherent','maxwell','leaf_wave','pic','wall_diffusion','ions','mcc','field_amr','wall_fitted'])s[key]=$('ap-'+key).checked
+ for(const key of ['burst','backheat','recycle','separate','em','gpu_field','coherent','maxwell','leaf_wave','pic','wall_diffusion','ions','mcc','coulomb','local_pairs','pic_heat','field_amr','wall_fitted'])s[key]=$('ap-'+key).checked
+ const tables=$('lx-list').selectedTables()
+ if(Object.keys(tables).length)s.lxcat=tables
+ for(const key of ['ion_thresholds','ion_cross']){
+  s[key]=$('ap-'+key).value.trim().split(/\s+/).map(Number)
+  if(s[key].length!==3||!s[key].every(Number.isFinite))throw Error('Для трёх ступеней задайте три числа через пробел.')
+ }
  if(s.coherent){
   for(const key of ['phase_deg','polar_deg']){
    const raw=$('ap-'+key).value.trim()
@@ -101,6 +119,10 @@ export function seriesSummary({series:s}){
  (s.records.some(r=>r.maxwell.ion_count||r.maxwell.pic_count||r.maxwell.pic_gpu)?'<h3>Кинетика PIC · '+(s.records.some(r=>r.maxwell.pic_gpu)?'OpenCL':'CPU')+'</h3>'+
  table(['№','Ионы','Энергия ионов, пДж','Рассеяние','Перезарядка','Ионизация','Рекомбинация','Пропущено рождений'],
  s.records.map(({maxwell:m},i)=>[i+1,m.ion_count,fmt(m.ion_J*1e12),...m.events]))+
+ table(['№','Z = 1','Z = 2','Z = 3','Z = 4','Рост Z','Захват из другой пары','Возбуждение'],
+ s.records.map(({maxwell:m},i)=>[i+1,...m.charge_states,m.pair_events[4],m.pair_events[5],m.pair_events[7]]))+
+ table(['№','e–e','i–i','e–i','Вне малых углов','Газ, пДж','Мишень, пДж','Без приёмника, пДж'],
+ s.records.map(({maxwell:m},i)=>[i+1,...m.pair_events.slice(0,4),fmt(m.heat_J*1e12),fmt(m.pic_target_J*1e12),fmt(m.pic_unused_J*1e12)]))+
  table(['№','Гаусс до, Кл/м³','После, Кл/м³','Поправка энергии, пДж'],
  s.records.map(({maxwell:m},i)=>[i+1,fmt(m.gauss_before),fmt(m.gauss_after),fmt(m.correction_J*1e12)])):'')+
  '<button id="ap-fields-export" type="button">Поля 3D CSV</button>':''}
