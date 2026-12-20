@@ -195,7 +195,8 @@ class GPU:
                 from grid_ops import KERNELS as GRID
                 from solidwave import KERNELS as SOLID
                 from screen_gpu import KERNELS as SCREEN
-                code += DENSE+QUANTUM+KERNELS+GAS+AFTER+NANO+PARCEL+GRID+SOLID+SCREEN
+                from maxwell_gpu import KERNELS as MAXWELL
+                code += DENSE+QUANTUM+KERNELS+GAS+AFTER+NANO+PARCEL+GRID+SOLID+SCREEN+MAXWELL
                 if spatial:
                     from profile_gpu import KERNELS as PROFILES
                     code += PROFILES
@@ -213,7 +214,7 @@ class GPU:
             self.buffers = [new('MemObject', self.context, 1, size, None, method='Buffer') for size in sizes]
             if extended:
                 self.kernels = {name: new('Kernel', prog, name.encode())
-                                for name in ('poisson_step', 'paint_leaves', 'screen_optics', 'solid_wave', 'gather_map', 'refine_score', 'parcel', 'parcel_bins', 'nano_growth', 'nano_flux', 'acoustic', 'dipoles', 'laser', 'shield', 'react', 'spectrum', 'euler', 'rays3', 'subfaces')}
+                                for name in ('mw_local','mw_dft','mw_mode','poisson_step', 'paint_leaves', 'screen_optics', 'solid_wave', 'gather_map', 'refine_score', 'parcel', 'parcel_bins', 'nano_growth', 'nano_flux', 'acoustic', 'dipoles', 'laser', 'shield', 'react', 'spectrum', 'euler', 'rays3', 'subfaces')}
                 if spatial:
                     self.kernels['profile_w'] = new('Kernel', prog, b'profile_w')
                 if angular:
@@ -294,6 +295,45 @@ class GPU:
         if not np.isfinite(dest).all():
             raise ArithmeticError('Ошибка вычислений OpenCL в ядре '+name)
         return dest
+
+    def maxwell(self,state,shape,unit,co,si,coeff,kick,count,progress):
+        """Reuse scratch through all three transforms, rotations and substeps."""
+        n = len(state)
+        axes = []
+        stride = 6
+        data = [state.ravel(),np.column_stack((coeff,kick,unit,co,si)).ravel()]
+        offset = 25*n
+        for length in shape[::-1]:
+            phase = np.arange(length)*(2*np.pi/length)
+            data.append(np.column_stack((np.cos(phase),np.sin(phase))).ravel())
+            axes.append((I(length),I(stride),I(offset)))
+            offset += 2*length
+            stride *= length
+        if offset*8>self.sizes[0] or 12*n*8>min(self.sizes[1:]):
+            raise ValueError('Недостаточно места для полей Максвелла.')
+        self.upload(self.scratch[0],np.concatenate(data),'mw_local')
+        buf,a,b = map(P,self.scratch[:3])
+        def launch(name,size,*args):
+            kernel = self.kernels[name]
+            for slot,arg in enumerate(args):
+                check(self.cl.clSetKernelArg(kernel,slot,ct.sizeof(arg),ct.byref(arg)),name)
+            check(self.cl.clEnqueueNDRangeKernel(self.queue,kernel,1,None,ct.byref(S(size)),
+                                               None,0,None,None),name)
+        for j in range(count):
+            if j and j%8==0 and progress:
+                progress()
+            launch('mw_local',n,buf,a,I(n),I(0))
+            for inverse in (0,1):
+                for length,stride,offset in axes:
+                    launch('mw_dft',6*n,a,b,buf,length,stride,I(inverse),offset)
+                    a,b = b,a
+                if not inverse:
+                    launch('mw_mode',n,buf,a,I(n))
+            launch('mw_local',n,buf,a,I(n),I(1))
+        self.read(self.scratch[0],0,state,'mw_local')
+        if not np.isfinite(state).all():
+            raise ArithmeticError('Неустойчивое поле Максвелла OpenCL.')
+        return state
 
     def poisson(self, matrix, rhs, progress=None):
         """Resident CSR Jacobi iteration, diagonal scaling and residual in FP64."""

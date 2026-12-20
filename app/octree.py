@@ -71,7 +71,7 @@ class Octree:
             s = np.moveaxis(self.ids, 2-axis, 0)
             a, b = s[:-1].ravel(), s[1:].ravel()
             mask = a != b
-            key, copies = np.unique(a[mask]*self.n+b[mask], return_counts=True)
+            key, copies = np.unique(a[mask].astype(np.int64)*self.n+b[mask], return_counts=True)
             area = copies*self.area*self.spacing[2]/(self.factor**2*d)
             blocks.append(np.column_stack((key//self.n, key%self.n, np.full_like(key, axis),
                                            np.ones_like(key), area)))

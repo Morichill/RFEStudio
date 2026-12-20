@@ -23,11 +23,15 @@ def metal(opt, radius, wavelength):
     return np.sqrt(opt['eps']-opt['plasma']**2/(energy*(energy+1j*damping)))
 
 
+class MieRangeError(ValueError):
+    pass
+
+
 def mie(x, index):
     """Bohren-Huffman convention exp(-i omega t), outgoing Hankel h1."""
     nmax = int(np.ceil(x.max()+4*np.cbrt(x.max())+2))
     if nmax > 120 or np.max(abs(index*x)) > 400:
-        raise ValueError('Размер за диапазоном ряда Ми. Уменьшите размер частиц.')
+        raise MieRangeError('Размер за диапазоном ряда Ми. Уменьшите размер частиц.')
     ext, sca = np.zeros((2, len(x)))
     z = x*index
     for n in range(1, nmax+1):
@@ -127,6 +131,11 @@ def solve(cfg, extra, warnings, report, film=None):
         pixel = [idx%cfg['side'],idx//cfg['side']]
         selected = film.layer[idx]
         mass, number, _ = selected[selected[:,1]>0].T
+        # An effectively empty tail can have an arbitrarily large ratio m/N.
+        # Ignore it only in the optical sample, never in the mass balance.
+        eps = np.finfo(float).eps
+        keep = (number>eps*number.sum()) | (mass>eps*mass.sum())
+        mass,number = mass[keep],number[keep]
         radii = 1e9*np.cbrt(3*mass/(4*np.pi*film.rho*number))
         density = number/film.area
     elif 'cloud' in extra:
@@ -147,7 +156,11 @@ def solve(cfg, extra, warnings, report, film=None):
     for i, (r, weight) in enumerate(zip(radii, density/density.sum())):
         if i%8 == 0:
             report(99, 'Сечения Ми · сферы в воздухе')
-        a,b = mie(2*np.pi*r/wl, metal(opt, r, wl))
+        try:
+            a,b = mie(2*np.pi*r/wl, metal(opt, r, wl))
+        except MieRangeError:
+            warnings.append(f'Радиус {r:.4g} нм вне диапазона ряда Ми. Участок Ми и MEEP пропущен.')
+            return
         ext += weight*np.pi*r*r*a
         sca += weight*np.pi*r*r*b
     spheres, message = patch(radii, density, o['pitch'])

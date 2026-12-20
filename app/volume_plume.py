@@ -315,6 +315,8 @@ class VolumePlume(KineticPlume):
         super().sample(time)
         if self.cloud is not None:
             self.cloud.sample()
+            if self.cloud.maxwell is not None:
+                self.cloud.maxwell.sample(time)
         if self.cr is not None:
             self.cr.sample(time, self.area)
             if self.cr.continuum.quantum.active:

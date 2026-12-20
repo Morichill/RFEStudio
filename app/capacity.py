@@ -66,6 +66,9 @@ def estimate(kind,d,nbytes=0):
                 if "series" in controls:
                     ram += (512 if controls["series"].get("separate") else 352)*MiB
                     disk += 80*MiB
+                    if controls["series"].get("maxwell"):
+                        ram += 64*MiB+controls['series']['shots']*controls['side']**2*controls['volume']['nz']*1500
+                        disk += 32*MiB+controls['series']['shots']*controls['side']**2*controls['volume']['nz']*520
                 if "wave3d" in controls or "nano" in controls:
                     ram += 128*MiB
                     disk += 16*MiB

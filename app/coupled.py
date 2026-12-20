@@ -271,9 +271,14 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
     gaussian = cfg.get('mode') != 'cw' and cfg.get('temporal', 'gaussian') == 'gaussian'
     burst = film is not None and film.cfg.get('burst',False)
     if burst:
-        from pulsefilm import timeline
+        from pulsefilm import timeline,coherent_weights
         times,parts = timeline(film.cfg,tau,gaussian,cool,int(mesh))
-        weights = parts.sum(axis=1)/parts.sum()
+        net = coherent_weights(film.cfg,times,parts,tau,gaussian)
+        weights = net/net.sum() if net.any() else net
+        if shield and beam['beam']['intensity_W_cm2']*1e4 < shield:
+            width = tau*(np.sqrt(np.pi/(4*np.log(2))) if gaussian else 1.)
+            if beam['beam']['intensity_W_cm2']*1e4*width*np.max(net/np.diff(times)) >= shield:
+                warnings.append('Суммарная интенсивность серии превышает порог калибровки факела.')
     else:
         times, weights = _time_steps(tau, gaussian, cool, int(mesh))
     side, d, sound = c['side'], flow['spacing_nm']*1e-9, flow['sph_sound']
@@ -309,8 +314,11 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
             peak[:] = liquid
     start_mass = mass.sum()
     pulse = beam['beam']['energy_uJ']*1e-6
+    single = pulse
     if burst:
-        pulse *= parts.sum()
+        pulse *= net.sum()
+        if film.cfg.get('coherent') and not pulse:
+            warnings.append('Полное интерференционное гашение на входе в расчётную область.')
     radius = beam['beam']['radius_um']*1e-6
     coverage = footprint(xy, d, radius, flow['offset_um']*1e-6, cfg.get('profile', 'gaussian'))
     fluence = coverage*pulse/area
@@ -382,7 +390,7 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
     recycle = film is not None and film.cfg.get('recycle')
     for j, fraction in enumerate(weights):
         if film is not None:
-            gas.cloud.progress = lambda: report(99*j/len(weights), 'Пуассон на AMR')
+            gas.cloud.progress = lambda: report(99*j/len(weights), 'Электромагнитное поле')
         duration = times[j+1]-times[j]
         incident = fluence*(fraction/duration)
         left = duration
@@ -536,7 +544,7 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
         if burst:
             timeline_rows.append([end*1e9, fraction*pulse/duration, absorbed*1e6,
                                   gas.area@gas.mass*1e15,film.layer[:,:,0].sum()*1e15,
-                                  *(parts[j]*(pulse/parts.sum())/duration)])
+                                  *(parts[j]*single/duration)])
         log.append([float(end*1e9), float(temp.max()), float(mass@liquid*1e15), float(mass@grown*1e15),
                     float(vaporized*1e15), float(gas.heavy.max()), float(gas.temp.max()),
                     float(returned*1e6), float(emitted*1e6), float(escaped*1e6),
@@ -608,6 +616,8 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
         budget['viscous_input'] = -viscous
         if gas.cloud is not None:
             budget['condensate'] = gas.cloud.energy
+            if gas.cloud.maxwell is not None:
+                budget['maxwell_heat_input'] = -gas.cloud.maxwell.heat
     if film is not None:
         if continuing:
             budget['incoming_plume'] = -getattr(gas,'incoming_J',0.)
@@ -620,7 +630,7 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
             budget['gap_to_target'] = back[1].sum()
             film.heat[top] += back[0,rays]
         film.finish(gas.cloud,gas,p,times[-1]-cool if burst else tau,ambient,wavelength,coverage,absorbed,report)
-    error = abs(pulse-sum(budget.values()))/pulse
+    error = abs(pulse-sum(budget.values()))/max(pulse,abs(budget.get('maxwell_heat_input',0.)),single*1e-14)
     mass_error = abs(start_mass-mass.sum()-vaporized)/start_mass
     if not np.isfinite(error+mass_error) or max(error, mass_error) > 1e-7:
         raise ArithmeticError('Нарушен баланс энергии или массы в связанном расчёте.')
@@ -653,11 +663,18 @@ def evolve(cfg, spec, options, c, flow, plasma, geometry, gpu, report, film=None
         if film is not None:
             cloud = gas.cloud
             extra['carry'] = dict(gap=idle,timeline=timeline_rows,
+                                  isolated_uJ=single*(parts.sum() if burst else 1.)*1e6,
+                                  interference_uJ=(pulse-single*parts.sum())*1e6 if burst else 0.,
                                   recycled_pg=film.evaporated.sum()*1e15 if recycle else 0.,
                                   recycled_pJ=vapor_return*1e12,backheat_pJ=back[1].sum()*1e12,in_gas_pg=incoming_pg,out_gas_pg=gas.area@gas.mass*1e15,
                                   in_dust_pg=cloud.incoming*1e15,out_dust_pg=cloud.mom[:,0].sum()*1e15,
                                   drag_heat_J=cloud.drag_heat,drag_impulse_Ns=cloud.drag_impulse,
                                   gas_abs_uJ=plume['absorbed_uJ'])
+            if cloud.maxwell is not None:
+                result_em = cloud.maxwell.result()
+                extra['carry']['maxwell'] = result_em
+                if result_em['phase_step']>.5:
+                    warnings.append('Крупный шаг расщепления Максвелла. Увеличьте число подшагов и проверьте сходимость полей.')
         if gas.cloud.limited:
             warnings.append('Быстрый перенос частиц. Проверьте сходимость по времени.')
     if 'aerosol' in c:

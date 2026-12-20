@@ -15,7 +15,7 @@ def validate(cfg):
     for key, low, high in [('shots',1,32),('bins',3,16),('tracers',0,128)]:
         if type(s.get(key)) is not int or not low <= s[key] <= high:
             raise ValueError(f'{key} — целое от {low} до {high}.')
-    for name in ('continue_plume','feedback','backheat','recycle','separate','em','burst','gpu_field'):
+    for name in ('continue_plume','feedback','backheat','recycle','separate','em','burst','gpu_field','coherent','maxwell'):
         if type(s.get(name,False)) is not bool:
             raise ValueError('Проверьте параметры переноса факела и обратной связи.')
     if 'powers' in s:
@@ -28,8 +28,22 @@ def validate(cfg):
         _num(s.get(key),key,low,high)
     if s.get('separate') and not s.get('feedback'):
         raise ValueError('Для отдельных скоростей включите обратное влияние взвеси.')
-    if s.get('em') and not (s.get('separate') and cfg['nano']['charge'] and s['screen_nm']):
+    if s.get('em') and not (s.get('separate') and cfg['nano']['charge'] and (s['screen_nm'] or s.get('maxwell'))):
         raise ValueError('Для связи полей нужны отдельные скорости, обратное влияние, зарядка и длина экранирования.')
+    if s.get('coherent'):
+        if not s.get('burst'):
+            raise ValueError('Для интерференции включите общую шкалу.')
+        for key in ('phase_deg','polar_deg'):
+            if not isinstance(s.get(key),list) or len(s[key])!=s['shots']:
+                raise ValueError('Укажите фазу и угол поляризации для каждого импульса.')
+            for x in s[key]:
+                _num(x,key,-360000,360000)
+    if s.get('maxwell'):
+        if not s.get('em'):
+            raise ValueError('Для динамики Максвелла включите связь полей E и B.')
+        _num(s.get('probe_Vm',0.),'Пробное поле',0.,1e7)
+        if type(s.get('em_steps',1)) is not int or not 1<=s.get('em_steps',1)<=64:
+            raise ValueError('Число подшагов Максвелла должно быть от 1 до 64.')
     if s.get('burst'):
         _num(s.get('period_ns'),'Период серии',0,1e9)
     elif s.get('continue_plume') and s['shots']>1:
@@ -43,7 +57,7 @@ def validate(cfg):
 
 def timeline(s,tau,gaussian,cool,mesh):
     """Sum integrated intensities on a shared clock, including fractional shifts."""
-    from scipy.special import erf
+    from scipy.special import erf,erfc
     from laser import _time_steps
     span = tau*(6 if gaussian else 1)
     starts = np.arange(s['shots'])*s['period_ns']*1e-9
@@ -62,10 +76,43 @@ def timeline(s,tau,gaussian,cool,mesh):
         raise ValueError('Общая шкала превышает 4096 интервалов.')
     t = np.clip((times[:,None]-starts)/span,0,1)
     if gaussian:
-        t = erf(2*np.sqrt(np.log(2))*(6*t-3))
-    parts = np.maximum(0.,np.diff(t,axis=0))
+        z = 2*np.sqrt(np.log(2))*(6*t-3)
+        # Use the smaller tail for differences far from the pulse maximum.
+        parts = np.where(z[:-1]>=0,-np.diff(erfc(z),axis=0),
+                         np.where(z[1:]<=0,np.diff(erfc(-z),axis=0),np.diff(erf(z),axis=0)))
+    else:
+        parts = np.diff(t,axis=0)
+    parts = np.maximum(0.,parts)
     parts *= powers/parts.sum(axis=0)
     return times,parts
+
+
+def coherent_weights(s,times,parts,tau,gaussian):
+    """Common carrier, absolute phase at a shared reference plane, linear Jones vectors."""
+    if not s.get('coherent'):
+        return parts.sum(axis=1)
+    phase = np.deg2rad(np.remainder(s['phase_deg'],360))
+    angle = np.deg2rad(np.remainder(s['polar_deg'],360))
+    jones = np.exp(1j*phase[:,None])*np.column_stack((np.cos(angle),np.sin(angle)))
+    # All pulse edges are time nodes. Normalise each quadrature envelope to
+    # its analytic integral before adding fields, including truncated tails.
+    x,w = np.polynomial.legendre.leggauss(8 if gaussian else 1)
+    delays = np.arange(len(angle))*s['period_ns']*1e-9
+    total = np.empty(len(parts))
+    for first in range(0,len(parts),128):
+        chunk = slice(first,first+128)
+        t = times[1:][chunk,None]+.5*(x-1)*np.diff(times)[chunk,None]
+        if gaussian:
+            q = (t[:,:,None]-delays)/tau-3
+            amp = np.exp(-2*np.log(2)*q*q)
+        else:
+            amp = np.ones((*t.shape,len(angle)))
+        norm = np.einsum('ijk,j,ijk->ik',amp,w,amp)
+        amp *= np.sqrt(divide(parts[chunk],norm))[:,None,:]
+        field = np.einsum('ijk,kl->ijl',amp,jones)
+        total[chunk] = np.einsum('ijk,j->i',abs(field)**2,w)
+    total[total<1e-28*parts.sum(axis=1)] = 0.
+    return total
 
 
 def optics(a, sections, area, rho, wavelengths, gpu=None):

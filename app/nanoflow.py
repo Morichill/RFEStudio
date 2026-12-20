@@ -111,11 +111,14 @@ class Cloud:
         self.total = self.out = self.energy = self.collisions = self.elapsed = 0.
         self.limited = 0
         self.history = []
-        self.pop = None
+        self.pop = self.maxwell = None
         self.gpu = gas.gpu
         if 'series' in cfg:
             from populations import Sections
             self.pop = Sections(cfg,gas,rho)
+            if self.pop.s.get('maxwell'):
+                from maxwell import Maxwell
+                self.maxwell = Maxwell(gas.shape,gas.spacing,self.pop.s.get('probe_Vm',0.))
 
     def remap(self, matrix, old_volume, grid):
         from grid_ops import gather
@@ -131,6 +134,9 @@ class Cloud:
         g, a, o = gas.grid, self.aero, self.opt
         self.elapsed += dt
         velocity = divide(gas.momentum, gas.mass[:, None])
+        if self.maxwell is not None:
+            field,magnetic = self.maxwell.advance(gas,self,velocity,dt)
+            self.pop.peak_B = max(self.pop.peak_B,float(np.linalg.norm(magnetic,axis=1).max()))
         data = np.column_stack((g.volume, gas.pop[:, 0]*gas.atom*gas.area,
                                 np.where(gas.mass > 0, np.maximum(gas.heavy, 1.), self.ambient),
                                 gas.ne, np.maximum(gas.temp, 1.), self.mom, velocity))
@@ -139,7 +145,8 @@ class Cloud:
                   o['Ex'], o['Ey'], o['Ez'], o['Bz']]
         if self.pop is not None:
             from populations import fields
-            field,magnetic = fields(gas,self,velocity)
+            if self.maxwell is None:
+                field,magnetic = fields(gas,self,velocity)
             self.pop.peak_field = max(self.pop.peak_field,float(np.linalg.norm(field,axis=1).max()))
             field += [o['Ex'],o['Ey'],o['Ez']]
             data = np.column_stack((data,field))

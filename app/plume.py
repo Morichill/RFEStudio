@@ -101,6 +101,9 @@ class Plume:
         energy = self.u+.5*self.mass*self.speed**2
         total = area@(self.injected+self.absorbed)+getattr(self,'incoming_J',0.)
         radiation = area@self.radiation if hasattr(self, "radiation") else 0.
+        field = getattr(getattr(self,'cloud',None),'maxwell',None)
+        if field is not None:
+            total += field.heat
         transfer = self.cloud.energy if getattr(self, "cloud", None) is not None else 0.
         error = abs(total+radiation-transfer-area@(energy+self.escaped))/max(total+abs(radiation), 1e-300)
         if not np.isfinite(error) or error > 1e-7 or not np.isfinite(self.peaks).all():

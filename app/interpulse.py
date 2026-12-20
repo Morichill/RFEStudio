@@ -5,6 +5,8 @@ import numpy as np
 def restart(gas):
     """Reset only per-shot diagnostics. Retain gas, particles, CR and mesh."""
     cloud = gas.cloud
+    if cloud.maxwell is not None:
+        cloud.maxwell.restart()
     gas.incoming_J = gas.area @ (gas.u+.5*gas.mass*gas.speed**2)
     gas.supplied = (gas.area @ gas.mass)/gas.grid.area
     gas.lost = gas.substeps = gas.limited = 0
