@@ -1,0 +1,136 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 455" width="1060" height="455"><title>Сечение PIC-MCC при y = 7,25 мкм</title><rect width="1060" height="455" rx="16" fill="#0b172a"/><g font-family="Arial,sans-serif" fill="#e7f2ff" font-size="16">
+<text x="68" y="42" font-size="23" font-weight="bold">Электроны</text><text x="320" y="42">y = 7,25 мкм</text>
+<rect x="68.0" y="268.0" width="52.0" height="52.0" fill="#147d98" stroke="#0b172a" stroke-width="1.6"><title>1 × 10²⁰ м⁻³</title></rect>
+<rect x="68.0" y="216.0" width="52.0" height="52.0" fill="#147d98" stroke="#0b172a" stroke-width="1.6"><title>1 × 10²⁰ м⁻³</title></rect>
+<rect x="68.0" y="164.0" width="52.0" height="52.0" fill="#147d98" stroke="#0b172a" stroke-width="1.6"><title>1 × 10²⁰ м⁻³</title></rect>
+<rect x="68.0" y="112.0" width="52.0" height="52.0" fill="#1b95a0" stroke="#0b172a" stroke-width="1.6"><title>1.25 × 10²⁰ м⁻³</title></rect>
+<rect x="68.0" y="60.0" width="52.0" height="52.0" fill="#147d98" stroke="#0b172a" stroke-width="1.6"><title>1 × 10²⁰ м⁻³</title></rect>
+<rect x="120.0" y="268.0" width="52.0" height="52.0" fill="#3bb6a6" stroke="#0b172a" stroke-width="1.6"><title>1.62 × 10²⁰ м⁻³</title></rect>
+<rect x="120.0" y="216.0" width="52.0" height="52.0" fill="#23ada9" stroke="#0b172a" stroke-width="1.6"><title>1.5 × 10²⁰ м⁻³</title></rect>
+<rect x="120.0" y="164.0" width="52.0" height="52.0" fill="#1b95a0" stroke="#0b172a" stroke-width="1.6"><title>1.25 × 10²⁰ м⁻³</title></rect>
+<rect x="120.0" y="112.0" width="52.0" height="52.0" fill="#147d98" stroke="#0b172a" stroke-width="1.6"><title>1 × 10²⁰ м⁻³</title></rect>
+<rect x="120.0" y="60.0" width="52.0" height="52.0" fill="#1b95a0" stroke="#0b172a" stroke-width="1.6"><title>1.25 × 10²⁰ м⁻³</title></rect>
+<rect x="172.0" y="268.0" width="52.0" height="52.0" fill="#147d98" stroke="#0b172a" stroke-width="1.6"><title>1 × 10²⁰ м⁻³</title></rect>
+<rect x="172.0" y="216.0" width="52.0" height="52.0" fill="#1b95a0" stroke="#0b172a" stroke-width="1.6"><title>1.25 × 10²⁰ м⁻³</title></rect>
+<rect x="172.0" y="164.0" width="52.0" height="52.0" fill="#146788" stroke="#0b172a" stroke-width="1.6"><title>0.75 × 10²⁰ м⁻³</title></rect>
+<rect x="172.0" y="112.0" width="52.0" height="52.0" fill="#1fa1a5" stroke="#0b172a" stroke-width="1.6"><title>1.37 × 10²⁰ м⁻³</title></rect>
+<rect x="172.0" y="60.0" width="52.0" height="52.0" fill="#18899c" stroke="#0b172a" stroke-width="1.6"><title>1.12 × 10²⁰ м⁻³</title></rect>
+<rect x="224.0" y="268.0" width="52.0" height="52.0" fill="#147d98" stroke="#0b172a" stroke-width="1.6"><title>1 × 10²⁰ м⁻³</title></rect>
+<rect x="224.0" y="216.0" width="52.0" height="52.0" fill="#1b95a0" stroke="#0b172a" stroke-width="1.6"><title>1.25 × 10²⁰ м⁻³</title></rect>
+<rect x="224.0" y="164.0" width="52.0" height="52.0" fill="#3bb6a6" stroke="#0b172a" stroke-width="1.6"><title>1.62 × 10²⁰ м⁻³</title></rect>
+<rect x="224.0" y="112.0" width="52.0" height="52.0" fill="#18899c" stroke="#0b172a" stroke-width="1.6"><title>1.12 × 10²⁰ м⁻³</title></rect>
+<rect x="224.0" y="60.0" width="52.0" height="52.0" fill="#1fa1a5" stroke="#0b172a" stroke-width="1.6"><title>1.37 × 10²⁰ м⁻³</title></rect>
+<rect x="276.0" y="294.0" width="26.0" height="26.0" fill="#82d09f" stroke="#0b172a" stroke-width="1.6"><title>2 × 10²⁰ м⁻³</title></rect>
+<rect x="276.0" y="268.0" width="26.0" height="26.0" fill="#ffb051" stroke="#0b172a" stroke-width="1.6"><title>3 × 10²⁰ м⁻³</title></rect>
+<rect x="302.0" y="294.0" width="26.0" height="26.0" fill="#147d98" stroke="#0b172a" stroke-width="1.6"><title>1 × 10²⁰ м⁻³</title></rect>
+<rect x="302.0" y="268.0" width="26.0" height="26.0" fill="#152944" stroke="#0b172a" stroke-width="1.6"><title>0 × 10²⁰ м⁻³</title></rect>
+<rect x="276.0" y="242.0" width="26.0" height="26.0" fill="#152944" stroke="#0b172a" stroke-width="1.6"><title>0 × 10²⁰ м⁻³</title></rect>
+<rect x="276.0" y="216.0" width="26.0" height="26.0" fill="#147d98" stroke="#0b172a" stroke-width="1.6"><title>1 × 10²⁰ м⁻³</title></rect>
+<rect x="302.0" y="242.0" width="26.0" height="26.0" fill="#f44242" stroke="#0b172a" stroke-width="1.6"><title>4 × 10²⁰ м⁻³</title></rect>
+<rect x="302.0" y="216.0" width="26.0" height="26.0" fill="#82d09f" stroke="#0b172a" stroke-width="1.6"><title>2 × 10²⁰ м⁻³</title></rect>
+<rect x="276.0" y="164.0" width="52.0" height="52.0" fill="#18899c" stroke="#0b172a" stroke-width="1.6"><title>1.12 × 10²⁰ м⁻³</title></rect>
+<rect x="276.0" y="112.0" width="52.0" height="52.0" fill="#18899c" stroke="#0b172a" stroke-width="1.6"><title>1.12 × 10²⁰ м⁻³</title></rect>
+<rect x="276.0" y="60.0" width="52.0" height="52.0" fill="#1fa1a5" stroke="#0b172a" stroke-width="1.6"><title>1.37 × 10²⁰ м⁻³</title></rect>
+<rect x="328.0" y="268.0" width="52.0" height="52.0" fill="#1b95a0" stroke="#0b172a" stroke-width="1.6"><title>1.25 × 10²⁰ м⁻³</title></rect>
+<rect x="328.0" y="242.0" width="26.0" height="26.0" fill="#152944" stroke="#0b172a" stroke-width="1.6"><title>0 × 10²⁰ м⁻³</title></rect>
+<rect x="328.0" y="216.0" width="26.0" height="26.0" fill="#152944" stroke="#0b172a" stroke-width="1.6"><title>0 × 10²⁰ м⁻³</title></rect>
+<rect x="354.0" y="242.0" width="26.0" height="26.0" fill="#152944" stroke="#0b172a" stroke-width="1.6"><title>0 × 10²⁰ м⁻³</title></rect>
+<rect x="354.0" y="216.0" width="26.0" height="26.0" fill="#147d98" stroke="#0b172a" stroke-width="1.6"><title>1 × 10²⁰ м⁻³</title></rect>
+<rect x="328.0" y="164.0" width="52.0" height="52.0" fill="#1fa1a5" stroke="#0b172a" stroke-width="1.6"><title>1.37 × 10²⁰ м⁻³</title></rect>
+<rect x="328.0" y="112.0" width="52.0" height="52.0" fill="#23ada9" stroke="#0b172a" stroke-width="1.6"><title>1.5 × 10²⁰ м⁻³</title></rect>
+<rect x="328.0" y="60.0" width="52.0" height="52.0" fill="#23ada9" stroke="#0b172a" stroke-width="1.6"><title>1.5 × 10²⁰ м⁻³</title></rect>
+<rect x="380.0" y="268.0" width="52.0" height="52.0" fill="#1fa1a5" stroke="#0b172a" stroke-width="1.6"><title>1.37 × 10²⁰ м⁻³</title></rect>
+<rect x="380.0" y="216.0" width="52.0" height="52.0" fill="#18899c" stroke="#0b172a" stroke-width="1.6"><title>1.12 × 10²⁰ м⁻³</title></rect>
+<rect x="380.0" y="164.0" width="52.0" height="52.0" fill="#1fa1a5" stroke="#0b172a" stroke-width="1.6"><title>1.37 × 10²⁰ м⁻³</title></rect>
+<rect x="380.0" y="112.0" width="52.0" height="52.0" fill="#1fa1a5" stroke="#0b172a" stroke-width="1.6"><title>1.37 × 10²⁰ м⁻³</title></rect>
+<rect x="380.0" y="60.0" width="52.0" height="52.0" fill="#52bea4" stroke="#0b172a" stroke-width="1.6"><title>1.75 × 10²⁰ м⁻³</title></rect>
+<rect x="432.0" y="268.0" width="52.0" height="52.0" fill="#147d98" stroke="#0b172a" stroke-width="1.6"><title>1 × 10²⁰ м⁻³</title></rect>
+<rect x="432.0" y="216.0" width="52.0" height="52.0" fill="#147290" stroke="#0b172a" stroke-width="1.6"><title>0.875 × 10²⁰ м⁻³</title></rect>
+<rect x="432.0" y="164.0" width="52.0" height="52.0" fill="#23ada9" stroke="#0b172a" stroke-width="1.6"><title>1.5 × 10²⁰ м⁻³</title></rect>
+<rect x="432.0" y="112.0" width="52.0" height="52.0" fill="#1fa1a5" stroke="#0b172a" stroke-width="1.6"><title>1.37 × 10²⁰ м⁻³</title></rect>
+<rect x="432.0" y="60.0" width="52.0" height="52.0" fill="#147d98" stroke="#0b172a" stroke-width="1.6"><title>1 × 10²⁰ м⁻³</title></rect>
+<text x="68" y="344" text-anchor="middle">0</text>
+<text x="172" y="344" text-anchor="middle">4</text>
+<text x="276" y="344" text-anchor="middle">8</text>
+<text x="380" y="344" text-anchor="middle">12</text>
+<text x="484" y="344" text-anchor="middle">16</text>
+<text x="58" y="326" text-anchor="end">0</text>
+<text x="58" y="274" text-anchor="end">2</text>
+<text x="58" y="222" text-anchor="end">4</text>
+<text x="58" y="170" text-anchor="end">6</text>
+<text x="58" y="118" text-anchor="end">8</text>
+<text x="58" y="66" text-anchor="end">10</text>
+<text x="276" y="368" text-anchor="middle">z, мкм</text><text transform="translate(28,190) rotate(-90)" text-anchor="middle">x, мкм</text>
+<text x="583" y="42" font-size="23" font-weight="bold">Ионы</text><text x="835" y="42">y = 7,25 мкм</text>
+<rect x="583.0" y="268.0" width="52.0" height="52.0" fill="#18899c" stroke="#0b172a" stroke-width="1.6"><title>1.12 × 10²⁰ м⁻³</title></rect>
+<rect x="583.0" y="216.0" width="52.0" height="52.0" fill="#147d98" stroke="#0b172a" stroke-width="1.6"><title>1 × 10²⁰ м⁻³</title></rect>
+<rect x="583.0" y="164.0" width="52.0" height="52.0" fill="#18899c" stroke="#0b172a" stroke-width="1.6"><title>1.12 × 10²⁰ м⁻³</title></rect>
+<rect x="583.0" y="112.0" width="52.0" height="52.0" fill="#1fa1a5" stroke="#0b172a" stroke-width="1.6"><title>1.37 × 10²⁰ м⁻³</title></rect>
+<rect x="583.0" y="60.0" width="52.0" height="52.0" fill="#18899c" stroke="#0b172a" stroke-width="1.6"><title>1.12 × 10²⁰ м⁻³</title></rect>
+<rect x="635.0" y="268.0" width="52.0" height="52.0" fill="#1fa1a5" stroke="#0b172a" stroke-width="1.6"><title>1.37 × 10²⁰ м⁻³</title></rect>
+<rect x="635.0" y="216.0" width="52.0" height="52.0" fill="#1fa1a5" stroke="#0b172a" stroke-width="1.6"><title>1.37 × 10²⁰ м⁻³</title></rect>
+<rect x="635.0" y="164.0" width="52.0" height="52.0" fill="#1b95a0" stroke="#0b172a" stroke-width="1.6"><title>1.25 × 10²⁰ м⁻³</title></rect>
+<rect x="635.0" y="112.0" width="52.0" height="52.0" fill="#18899c" stroke="#0b172a" stroke-width="1.6"><title>1.12 × 10²⁰ м⁻³</title></rect>
+<rect x="635.0" y="60.0" width="52.0" height="52.0" fill="#1b95a0" stroke="#0b172a" stroke-width="1.6"><title>1.25 × 10²⁰ м⁻³</title></rect>
+<rect x="687.0" y="268.0" width="52.0" height="52.0" fill="#1b95a0" stroke="#0b172a" stroke-width="1.6"><title>1.25 × 10²⁰ м⁻³</title></rect>
+<rect x="687.0" y="216.0" width="52.0" height="52.0" fill="#18899c" stroke="#0b172a" stroke-width="1.6"><title>1.12 × 10²⁰ м⁻³</title></rect>
+<rect x="687.0" y="164.0" width="52.0" height="52.0" fill="#147d98" stroke="#0b172a" stroke-width="1.6"><title>1 × 10²⁰ м⁻³</title></rect>
+<rect x="687.0" y="112.0" width="52.0" height="52.0" fill="#23ada9" stroke="#0b172a" stroke-width="1.6"><title>1.5 × 10²⁰ м⁻³</title></rect>
+<rect x="687.0" y="60.0" width="52.0" height="52.0" fill="#18899c" stroke="#0b172a" stroke-width="1.6"><title>1.12 × 10²⁰ м⁻³</title></rect>
+<rect x="739.0" y="268.0" width="52.0" height="52.0" fill="#18899c" stroke="#0b172a" stroke-width="1.6"><title>1.12 × 10²⁰ м⁻³</title></rect>
+<rect x="739.0" y="216.0" width="52.0" height="52.0" fill="#1b95a0" stroke="#0b172a" stroke-width="1.6"><title>1.25 × 10²⁰ м⁻³</title></rect>
+<rect x="739.0" y="164.0" width="52.0" height="52.0" fill="#52bea4" stroke="#0b172a" stroke-width="1.6"><title>1.75 × 10²⁰ м⁻³</title></rect>
+<rect x="739.0" y="112.0" width="52.0" height="52.0" fill="#18899c" stroke="#0b172a" stroke-width="1.6"><title>1.12 × 10²⁰ м⁻³</title></rect>
+<rect x="739.0" y="60.0" width="52.0" height="52.0" fill="#1fa1a5" stroke="#0b172a" stroke-width="1.6"><title>1.37 × 10²⁰ м⁻³</title></rect>
+<rect x="791.0" y="294.0" width="26.0" height="26.0" fill="#82d09f" stroke="#0b172a" stroke-width="1.6"><title>2 × 10²⁰ м⁻³</title></rect>
+<rect x="791.0" y="268.0" width="26.0" height="26.0" fill="#82d09f" stroke="#0b172a" stroke-width="1.6"><title>2 × 10²⁰ м⁻³</title></rect>
+<rect x="817.0" y="294.0" width="26.0" height="26.0" fill="#147d98" stroke="#0b172a" stroke-width="1.6"><title>1 × 10²⁰ м⁻³</title></rect>
+<rect x="817.0" y="268.0" width="26.0" height="26.0" fill="#152944" stroke="#0b172a" stroke-width="1.6"><title>0 × 10²⁰ м⁻³</title></rect>
+<rect x="791.0" y="242.0" width="26.0" height="26.0" fill="#147d98" stroke="#0b172a" stroke-width="1.6"><title>1 × 10²⁰ м⁻³</title></rect>
+<rect x="791.0" y="216.0" width="26.0" height="26.0" fill="#147d98" stroke="#0b172a" stroke-width="1.6"><title>1 × 10²⁰ м⁻³</title></rect>
+<rect x="817.0" y="242.0" width="26.0" height="26.0" fill="#ffb051" stroke="#0b172a" stroke-width="1.6"><title>3 × 10²⁰ м⁻³</title></rect>
+<rect x="817.0" y="216.0" width="26.0" height="26.0" fill="#147d98" stroke="#0b172a" stroke-width="1.6"><title>1 × 10²⁰ м⁻³</title></rect>
+<rect x="791.0" y="164.0" width="52.0" height="52.0" fill="#18899c" stroke="#0b172a" stroke-width="1.6"><title>1.12 × 10²⁰ м⁻³</title></rect>
+<rect x="791.0" y="112.0" width="52.0" height="52.0" fill="#147d98" stroke="#0b172a" stroke-width="1.6"><title>1 × 10²⁰ м⁻³</title></rect>
+<rect x="791.0" y="60.0" width="52.0" height="52.0" fill="#1fa1a5" stroke="#0b172a" stroke-width="1.6"><title>1.37 × 10²⁰ м⁻³</title></rect>
+<rect x="843.0" y="268.0" width="52.0" height="52.0" fill="#18899c" stroke="#0b172a" stroke-width="1.6"><title>1.12 × 10²⁰ м⁻³</title></rect>
+<rect x="843.0" y="242.0" width="26.0" height="26.0" fill="#147d98" stroke="#0b172a" stroke-width="1.6"><title>1 × 10²⁰ м⁻³</title></rect>
+<rect x="843.0" y="216.0" width="26.0" height="26.0" fill="#152944" stroke="#0b172a" stroke-width="1.6"><title>0 × 10²⁰ м⁻³</title></rect>
+<rect x="869.0" y="242.0" width="26.0" height="26.0" fill="#147d98" stroke="#0b172a" stroke-width="1.6"><title>1 × 10²⁰ м⁻³</title></rect>
+<rect x="869.0" y="216.0" width="26.0" height="26.0" fill="#82d09f" stroke="#0b172a" stroke-width="1.6"><title>2 × 10²⁰ м⁻³</title></rect>
+<rect x="843.0" y="164.0" width="52.0" height="52.0" fill="#1fa1a5" stroke="#0b172a" stroke-width="1.6"><title>1.37 × 10²⁰ м⁻³</title></rect>
+<rect x="843.0" y="112.0" width="52.0" height="52.0" fill="#18899c" stroke="#0b172a" stroke-width="1.6"><title>1.12 × 10²⁰ м⁻³</title></rect>
+<rect x="843.0" y="60.0" width="52.0" height="52.0" fill="#18899c" stroke="#0b172a" stroke-width="1.6"><title>1.12 × 10²⁰ м⁻³</title></rect>
+<rect x="895.0" y="268.0" width="52.0" height="52.0" fill="#1b95a0" stroke="#0b172a" stroke-width="1.6"><title>1.25 × 10²⁰ м⁻³</title></rect>
+<rect x="895.0" y="216.0" width="52.0" height="52.0" fill="#147d98" stroke="#0b172a" stroke-width="1.6"><title>1 × 10²⁰ м⁻³</title></rect>
+<rect x="895.0" y="164.0" width="52.0" height="52.0" fill="#1b95a0" stroke="#0b172a" stroke-width="1.6"><title>1.25 × 10²⁰ м⁻³</title></rect>
+<rect x="895.0" y="112.0" width="52.0" height="52.0" fill="#23ada9" stroke="#0b172a" stroke-width="1.6"><title>1.5 × 10²⁰ м⁻³</title></rect>
+<rect x="895.0" y="60.0" width="52.0" height="52.0" fill="#6ac7a2" stroke="#0b172a" stroke-width="1.6"><title>1.87 × 10²⁰ м⁻³</title></rect>
+<rect x="947.0" y="268.0" width="52.0" height="52.0" fill="#147d98" stroke="#0b172a" stroke-width="1.6"><title>1 × 10²⁰ м⁻³</title></rect>
+<rect x="947.0" y="216.0" width="52.0" height="52.0" fill="#18899c" stroke="#0b172a" stroke-width="1.6"><title>1.12 × 10²⁰ м⁻³</title></rect>
+<rect x="947.0" y="164.0" width="52.0" height="52.0" fill="#1fa1a5" stroke="#0b172a" stroke-width="1.6"><title>1.37 × 10²⁰ м⁻³</title></rect>
+<rect x="947.0" y="112.0" width="52.0" height="52.0" fill="#1b95a0" stroke="#0b172a" stroke-width="1.6"><title>1.25 × 10²⁰ м⁻³</title></rect>
+<rect x="947.0" y="60.0" width="52.0" height="52.0" fill="#147d98" stroke="#0b172a" stroke-width="1.6"><title>1 × 10²⁰ м⁻³</title></rect>
+<text x="583" y="344" text-anchor="middle">0</text>
+<text x="687" y="344" text-anchor="middle">4</text>
+<text x="791" y="344" text-anchor="middle">8</text>
+<text x="895" y="344" text-anchor="middle">12</text>
+<text x="999" y="344" text-anchor="middle">16</text>
+<text x="573" y="326" text-anchor="end">0</text>
+<text x="573" y="274" text-anchor="end">2</text>
+<text x="573" y="222" text-anchor="end">4</text>
+<text x="573" y="170" text-anchor="end">6</text>
+<text x="573" y="118" text-anchor="end">8</text>
+<text x="573" y="66" text-anchor="end">10</text>
+<text x="791" y="368" text-anchor="middle">z, мкм</text><text transform="translate(543,190) rotate(-90)" text-anchor="middle">x, мкм</text>
+<text x="66" y="414">Концентрация, 10²⁰ м⁻³</text>
+<rect x="303" y="394" width="73" height="20" fill="#152944"/><text x="339" y="436" text-anchor="middle">0</text>
+<rect x="376" y="394" width="73" height="20" fill="#155178"/><text x="412" y="436" text-anchor="middle">0,5</text>
+<rect x="449" y="394" width="73" height="20" fill="#147d98"/><text x="485" y="436" text-anchor="middle">1</text>
+<rect x="522" y="394" width="73" height="20" fill="#23ada9"/><text x="558" y="436" text-anchor="middle">1,5</text>
+<rect x="595" y="394" width="73" height="20" fill="#82d09f"/><text x="631" y="436" text-anchor="middle">2</text>
+<rect x="668" y="394" width="73" height="20" fill="#f4db86"/><text x="704" y="436" text-anchor="middle">2,5</text>
+<rect x="741" y="394" width="73" height="20" fill="#ffb051"/><text x="777" y="436" text-anchor="middle">3</text>
+<rect x="814" y="394" width="73" height="20" fill="#fe7040"/><text x="850" y="436" text-anchor="middle">3,5</text>
+<rect x="887" y="394" width="73" height="20" fill="#f44242"/><text x="923" y="436" text-anchor="middle">4</text>
+</g></svg>

@@ -10,6 +10,16 @@ const opts=[
  ['ppc','Электронов PIC на лист · чётное',8,2,64,2],
  ['pic_K','Начальная T электронов PIC, К',300,0,1e6],
  ['seed_ne','Начальная nₑ PIC, м⁻³ · 0 из факела',0,0,1e27],
+ ['ion_u','Масса иона, а.е.м.',40,1,300],['ion_K','Начальная T ионов, К',300,0,1e7],
+ ['gauss_steps','Коррекции Гаусса за шаг PIC',0,0,64,1],
+ ['pic_slots','Мест на пару с учётом вторичных',8,2,16,1],
+ ['pic_seed','Начальное число PIC-MCC',271828,0,2147483647,1],
+ ['neutral_m3','Нейтралы, м⁻³',1e23,0,1e29],
+ ['elastic_m2','Рассеяние e⁻, м²',1e-20,0,1e-14],
+ ['cx_m2','Перезарядка, м²',1e-19,0,1e-14],
+ ['impact_m2','Ионизация выше порога, м²',1e-20,0,1e-14],
+ ['threshold_eV','Порог ионизации, эВ',15,.01,1e4],
+ ['alpha_m3s','Рекомбинация, м³/с',1e-13,0,1e-8],
  ['relax_ns','Релаксация тепла, нс',100,1e-4,1e12],
  ['bins','Размерных фракций',8,3,16,1],['tracers','Пробных частиц',24,0,128,1],
  ['screen_nm','Экранирование, нм · 0 без поля взвеси',1,0,1e6],
@@ -39,8 +49,13 @@ export function seriesInput(cfg,val,check){
  <small>Включите обратное влияние, отдельные скорости, зарядку и поля E и B. По умолчанию решается периодическая волновая задача для тока взвеси и электронов. Пробная волна имеет длину расчётной области по z. Лазер задаётся отдельно огибающей.</small>
  ${check('leaf_wave','Максвелл на листьях AMR · открытые границы и PML',s?.leaf_wave)}
  ${check('pic','Электроны PIC вместо тока Друде · только с AMR',s?.pic)}
- <small>Для AMR включите динамику Максвелла. Начните с 10 фс, без паузы и остывания. Шаг ограничен скоростью света. PML занимает края внутри области. PIC использует неподвижный ионный фон, без столкновений и рождения новых электронов после инициализации.</small>
+ <small>Для AMR включите динамику Максвелла. Начните с 10 фс, без паузы и остывания. Шаг ограничен скоростью света. PML занимает края внутри области. Без подвижных ионов фон неподвижен.</small>
+ ${check('ions','Подвижные однозарядные ионы · нужен PIC',s?.ions)}
+ ${check('mcc','PIC-MCC · столкновения, ионизация и рекомбинация · нужны ионы',s?.mcc)}
+ ${check('field_amr','Уточнять AMR по фронту поля и дебаевской длине',s?.field_amr)}
+ <small>Сечения, концентрация нейтралов и коэффициент рекомбинации — учебный пример. Подберите их для своего газа. При выборе GPU частицы остаются в видеопамяти. Нужны OpenCL FP64 и 64-битные атомарные операции.</small>
  ${check('wall_diffusion','Диффузионное сопротивление у подложки · отдельные скорости',s?.wall_diffusion)}
+ ${check('wall_fitted','Экспоненциальный профиль у стенки и подшаги · нужна диффузия',s?.wall_fitted)}
  ${check('gpu_field','Пуассон в видеопамяти при выборе GPU',s?.gpu_field)}
  <div class="ls-params">${opts.map(([key,name,x,lo,hi,step])=>val('film-'+key,name,s?.[key]??x,lo,hi,step)).join('')}</div>
  <label>Множители мощности через пробел · пусто для одинаковых импульсов
@@ -53,7 +68,7 @@ export function readSeries(c,read){
  const s=c.series=Object.fromEntries(opts.map(([key])=>[key,read('film-'+key)]))
  s.continue_plume=$('ap-continue').checked
  s.feedback=$('ap-feedback').checked
- for(const key of ['burst','backheat','recycle','separate','em','gpu_field','coherent','maxwell','leaf_wave','pic','wall_diffusion'])s[key]=$('ap-'+key).checked
+ for(const key of ['burst','backheat','recycle','separate','em','gpu_field','coherent','maxwell','leaf_wave','pic','wall_diffusion','ions','mcc','field_amr','wall_fitted'])s[key]=$('ap-'+key).checked
  if(s.coherent){
   for(const key of ['phase_deg','polar_deg']){
    const raw=$('ap-'+key).value.trim()
@@ -83,6 +98,11 @@ export function seriesSummary({series:s}){
  s.records.map(({maxwell:m},i)=>[i+1,fmt(m.final_J*1e12),fmt(m.heat_J*1e12),fmt(m.error),fmt(m.phase_step)]))+
  (s.records[0].maxwell.cells?table(['№','Листья','Шаги','Убыль при переносе, пДж','Электроны PIC','Кинетическая энергия, пДж','Пересечения','Невязка заряда'],
  s.records.map(({maxwell:m},i)=>[i+1,m.cells.length,m.steps,fmt(m.wave_loss_J*1e12),m.pic_count,fmt(m.kinetic_J*1e12),m.crossings,fmt(m.continuity)])):'')+
+ (s.records.some(r=>r.maxwell.ion_count||r.maxwell.pic_count||r.maxwell.pic_gpu)?'<h3>Кинетика PIC · '+(s.records.some(r=>r.maxwell.pic_gpu)?'OpenCL':'CPU')+'</h3>'+
+ table(['№','Ионы','Энергия ионов, пДж','Рассеяние','Перезарядка','Ионизация','Рекомбинация','Пропущено рождений'],
+ s.records.map(({maxwell:m},i)=>[i+1,m.ion_count,fmt(m.ion_J*1e12),...m.events]))+
+ table(['№','Гаусс до, Кл/м³','После, Кл/м³','Поправка энергии, пДж'],
+ s.records.map(({maxwell:m},i)=>[i+1,fmt(m.gauss_before),fmt(m.gauss_after),fmt(m.correction_J*1e12)])):'')+
  '<button id="ap-fields-export" type="button">Поля 3D CSV</button>':''}
  <h3>Факел и взвесь</h3>
  ${table(['№','Газ до, пг','Газ после, пг','Взвесь до, пг','Взвесь после, пг','Поглощено газом, мкДж','Нагрев трением, пДж'],
@@ -149,7 +169,7 @@ export function seriesMaps({series:s,cloud:n}){
    s.rows.map((r,i)=>[...r,s.records[i].pulse_uJ,s.records[i].peak_field,s.records[i].hits,s.records[i].energy_error,
      ...['R','T','A'].map(k=>s.fdtd[i]?.[k]??''),...carry.map(k=>s.records[i][k])]))
  if(s.records[0].maxwell)$('ap-fields-export').onclick=()=>csv('fields-3d',
- ['window',...(s.records[0].maxwell.cells?['x_m','y_m','z_m','dx_m','dy_m','dz_m']:['ix','iy','iz']),'Ex_Vm','Ey_Vm','Ez_Vm','Bx_T','By_T','Bz_T','Jx_Am2','Jy_Am2','Jz_Am2','Sx_Wm2','Sy_Wm2','Sz_Wm2','rho_Cm3',...(s.records[0].maxwell.cells?['rho_pic_Cm3']:[])],
+ ['window',...(s.records[0].maxwell.cells?['x_m','y_m','z_m','dx_m','dy_m','dz_m']:['ix','iy','iz']),'Ex_Vm','Ey_Vm','Ez_Vm','Bx_T','By_T','Bz_T','Jx_Am2','Jy_Am2','Jz_Am2','Sx_Wm2','Sy_Wm2','Sz_Wm2','rho_Cm3',...(s.records[0].maxwell.cells?['rho_pic_Cm3','ne_pic_m3','ni_pic_m3']:[])],
  s.records.flatMap(({maxwell:m},i)=>{
   if(m.cells)return m.fields.map((v,j)=>[i+1,...m.cells[j],...v])
   const [,ny,nx]=m.shape
