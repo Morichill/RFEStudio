@@ -46,15 +46,31 @@ def match(pic,h):
         rand = lambda channel: random01(i,pic.tick,channel+mode*8,pic.seed)
         if pic.s.get('coulomb'):
             x,y = 8*left,8*right
-            ma,mb = (pic.mass if left else m_e),(pic.mass if right else m_e)
+            ma,mb = (pic.mi[i] if left else m_e),(pic.mi[j] if right else m_e)
             v,w = a[i,x+3:x+6],a[j,y+3:y+6]
             charges = a[i,x+6]*a[j,y+6]
             speed = np.maximum(np.linalg.norm(v-w,axis=1),1.e-12)
             density = (pic.electrons,pic.ions_n,np.minimum(pic.electrons,pic.ions_n))[mode]
-            variance = density[cell]/g.volume[cell]*pic.s.get('ln_lambda',8.)*h*(charges*e**2*(1/ma+1/mb))**2/(8*np.pi*epsilon_0**2*speed**3)
+            log = pic.s.get('ln_lambda',8.)
+            dense = pic.s.get('dense_pairs')
+            if dense:
+                from mixture import screen
+                T = max(pic.s.get('pic_K',300.),1.)
+                log,ef = screen(pic.electrons[cell]/g.volume[cell],T,1/(1/ma+1/mb),speed,charges)
+            variance = density[cell]/g.volume[cell]*log*h*(charges*e**2*(1/ma+1/mb))**2/(8*np.pi*epsilon_0**2*speed**3)
             normal = np.sqrt(-2*np.log(rand(11)))*np.cos(2*np.pi*rand(12))
-            a[i,x+3:x+6],a[j,y+3:y+6] = scatter(v,w,ma*a[i,15-x],mb*a[j,15-y],
+            va,vb = scatter(v,w,ma*a[i,15-x],mb*a[j,15-y],
                                                    variance,normal,2*np.pi*rand(13))
+            if dense and mode!=1:
+                from scipy.constants import k
+                from quantum import eta
+                mu = k*T*eta(ef/k,np.full_like(ef,T))
+                def vacancy(v):
+                    return 1/(1+np.exp(np.minimum(700,(mu-.5*m_e*(v*v).sum(axis=1))/(k*T))))
+                accept = rand(16)<vacancy(va)*(vacancy(vb) if not mode else 1.)
+                pic.ledger[7] += (~accept).sum()
+                va[~accept],vb[~accept] = v[~accept],w[~accept]
+            a[i,x+3:x+6],a[j,y+3:y+6] = va,vb
             pic.stats[mode] += len(i)
             pic.stats[3] += (variance>.1).sum()
         if mode!=2 or not pic.local:
@@ -69,6 +85,10 @@ def match(pic,h):
             use = z==stage
             loss[use] = e*pic.xs[4*(2+stage)+2]
             cross[use] = sigma(pic.xs,2+stage,energy[use]/e)
+            threshold,section = pic.ladder[pic.kind[j],stage-1].T
+            own = use&(threshold>0.)
+            loss[own] = e*threshold[own]
+            cross[own] = section[own]*(energy[own]>loss[own])
         capture = (we>=wi*(1-1.e-13))&(rand(14)<-np.expm1(-h*pic.rates[4]*n))
         up = (~capture)&(we*energy>wi*loss)&(rand(15)<-np.expm1(-h*n*cross*np.sqrt(2*energy/m_e)))
         # Merge the emitted electron at the incident particle, preserving total kinetic
@@ -85,5 +105,9 @@ def match(pic,h):
         pic.events[3] += capture.sum()
         pic.stats[5] += (capture&(i!=j)).sum()
         pic.stats[6] += (wi[up]*loss[up]).sum()
+        pic.ledger[9] += (wi[up]*loss[up]).sum()
+        js = j[capture]
+        released = wi[capture]*(energy[capture]+(a[js,14]==0)*.5*pic.mi[js]*(a[js,11:14]**2).sum(axis=1))
+        pic.ledger[4] += released.sum()
         if pic.s.get('pic_heat'):
-            np.add.at(pic.release,cell[capture],wi[capture]*energy[capture])
+            np.add.at(pic.release,cell[capture],released)

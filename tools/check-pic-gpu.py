@@ -66,7 +66,7 @@ def measure(card,opt):
     print(card.name,g.n,'leaves',new.pic.n,'electrons, relative field error',err)
     print('32 steps, median ms host PIC / resident PIC',np.median(times,axis=1))
     print('field and diagnostics bytes, excluding fixed parameters and first upload',
-          32*2*old.u.nbytes,2*new.u.nbytes+g.n*(3+32+16)*8+new.pic.current.nbytes)
+          32*2*old.u.nbytes,2*new.u.nbytes+g.n*(3+32+33)*8+new.pic.current.nbytes)
 
 
 if __name__=='__main__':

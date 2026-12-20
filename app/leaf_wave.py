@@ -79,14 +79,20 @@ class LeafWave:
         self.u = np.zeros((g.n,3,6))
         self.u[:,2,:] = fields
         self.q = np.zeros((g.n,3))
-        self.pic = None
+        self.stokes = self.pic = None
         self.restart()
 
     def energy(self):
+        if self.stokes:
+            return self.stokes.energy(self)
         return .5*epsilon_0*(self.vol@((self.u.sum(axis=1)**2).sum(axis=1)+(self.q**2).sum(axis=1)))
 
     def restart(self):
         self.start = self.energy()
+        self.dust_work = self.projected = self.projected_abs = self.max_projection = 0.
+        self.wall_in = 0.
+        self.origin = self.pic.ledger.copy() if self.pic else np.zeros(11)
+        self.initial_kinetic = self.pic.ke+self.pic.ki if self.pic else 0.
         self.surface = np.zeros(self.g.nr)
         self.target_J = self.unused_J = 0.
         self.heat = self.work = self.removed = self.phase = self.wave_loss = self.correction = 0.
@@ -99,12 +105,19 @@ class LeafWave:
         g = self.g
         def move(x):
             return ((matrix@x.reshape(len(x),-1))/g.length[:,None]).reshape(g.n,*x.shape[1:])
+        if self.stokes:
+            extra = move(self.stokes.external/self.vol)*g.volume
         self.u,self.q,self.j = map(move,(self.u,self.q,self.j))
         self.vol = g.volume
         self.faces = Faces(g,self.opt.get('pml',0))
         if self.pic:
             self.pic.rebin(g)
+            if self.stokes:
+                from face_ampere import Stokes
+                self.stokes = Stokes(self,extra)
         self.removed += before-self.energy()
+        from mixture import project
+        project(self)
 
     def local(self,coef,kick):
         a,b,d,f,r,l = coef
@@ -118,6 +131,8 @@ class LeafWave:
         return .5*epsilon_0*self.vol*(work+(E*E+Q*Q-after*after-self.q*self.q).sum(axis=1))
 
     def deposit(self,gas):
+        from mixture import project
+        project(self)
         p = self.pic
         if p is None or not self.opt.get('pic_heat'):
             return
@@ -128,6 +143,7 @@ class LeafWave:
             gas.eh += accepted/gas.area
             self.heat += accepted.sum()
             gas.state()
+        self.wall_in += p.wall.sum()
         self.surface += np.bincount(self.g.parent%self.g.nr,p.wall,minlength=self.g.nr)
         p.release.fill(0.)
         p.wall.fill(0.)
@@ -147,6 +163,12 @@ class LeafWave:
             ne = np.full(g.n,s['seed_ne'],dtype=float) if s.get('seed_ne') else gas.ne
             if ne.any():
                 self.pic = Kinetic(g,ne,s)
+                self.initial_kinetic = self.pic.ke+self.pic.ki
+                if s.get('face_ampere'):
+                    from face_ampere import Stokes
+                    initial = self.energy()
+                    self.stokes = Stokes(self)
+                    self.removed += initial-self.energy()
         omega = np.sqrt(gas.ne*(e**2/(m_e*epsilon_0)))
         freq = omega.max()
         if pic:
@@ -190,7 +212,10 @@ class LeafWave:
                 field = self.u.sum(axis=1)
                 ext = cloud.opt
                 self.j = self.pic.push(g,field[:,:3]+[ext['Ex'],ext['Ey'],ext['Ez']],
-                                       field[:,3:]/c+[0.,0.,ext['Bz']],h)
+                                       field[:,3:]/c+[0.,0.,ext['Bz']],h,np.array([ext['Ex'],ext['Ey'],ext['Ez']]))
+                if self.stokes:
+                    self.stokes.step(self,external,h)
+                    continue
             kick = -h/(2*epsilon_0)*(external+self.j if pic else external)
             heat += self.local(coeff,kick)
             before = self.energy()
@@ -224,7 +249,7 @@ class LeafWave:
         u = self.u.sum(axis=1)
         E,B = u[:,:3],u[:,3:]/c
         grad = (self.faces.ops[1]@E).reshape(g.n,3,3)/c
-        rho = epsilon_0*np.trace(grad,axis1=1,axis2=2)
+        rho = self.stokes.rho() if self.stokes else epsilon_0*np.trace(grad,axis1=1,axis2=2)
         flux = np.cross(E,B)*(epsilon_0*c*c)
         end = self.energy()
         residual = self.start+self.work+self.correction-end-(0. if self.pic else self.heat)-self.removed-self.wave_loss
@@ -232,7 +257,9 @@ class LeafWave:
         if not np.isfinite(error) or error>1e-6:
             raise ArithmeticError('Нарушен баланс электромагнитной энергии на AMR.')
         p = self.pic
-        return dict(history=self.history,shape=list(g.shape),phase_step=float(self.phase),
+        from mixture import audit
+        return dict(face_ampere=bool(self.stokes),balance=audit(self),species=[[name,*row] for name,row in zip(p.labels,p.inventory)] if p else [],
+                    history=self.history,shape=list(g.shape),phase_step=float(self.phase),
                     initial_J=self.start,final_J=end,work_J=self.work,heat_J=self.heat,
                     removed_J=self.removed,error=error,wave_loss_J=self.wave_loss,steps=self.steps,
                     pair_events=p.stats.tolist() if p else [0]*8,charge_states=p.histogram if p else [0]*4,

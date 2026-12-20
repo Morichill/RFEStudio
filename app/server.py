@@ -21,7 +21,7 @@ def worker_args(*args):
 
 
 worker_flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
-MIN_TESTS=427
+MIN_TESTS=441
 state=Path(os.environ.get('OPTICS_HOME',str(Path.home()/'.optics-studio')))
 state.mkdir(parents=True,exist_ok=True)
 scheduler=capacity.Scheduler(state)

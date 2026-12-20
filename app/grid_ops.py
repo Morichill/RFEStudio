@@ -51,9 +51,9 @@ __kernel void paint_leaves(__global const double *box,__global double *ids,doubl
 // Consume paint_leaves inputs and outputs in place. A balanced positive
 // face has at most four neighbours, ordered by leaf id to match CPU CSR.
 __kernel void leaf_faces(__global const double *box,__global const double *ids,
-                         __global double *out,int nx,int ny,int nz){
+                         __global double *out,int nx,int ny,int nz,int stride){
     int t=get_global_id(0),i=t/3,d=t%3;
-    int4 b=convert_int4(vload4(i,box));
+    int4 b=convert_int4(vload4(0,box+stride*i));
     int3 n=(int3)(nx,ny,nz),p=b.xyz;
     int neighbours[4]={-1,-1,-1,-1},amount[4]={0,0,0,0};
     int count=0;
@@ -92,6 +92,8 @@ __kernel void refine_score(__global const double *x,__global double *out,
 
 
 def gather(matrix, data, gpu):
+    if hasattr(matrix,'apply'):
+        return matrix.apply(data)
     n, w = matrix.shape[0], data.shape[1]
     if gpu is None or (n+1+2*matrix.nnz+data.size)*8 > gpu.sizes[0] or 8*n*w > gpu.sizes[1]:
         return matrix@data

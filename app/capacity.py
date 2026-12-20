@@ -90,6 +90,10 @@ def estimate(kind,d,nbytes=0):
                             if series.get('leaf_wave'):
                                 particles = series.get('ppc',8) if series.get('pic') else 0
                                 ram += leaves*(16384+particles*1024*(series.get('pic_slots',8) if series.get('mcc') and (series.get('impact_m2',0) or 'impact' in series.get('lxcat',{})) else 1)+series['shots']*2800)
+                                if series.get('face_ampere'):
+                                    # Sparse curl triplets, normal fields and remap projection.
+                                    ram += leaves*(8192 if gpu else 32768+6144*2**spatial['angular'].get('depth',1))
+                                    disk += series['shots']*4096
                                 disk += leaves*series['shots']*900
                             angles = spatial['angular']['directions']
                             ram += 32*MiB + leaves*(8192+angles*(512+bands*96)+bands*224)

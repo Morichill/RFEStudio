@@ -47,9 +47,11 @@ def validate(cfg):
             raise ValueError('Проверьте переключатели PIC.')
     if s.get('coulomb') and not s.get('ions'):
         raise ValueError('Для кулоновских столкновений включите подвижные ионы PIC.')
+    import mixture
     z = s.get('z_max',1)
     if type(z) is not int or not 1<=z<=4:
         raise ValueError('Допустимы зарядовые состояния от 1 до 4.')
+    mixture.validate(s)
     if (z>1 or s.get('local_pairs') or s.get('pic_heat') or s.get('lxcat')) and not s.get('mcc'):
         raise ValueError('Включите PIC-MCC для реакций, импорта и теплового обмена.')
     _num(s.get('ln_lambda',8.),'Кулоновский логарифм',1,40)

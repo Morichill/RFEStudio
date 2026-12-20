@@ -145,17 +145,22 @@ def devices(cl):
 
 
 def pic_buffers(cfg):
-    if not cfg.get('series',{}).get('pic'):
+    if 'angular' not in cfg.get('volume',{}).get('spatial',{}):
         return {}
     from spatial import angular_limit
-    vol,s = cfg['volume'],cfg['series']
+    vol,s = cfg['volume'],cfg.get('series') or {}
     n = vol['nz']*cfg['side']**2
     leaves = angular_limit(vol['spatial'],n)
     pairs = leaves*s.get('ppc',8)*(s.get('pic_slots',8) if s.get('mcc') and (s.get('impact_m2',0) or 'impact' in s.get('lxcat',{})) else 1)
     depth = vol['spatial']['angular'].get('depth',1)
-    return dict(pic_pairs=pairs*128,pic_rows=leaves*256,pic_args=256,
+    topology = dict(amr_ids=8*n*8**depth,amr_next=8*n*8**depth,amr_cells=40*leaves)
+    if not s.get('pic'):
+        return topology
+    if s.get('face_ampere'):
+        topology['pic_normal'] = leaves*6*88
+    return dict(**topology,pic_pairs=pairs*128,pic_rows=leaves*256,pic_args=448,
                 pic_xs=8*(24+sum(2*len(x['data']) for x in s.get('lxcat',{}).values())),
-                pic_bins=8*(leaves+pairs),pic_stats=16*8*leaves,pic_flux=6*leaves*8,
+                pic_bins=8*(leaves+pairs),pic_stats=33*8*leaves,pic_flux=6*leaves*8,
                 pic_grid=8*(11+6*leaves+n*8**depth+4*12*leaves))
 
 
@@ -221,7 +226,10 @@ class GPU:
                     from angular_gpu import KERNELS as ANGULAR
                     from excitation_gpu import KERNELS as CR
                     code += ANGULAR+CR
-            if pic:
+            if angular:
+                import amr_device
+                code += amr_device.KERNELS
+            if pic and 'pic_pairs' in pic:
                 from kinetic_gpu import NAMES,KERNELS as PIC
                 code += PIC
             source = ct.c_char_p(code.encode())
@@ -235,7 +243,10 @@ class GPU:
             if extended:
                 self.kernels = {name: new('Kernel', prog, name.encode())
                                 for name in ('leaf_stage','mw_local','mw_dft','mw_mode','poisson_step','expand_tree','leaf_faces', 'paint_leaves', 'screen_optics', 'solid_wave', 'gather_map', 'refine_score', 'parcel', 'parcel_bins', 'nano_growth', 'nano_flux', 'acoustic', 'dipoles', 'laser', 'shield', 'react', 'spectrum', 'euler', 'rays3', 'subfaces')}
-                if pic:
+                if angular:
+                    for name in amr_device.NAMES:
+                        self.kernels[name] = new('Kernel',prog,name.encode())
+                if pic and 'pic_pairs' in pic:
                     for name in NAMES:
                         self.kernels[name] = new('Kernel', prog, name.encode())
                 if spatial:
@@ -325,7 +336,7 @@ class GPU:
         dest = np.empty((n,3,8))
         if dest.nbytes>self.sizes[2]:
             raise ValueError('Недостаточно места для граней AMR.')
-        launch(self,'leaf_faces',3*n,*map(P,self.scratch[:3]),*map(I,shape[::-1]))
+        launch(self,'leaf_faces',3*n,*map(P,self.scratch[:3]),*map(I,shape[::-1]),I(4))
         self.read(self.scratch[2],0,dest,'leaf_faces')
         if (dest[:,:,0]==-2).any():
             return None

@@ -1,4 +1,4 @@
-"""Two-species, variable-charge PIC-MCC on leaf cells. SI unless labeled."""
+"""Multispecies, variable-charge PIC-MCC on leaf cells. SI unless labeled."""
 import numpy as np
 from scipy.constants import atomic_mass,c,e,m_e,k,epsilon_0
 from electron_pic import locate,boris,Electrons
@@ -66,8 +66,10 @@ class Kinetic:
         a[:,3:6] = init.v
         a[:,6] = a[:,14] = 1.
         a[:,7] = a[:,15] = init.w
+        import mixture
+        mixture.load(self,init)
         if self.mobile:
-            v = np.random.default_rng(self.seed).normal(size=(self.n//2,3))*np.sqrt(k*s.get('ion_K',300.)/self.mass)
+            v = np.random.default_rng(self.seed).normal(size=(self.n//2,3))*np.sqrt(k*s.get('ion_K',300.)/self.mi[::2,None][:self.n//2])
             a[::2,11:14],a[1::2,11:14] = v,-v
         self.total = init.w.sum()
         self.rebin(g)
@@ -99,7 +101,9 @@ class Kinetic:
         self.count = int(a[:,6].sum())
         self.ion_count = int(np.count_nonzero(a[:,14]))
         self.ke = .5*m_e*np.sum((a[:,15]*a[:,6])[:,None]*a[:,3:6]**2)
-        self.ki = .5*self.mass*np.sum((a[:,7]*(a[:,14]>0))[:,None]*a[:,11:14]**2)
+        self.inventory = np.column_stack([np.bincount(self.kind,weights=a[:,7]*v,minlength=len(self.labels))
+                                          for v in (a[:,14]>0,a[:,14])])
+        self.ki = .5*np.sum((self.mi*a[:,7]*(a[:,14]>0))[:,None]*a[:,11:14]**2)
 
     def collide(self,h):
         a,g = self.data,self.grid
@@ -116,21 +120,34 @@ class Kinetic:
             free[0] = False
         a[idx[recombine],6] = a[idx[recombine],14] = 0.
         self.events[3] += recombine.sum()
+        js = idx[recombine]
+        loss_i = .5*self.mi[js]*a[js,7]*(a[js,11:14]**2).sum(axis=1)
         speed = np.linalg.norm(a[idx,3:6],axis=1)
         energy = .5*m_e*speed**2
         elastic,excite,ion = (sigma(self.xs,j,energy/e) for j in range(3))
-        total = elastic+excite+ion
+        reverse = 0.
+        if self.fraction:
+            gap = self.xs[6]*e
+            reverse = self.fraction*self.ratio*sigma(self.xs,1,(energy+gap)/e)*(energy+gap)/np.maximum(energy,1.e-60)
+            excite *= 1-self.fraction
+        total = elastic+excite+ion+reverse
         hit = (~recombine)&(u(1)<-np.expm1(-h*neutral*total*speed))
         choice = u(2)*total
         birth = hit&(choice<ion)
         excited = hit&~birth&(choice<ion+excite)
-        scatter = hit&~birth&~excited
+        down = hit&~birth&~excited&(choice<ion+excite+reverse)
+        scatter = hit&~birth&~excited&~down
         loss = self.xs[6]*e
         a[idx[excited],3:6] *= np.sqrt(1-loss/energy[excited])[:,None]
         self.stats[7] += excited.sum()
+        a[idx[down],3:6] *= np.sqrt(1+loss/energy[down])[:,None]
+        self.ledger[0] += down.sum()
+        self.ledger[10] += a[idx[down],15].sum()*loss
+        self.ledger[3] += (a[idx[excited],15].sum()-a[idx[down],15].sum())*loss
+        self.ledger[4] += loss_i.sum()+a[js,15]@energy[recombine]
         if self.s.get('pic_heat'):
             np.add.at(self.release,cell[excited],a[idx[excited],15]*loss)
-            np.add.at(self.release,cell[recombine],a[idx[recombine],15]*energy[recombine])
+            np.add.at(self.release,cell[recombine],a[js,15]*energy[recombine]+loss_i)
         z,phi = 2*u(3)-1,2*np.pi*u(4)
         r = np.sqrt(1-z*z)
         direction = np.column_stack((r*np.cos(phi),r*np.sin(phi),z))
@@ -148,8 +165,14 @@ class Kinetic:
             self.events[4] += (birth&(dest<0)).sum()
             birth &= dest>=0
             ids = idx[birth]
-            v = direction[birth]*np.sqrt((energy[birth,None]-self.xs[10]*e)/m_e)
-            a[ids,3:6] = v
+            available = energy[birth]-self.xs[10]*e
+            sec = .5*available
+            if self.opal:
+                sec = self.opal*np.tan(u(6)[birth]*np.arctan(sec/self.opal))
+            self.ledger[2] += a[ids,15].sum()*self.xs[10]*e
+            self.ledger[6] += a[ids,15]@sec
+            v = direction[birth]*np.sqrt(2*sec[:,None]/m_e)
+            a[ids,3:6] = direction[birth]*np.sqrt(2*(available-sec)[:,None]/m_e)
             child = dest[birth]
             a[child,:3] = a[child,8:11] = a[ids,:3]
             a[child,3:6] = -v
@@ -160,13 +183,15 @@ class Kinetic:
         if self.mobile:
             idx = np.flatnonzero(a[:,14])
             exchange = u(5)<-np.expm1(-h*neutral*cx*np.linalg.norm(a[idx,11:14],axis=1))
+            js = idx[exchange]
+            lost = .5*self.mi[js]*a[js,7]*(a[js,11:14]**2).sum(axis=1)
+            self.ledger[4] += lost.sum()
             if self.s.get('pic_heat'):
-                js = idx[exchange]
-                np.add.at(self.release,locate(g,a[js,8:11]),.5*self.mass*a[js,7]*(a[js,11:14]**2).sum(axis=1))
+                np.add.at(self.release,locate(g,a[js,8:11]),lost)
             a[idx[exchange],11:14] = 0.
             self.events[1] += exchange.sum()
 
-    def push(self,g,E,B,h):
+    def push(self,g,E,B,h,bias=None):
         a = self.data
         if self.local or self.s.get('coulomb'):
             from pic_pairs import match
@@ -181,10 +206,16 @@ class Kinetic:
                 break
             ids = np.flatnonzero(a[:,d+6])
             cell = locate(g,a[ids,d:d+3])
-            factor = -q*m_e/(m*e)
+            mass = self.mi[ids,None] if d else m_e
+            factor = -q*m_e/(mass*e)
             v = boris(a[ids,d+3:d+6],E[cell],B[cell],h*factor*a[ids,d+6,None])
             if np.any(np.linalg.norm(v,axis=1)>.3*c):
                 raise ValueError('PIC: скорость выше 0,3c.')
+            mid = .5*(v+a[ids,d+3:d+6])
+            dq = q*h*a[ids,15-d]*a[ids,d+6]
+            self.ledger[1] += dq@np.sum(mid*E[cell],axis=1)
+            if bias is not None:
+                self.ledger[8] += dq@(mid@bias)
             a[ids,d+3:d+6] = v
             for axis in range(3):
                 start = a[ids,d+axis]
@@ -207,10 +238,12 @@ class Kinetic:
                 val = weight*a[ids,d+3+axis]
                 J[:,axis] += np.bincount(cell,part*val,minlength=g.n)
                 J[:,axis] += np.bincount(other[valid],((1-part)*val)[valid],minlength=g.n)
+                out = ids[~keep]
+                self.ledger[5] += .5*np.sum((self.mi[out] if d else m_e)*a[out,15-d]*(a[out,d+3:d+6]**2).sum(axis=1))
                 if axis==2 and self.s.get('pic_heat'):
                     bottom = end<0
                     ix = ids[bottom]
-                    np.add.at(self.wall,cell[bottom],.5*m*a[ix,15-d]*(a[ix,d+3:d+6]**2).sum(axis=1))
+                    np.add.at(self.wall,cell[bottom],.5*(self.mi[ix] if d else m_e)*a[ix,15-d]*(a[ix,d+3:d+6]**2).sum(axis=1))
                 a[ids[~keep],d+6] = 0.
                 ids,cell = ids[keep],other[keep]
         self.current /= h*g.face_area

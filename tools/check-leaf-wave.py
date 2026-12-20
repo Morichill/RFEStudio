@@ -72,12 +72,16 @@ def coupled(adapter,kinetic=False):
         cfg['series'].update(ions=True,mcc=True,ion_K=500.,ion_u=40.,neutral_m3=1.e26,
             elastic_m2=3.e-20,cx_m2=1.e-15,impact_m2=2.e-20,alpha_m3s=1.e-10,threshold_eV=5.,
             pic_K=2.e5,seed_ne=1.e23,gauss_steps=3,field_amr=True)
-    if kinetic==2:
+    if kinetic in (2,3):
         import lxcat
         example = Path(__file__).resolve().parents[1]/'examples/pic-synthetic-lxcat.txt'
         blocks = lxcat.preview(dict(name=example.name,text=example.read_text()))['rows']
         cfg['series'].update(lxcat=dict(zip(lxcat.CHANNELS,blocks)),z_max=4,coulomb=True,
                              pic_heat=True,local_pairs=True,ln_lambda=5.)
+    if kinetic==3:
+        cfg['series'].update(species=[['A',4.,3.,1,3.,1.e-14,4.,0.,6.,0.],['B',40.,1.,2]],opal_eV=8.,
+                             excited_fraction=.4,g_ratio=.5,dense_pairs=True,face_ampere=True,pml=0,gauss_steps=0,
+                             seed_ne=1.e20,energy_projection=True)
     cfg.update(device='GPU',adapter=adapter)
     _,token = scheduler.check(capacity.estimate('processing',dict(project=spec,options=opt)),hold=True)
     try:
@@ -87,9 +91,19 @@ def coupled(adapter,kinetic=False):
             t = perf_counter()
             m = processing.solve(spec,opt,ignore)['series']['records'][0]['maxwell']
             print(device,'seconds',perf_counter()-t,'particles',m['pic_count'],'continuity',m['continuity'],'events',m['events'],'Gauss',m['gauss_before'],m['gauss_after'])
-            if kinetic==2:
+            if kinetic in (2,3):
                 print('Z populations',m['charge_states'],'pair events',m['pair_events'],'surface J',m['pic_target_J'])
+            if kinetic==3:
+                print(m['species'],m['balance'])
+                assert m['balance']['relative']<1.e-8 and m['gauss_after']<1.e-9
+                assert m['balance']['superelastic'] and m['pair_events'][4]>0
+                assert abs(m['balance']['physical_J'])<1.e-9*m['balance']['initial_kinetic_J']
             pair.append(m)
+        if kinetic==3:
+            np.testing.assert_allclose([x[1:] for x in pair[0]['species']],[x[1:] for x in pair[1]['species']])
+            for key in pair[0]['balance']:
+                if key not in ('relative','residual_J'):
+                    np.testing.assert_allclose(pair[0]['balance'][key],pair[1]['balance'][key],atol=1.e-24,rtol=1.e-7)
         for key in ('fields','history','kinetic_J','ion_J','pic_count','ion_count','crossings','cells','events','charge_states','pair_events','pic_target_J','pic_unused_J'):
             a,b = [np.asarray(m[key]) for m in pair]
             np.testing.assert_allclose(a,b,atol=1.e-25 if key=='kinetic_J' else 1.e-10,rtol=1.e-7)
@@ -97,6 +111,38 @@ def coupled(adapter,kinetic=False):
         print('max absolute E, B, J difference',*[diff[:,i:i+3].max() for i in (0,3,6)])
     finally:
         scheduler.release(token)
+
+
+def adaptive(adapter):
+    from tests.test_volume_plume import gas
+    from particle_gpu import GPU
+    cap = 125*8**3*8
+    card = GPU(adapter,125,True,True,True,dict(amr_ids=cap,amr_next=cap,amr_cells=8192*40))
+    try:
+        for depth in (1,2,3):
+            rng = np.random.default_rng(2443)
+            cpu,gpu = gas(),gas()
+            gpu.gpu = card
+            for v in (cpu,gpu):
+                v.grid = Octree(v.shape,v.spacing,dict(depth=depth,parents=39,threshold=.13),1)
+                v.grid.stable = True
+            for iteration in range(5):
+                data = rng.random(cpu.grid.n) if iteration!=4 else np.ones(cpu.grid.n)
+                for v in (cpu,gpu):
+                    v.mass = (1.e-5*data)*v.grid.length/2.e-6
+                    v.pop[:,0] = v.mass/v.atom
+                    v.eh = v.mass*1.e5
+                    v.state()
+                    v.grid.adapt(v)
+                assert cpu.grid.marks==gpu.grid.marks,(depth,iteration,cpu.grid.marks^gpu.grid.marks)
+                for key in ('ids','cells','links','parent'):
+                    np.testing.assert_allclose(getattr(cpu.grid,key),getattr(gpu.grid,key),rtol=1e-13)
+                np.testing.assert_allclose(cpu.grid.incidence.toarray(),gpu.grid.incidence.toarray(),rtol=1.e-13)
+                for key in ('mass','eh','pop','peaks'):
+                    np.testing.assert_allclose(getattr(cpu,key),getattr(gpu,key),rtol=1e-11,atol=1e-25)
+            print('GPU adaptive budget, hysteresis, links and transfer OK',depth)
+    finally:
+        card.close()
 
 
 def benchmark(adapter):
@@ -158,6 +204,7 @@ if __name__=='__main__':
         if args.boundary:
             reflection()
         if adapter is not None:
+            adaptive(adapter)
             benchmark(adapter)
     finally:
         scheduler.release(token)
@@ -165,3 +212,4 @@ if __name__=='__main__':
         coupled(adapter)
         coupled(adapter,True)
         coupled(adapter,2)
+        coupled(adapter,3)

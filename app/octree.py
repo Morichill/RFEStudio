@@ -65,6 +65,11 @@ class Octree:
                 visit(f, f*z, f*y, f*x)
             self.cells = np.array(leaves)
             self.parent = np.array(roots)
+        self.finish(gpu if paint else None)
+
+    def finish(self,gpu,links=None,incidence=None):
+        f = self.factor
+        paint = gpu is not None
         self.split = np.bincount(self.parent) > 1
         self.n = len(self.cells)
         if paint:
@@ -78,7 +83,10 @@ class Octree:
         self.ray = self.parent[self.bottom]
         self.nr = self.shape[1]*self.shape[2]
         self.width = [d*self.scale for d in self.spacing]
-        self.faces(gpu.leaf_faces(self.n,self.ids.shape) if paint else None)
+        if links is None:
+            self.faces(gpu.leaf_faces(self.n,self.ids.shape) if paint else None)
+        else:
+            self.install(links,incidence)
 
     def faces(self,neighbours=None):
         # A face is oriented from left to right, or out of the domain.
@@ -101,12 +109,18 @@ class Octree:
                 idx = np.unique(layer)
                 blocks.append(np.column_stack((idx, np.full_like(idx, -1), np.full_like(idx, axis),
                                                np.full_like(idx, sign), self.volume[idx]/self.width[axis][idx])))
-        self.links = np.vstack(blocks)
+        self.install(np.vstack(blocks))
+
+    def install(self,links,incidence=None):
+        self.links = links
         self.a, self.b, self.axis, self.sign = self.links[:, :4].astype(int).T
         self.face_area = self.links[:, 4]
         inside = self.b >= 0
         self.open = ~inside
         self.wall = self.open & (self.axis == 2) & (self.sign < 0)
+        if incidence is not None:
+            self.incidence = incidence
+            return
         index = np.arange(len(self.a))
         self.incidence = csr_matrix((np.r_[-self.face_area, self.face_area[inside]],
                                     (np.r_[self.a, self.b[inside]], np.r_[index, index[inside]])),
@@ -208,6 +222,13 @@ class Octree:
             self.attempts += 1
         if not scheduled and (self.attempts-1) % self.interval:
             return
+        if 'amr_cells' in getattr(gas.gpu,'static',{}):
+            wave = getattr(getattr(gas,'cloud',None),'maxwell',None)
+            if not getattr(wave,'opt',{}).get('field_amr'):
+                wave = None
+            if wave is not None or gas.mass.any():
+                self.remap(gas,None,wave)
+            return
         wave_score = self.wave_score(gas)
         if wave_score is None and not gas.mass.any():
             return
@@ -238,17 +259,24 @@ class Octree:
             self.history.append([self.attempts, *[float(w.min()*1e6) for w in self.width],
                                  int(flags.sum()), self.n])
 
-    def remap(self, gas, split):
+    def remap(self, gas, split, wave=None):
         old = self.ids.ravel()
         names = ('absorbed', 'reflected', 'injected', 'escaped', 'radiation')
         electronic = gas.ee+gas.sea() if gas.cold_enabled else gas.ee
         state = np.column_stack((gas.pop, gas.momentum, electronic, gas.eh+.5*gas.mass*gas.speed**2,
                                  *(getattr(gas, key) for key in names)))/self.length[:, None]
         old_volume = self.volume
-        self.build(split,gas.gpu)
-        new = self.ids.ravel()
-        weights = self.length[new]/np.bincount(new)[new]
-        remap = csr_matrix((weights, (new, old)), shape=(self.n, len(state)))
+        if split is None:
+            from amr_device import select
+            remap = select(self,gas,wave)
+            if remap is None:
+                return
+            self.history.append([self.attempts,*[float(w.min()*1e6) for w in self.width],len(self.marks),self.n])
+        else:
+            self.build(split,gas.gpu)
+            new = self.ids.ravel()
+            weights = self.length[new]/np.bincount(new)[new]
+            remap = csr_matrix((weights, (new, old)), shape=(self.n, len(state)))
         from grid_ops import gather
         u = gather(remap,state,gas.gpu)
         if getattr(gas, "cloud", None) is not None:
@@ -266,8 +294,12 @@ class Octree:
         for key, column in zip(names, u[:, 9:].T):
             setattr(gas, key, column.copy())
         gas.pending, gas.light_e = np.zeros((2, self.n))
-        peaks = np.zeros((6, self.n))
-        np.maximum.at(peaks.T, new, np.vstack((gas.peaks, gas.max_z)).T[old])
+        previous = np.vstack((gas.peaks, gas.max_z)).T
+        if split is None:
+            peaks = remap.apply(previous,True).T
+        else:
+            peaks = np.zeros((6,self.n))
+            np.maximum.at(peaks.T,new,previous[old])
         gas.peaks, gas.max_z = peaks[:5], peaks[5]
         gas.state()
 
