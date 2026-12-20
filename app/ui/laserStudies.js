@@ -1,4 +1,5 @@
 import {setupImport,setupDense} from './atomicImport.js'
+import {readAfter} from './afterpulse.js'
 import {processingInputs,readEffects,toggleEffects,readProcess,fillProcess,results,drawResults} from './processing.js'
 import {fieldSummary,renderFields} from './deposition.js'
 import {$,esc,num,dialog,download,table,chart} from './common.js'
@@ -6,6 +7,15 @@ import {$,esc,num,dialog,download,table,chart} from './common.js'
 export function laserReferences(){
  dialog('Библиотека моделей · лазерное воздействие',`
   <article class="ls-doc">
+   <h3>Фотоакустика · прямой сигнал</h3>
+   <p>Для каждой глубины суммируется лазерное тепло, включая релаксацию носителей. В однородном образце половина начального давления ΓH идёт к поверхности. Задержка определяется глубиной и расстоянием до приёмника. На границе давление умножается на 2Z₂/(Z₁+Z₂). Спектр мощности нормирован на постоянную составляющую. Выводится первое падение до половины мощности. Применяйте при слабом нагреве без плавления, дифракции и отражений от тыльной стороны.</p>
+   <a target="_blank" rel="noopener" href="https://pmc.ncbi.nlm.nih.gov/articles/PMC4834026/">Основы фотоакустики</a> · <a target="_blank" rel="noopener" href="https://doi.org/10.33581/2520-2243-2020-1-4-15">Микитчук и Козадаев · волоконный преобразователь</a>
+   <h3>Конденсация факела и осаждение</h3>
+   <p>Пар из открытых границ образует однородный расширяющийся объём. Температура экспоненциально снижается от точки кипения. При пересыщении образуются сферические зародыши. Радиусы растут по закону Герца — Кнудсена, скорость осаждения задаёт долю улавливания. Баланс включает пар, взвесь и осадок. Теплота конденсации выводится отдельно. Влияние на плазму, коагуляция, повторное испарение и перенос капель не входят в эту модель.</p>
+   <a target="_blank" rel="noopener" href="https://doi.org/10.1070/QE2016v046n01ABEH015801">Козадаев · конденсация пара</a>
+   <h3>Покрытие · 350–1000 нм</h3>
+   <p>Объём осадка и доля металла определяют толщину. Размеры сфер задают затухание Друде. Объёмное усреднение дипольных факторов по Максвеллу — Гарнетту даёт комплексный индекс слоя с воздушными порами. R, T и A рассчитаны при нормальном падении на прозрачную полубесконечную подложку. Требуются малые разобщённые частицы. Значения полей учебные, подберите их по измерениям.</p>
+   <a target="_blank" rel="noopener" href="https://pmc.ncbi.nlm.nih.gov/articles/PMC9473184/">Эффективные параметры нанопокрытий</a> · <a target="_blank" rel="noopener" href="https://physchemaspects.ru/2014/doi-10-26456-pcascnn-2014-6-186/">Серебро на стекле</a>
    <h3>Локальная сетка AMR · деление и объединение</h3>
    <p>На базовой сетке сравниваются скачки плотности и давления на общих гранях с максимумом каждого поля. Ячейки выше порога делятся на восемь в пределах лимита. Остальные группы объединяются. До трёх уровней. Соседи по грани различаются не более чем вдвое. При делении вглубь лимит включает родительские и соседние ячейки для согласования размеров. Через каждую часть грани проходит один поток Русанова с противоположными знаками для соседей. Ограничение Куранта общее. Сетка SPH не дробится. Для сравнения оставьте AMR включённым и задайте лимит 0.</p>
    <a target="_blank" rel="noopener" href="https://www.sciencedirect.com/science/article/pii/0021999189900351">Berger и Colella · локальное измельчение в газовой динамике</a>
@@ -321,12 +331,12 @@ export function experiment(env,cfg,physics){
   if(two)layers.forEach((_,i)=>{$('ls-ce'+i).required=!$('ls-table'+i).value.trim()})
   $('ls-replay').hidden=$('ls-seed').disabled=rng.value==='system'
   $('pl-line-chart')?._observer?.disconnect()
-  $('ls-history')?._observer?.disconnect()
+  $('ap-chart')?._observer?.disconnect();$('ls-history')?._observer?.disconnect()
   box.replaceChildren();status.textContent='';$('ls-save').disabled=true
  }
  reset();form.oninput=reset
  $('ls-stop').onclick=()=>env.stopStudy()
- $('dialog').addEventListener('close',()=>{if(busy)env.stopStudy();$('pl-line-chart')?._observer?.disconnect();$('ls-history')?._observer?.disconnect()},{once:true})
+ $('dialog').addEventListener('close',()=>{if(busy)env.stopStudy();$('pl-line-chart')?._observer?.disconnect();$('ap-chart')?._observer?.disconnect();$('ls-history')?._observer?.disconnect()},{once:true})
  form.onsubmit=async e=>{
   e.preventDefault()
   if(busy)return
@@ -343,6 +353,7 @@ export function experiment(env,cfg,physics){
   const options=kind==='processing'?{laser,process,shield,effects}:mc?{laser,medium:medium.map(({mus,g})=>({mus,g})),histories,generator,seed:generator==='system'?'':$('ls-seed').value}:kind==='ttm'?{laser}:{laser,physics,pulses}
   if(linked)options.coupled={side:read('side'),epsilon:read('epsilon'),grey:read('grey'),device:$('ls-device').value,adapter:read('adapter')}
   if(linked&&$('ls-volume').checked){
+   readAfter(options.coupled,read)
    const bands=$('ls-bands').value.trim().split(/\r?\n/).filter(r=>r.trim()).map(r=>r.trim().split(/\s+/).map(Number))
    options.coupled.volume={nz:read('nzgas'),bands}
    if($('ls-spatial').checked){

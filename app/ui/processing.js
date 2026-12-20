@@ -1,3 +1,4 @@
+import * as after from './afterpulse.js'
 import {importer,denseInputs} from './atomicImport.js'
 import {$,esc,num,chart,legend,csv,table} from './common.js'
 import {plumePanel,showPlume} from './plume.js'
@@ -91,6 +92,7 @@ export function toggleEffects(){
  }
  block.disabled=block.hidden=!linked
  $('ls-adapter').disabled=$('ls-device').value!=='GPU'
+ after.toggle()
  const volume=linked&&$('ls-volume').checked
  $('ls-spatial-params').disabled=$('ls-spatial-params').hidden=!volume||!$('ls-spatial').checked
  const angular=$('ls-angular').checked
@@ -156,6 +158,7 @@ export function processingInputs(layers,saved,wavelength,val){
  </div>
  <label class="ls-effect"><input type="checkbox" id="ls-volume" ${!saved.coupled||c.volume?'checked':''}>Объёмная плазма, спектральный перенос и вязкий нагрев</label>
  <fieldset id="ls-bands-panel">
+ ${after.inputs(c,val)}
  ${val('nzgas','Ячеек газа по z',c.volume?.nz??8,3,32,1)}
  <label>Полосы · верхняя граница в нм, поглощение газа в м²/кг, излучательная способность тела
  <textarea rows="5" id="ls-bands" required>${esc((c.volume?.bands||[[400,3000,.4],[900,2000,.5],[3000,1000,.6],[0,500,.7]]).map(r=>r.join(' ')).join('\n'))}</textarea></label>
@@ -313,6 +316,7 @@ function coupledView(data){
  const names={viscous_input:'Вклад вязкости (вычтен из итогового тепла)',outside:'Вне квадрата',reflection:'Отражение',transmission:'Прохождение',thermal:'Энтальпия тела',carriers:'Носители',rear:'Термостат',vapor:'Пар вне факела',through:'Избыток при пробое',gas:'Факел с учётом рассеяния',radiation:'Ушедшее излучение'}
  return `<h3>Связанный 3D · ${esc(data.device)} · ${data.steps} шагов</h3>
  ${cards([['Пик температуры',data.peak_K,'К'],['Скорость до',data.speed_m_s,'м/с'],['Испарилось',last[4],'пг'],['Возврат излучения',last[7],'мкДж']])}
+ ${after.panel(data,cards)}
  ${sprayPanel(data.spray)}
  ${plumePanel(data)}
  <div class="row"><select aria-label="График" id="ls-graph">${plotsFor(data).map(([name])=>'<option>'+name+'</option>').join('')}</select>
@@ -358,6 +362,7 @@ export function drawResults(data){
  if(data.model==='coupled'){
   showSpray(data.spray)
   showPlume(data.plasma)
+  after.draw(data)
   const graph=$('ls-graph')
   graph.onchange=()=>{
    const [,labels,cols]=plotsFor(data)[graph.selectedIndex]
