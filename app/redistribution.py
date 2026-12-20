@@ -17,8 +17,14 @@ __kernel void gas_spectrum(__global const double *ids,__global const double *box
         int variable,__global const double *voigt,__global const double *field,__global const int *strides,int independent){
     int dirs=angle==0.?1:6;
     int id=get_global_id(0),t=id%rays,b=first+id/rays,j=b/nodes,k=b%nodes;
-    if(independent&&k%strides[j])return;
     __global const double *r=bands+b*(2+2*lines);
+    if(independent){
+        // Packed coefficient index -> source line and laboratory grid index.
+        j=0;
+        while(j+1<lines&&b>=strides[lines+j+1])j++;
+        k=(b-strides[lines+j])*strides[j];
+        b=j*nodes+k;
+    }
     int3 n=(int3)(nx,ny,nz);
     for(int d=0;d<3;d++){
         int u=(d+1)%3,v=(d+2)%3;
@@ -40,12 +46,14 @@ __kernel void gas_spectrum(__global const double *ids,__global const double *box
                 }
                 if(remember){
                     __global const double *mix=norm+6*cells*lines+2*ij;
-                    __global const double *h=old+ij*nodes*dirs+k;
+                    int step=independent?strides[j]:1,count=(nodes-1)/step+1;
+                    int at=independent?i*strides[2*lines]+strides[lines+j]:ij*nodes;
+                    __global const double *h=old+at*dirs+k/step;
                     double total=h[0];
                     if(dirs==6){
-                        for(int a=1;a<6;a++)total+=h[a*nodes];
+                        for(int a=1;a<6;a++)total+=h[a*count];
                         int ray=2*d+(angle>0.?side:1-side);
-                        total+=fabs(angle)*(6*h[ray*nodes]-total);
+                        total+=fabs(angle)*(6*h[ray*count]-total);
                     }
                     weight=weight*(1.-mix[1])+mix[0]*total;
                 }
@@ -79,9 +87,10 @@ __kernel void gas_spectrum(__global const double *ids,__global const double *box
                         int step=independent?strides[m]:1,last=(nodes-1)/step;
                         double ix=clamp(((r[0]-line[0])/line[1]+4.)*last/8.,0.,(double)last);
                         int lo=min((int)ix,last-1);
-                        __global double *dst=next+((i*lines+m)*dirs+(dirs==6?2*d+side:0))*nodes+lo*step;
+                        int at=independent?i*strides[2*lines]+strides[lines+m]:(i*lines+m)*nodes;
+                        __global double *dst=next+at*dirs+(dirs==6?2*d+side:0)*(last+1)+lo;
                         accumulate(dst,amount*(1.-(ix-lo)));
-                        if(ix>lo)accumulate(dst+step,amount*(ix-lo));
+                        if(ix>lo)accumulate(dst+1,amount*(ix-lo));
                     }
                 }
             }
@@ -155,6 +164,7 @@ class Spectrum:
     def summary(self):
         active = (np.arange(self.nodes)%self.strides[:,None]==0).ravel()
         return dict(transfer=self.transfer.tolist(),heat_J=self.heat.tolist(),
+                    history_bytes_per_leaf=8*self.directions*int(self.counts.sum()) if self.prd else 0,
                     line_nodes=self.counts.tolist(),line_node_changes=self.line_resizes.tolist(),
                     line_limit_steps=self.line_limited.tolist(),
                     spectrum=np.column_stack((self.bands[:,0],self.escaped))[active].tolist(),
@@ -214,27 +224,34 @@ class Spectrum:
             data = np.dstack((source,opacity,shift,source if upper is None else upper)) if dynamic else np.column_stack((source,opacity))
             if data.nbytes>card.sizes[0] or output.nbytes>card.sizes[1] or 64*g.n*L>card.sizes[2]:
                 raise ValueError('Недостаточно места для спектра газа.')
-            coeff = card.resident('gas_bands',self.bands,lambda:self.bands)
+            bins = int(self.counts.sum())
+            card.spectral_buffer('gas_bands',bins*(2+2*L)*8)
+            def pack_bands():
+                if bins==len(self.bands):
+                    return self.bands
+                active = (np.arange(self.nodes)%self.strides[:,None]==0).ravel()
+                return self.bands[active]
+            coeff = card.resident('gas_bands',self.bands,pack_bands)
             tab = card.resident('gas_shape',self.tables,lambda:self.tables) if dynamic else coeff
             card.upload(src,data,'gas_spectrum')
             launch(card,'gas_zero',output.size,dst)
             v,field = local_lines.device(self,card,g,fields,dst) if self.local else (tab,tab)
-            stride = card.resident('line_stride',self.strides,lambda:self.strides) if self.independent else tab
+            stride = card.resident('line_stride',self.strides,lambda:np.r_[self.strides,photon_memory.prefix(self.counts)]) if self.independent else tab
             if variable:
                 launch(card,'gas_norm',6*g.n*L,src,tab,norm,I(L),I(self.nodes),I(int(self.local)),v,field,stride,I(int(self.independent)))
             old = new = norm
             if self.prd:
-                old,new = photon_memory.buffers(self,card)
-                launch(card,'gas_zero',g.n*L*self.bins,new)
+                old,new = photon_memory.buffers(self,card,g.n)
+                launch(card,'gas_zero',g.n*int(self.counts.sum())*self.directions,new)
                 if self.previous is not None:
                     rates = card.resident('line_rates',self.rates,lambda:self.rates) if self.lifetime else tab
-                    launch(card,'hist_mix',g.n*L,src,old,norm,dst,I(g.n),I(L),I(self.bins),ct.c_double(self.prd),
+                    launch(card,'hist_mix',g.n*L,src,old,norm,dst,I(g.n),I(L),photon_memory.layout(self,card),ct.c_double(self.prd),
                            new,rates,I(int(bool(self.lifetime))),ct.c_double(dt),ct.c_double(self.decor))
             rays = g.ids.size//min(g.ids.shape)
-            for first in range(0,len(out),32):
+            for first in range(0,bins,32):
                 if progress:
                     progress()
-                launch(card,'gas_spectrum',rays*min(32,len(out)-first),P(card.static['amr_ids']),
+                launch(card,'gas_spectrum',rays*min(32,bins-first),P(card.static['amr_ids']),
                        P(card.static['amr_cells']),src,coeff,dst,*map(I,g.ids.shape[::-1]),
                        *map(ct.c_double,g.spacing/g.factor),I(g.n),I(L),I(rays),I(self.nodes),I(first),
                        tab,norm,old,new,I(int(variable)),I(int(bool(self.prd))),I(int(self.previous is not None)),ct.c_double(self.angle),

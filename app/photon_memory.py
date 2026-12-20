@@ -26,9 +26,11 @@ inline double hist_sound(__global const double *q){
 __kernel void hist_flux(__global const double *src,__global double *dst,
         __global const double *fluid,__global const double *offset,
         __global const double *csr,__global const int *faces,__global const double *G,
-        int n,int width,int cols,int bins,double dt){
+        int n,int width,int cols,int L,double dt){
     int t=get_global_id(0),i=t/cols,col=t%cols;
-    __global const double *base=fluid+(int)offset[col/bins];
+    int line=0;
+    while(line+1<L&&col>=(int)offset[L+line+1])line++;
+    __global const double *base=fluid+(int)offset[line];
     __global const double *x=base+i*width;
     double a0=hist_sound(x),rho=src[t]/G[14+5*i],sum=0.;
     for(int k=(int)csr[i];k<(int)csr[i+1];k++){
@@ -46,21 +48,22 @@ __kernel void hist_flux(__global const double *src,__global double *dst,
 
 // Local count and coherent fraction never need a separate readback.
 __kernel void hist_mix(__global const double *src,__global const double *hist,
-        __global double *norm,__global double *out,int cells,int L,int bins,double p,
+        __global double *norm,__global double *out,int cells,int L,__global const double *layout,double p,
         __global double *next,__global const double *rates,int retain,double dt,double decor){
 
     int i=get_global_id(0);
+    int row=i/L*(int)layout[2*L],line=i%L;
+    int pos=row+(int)layout[L+line],bins=(int)(layout[L+line+1]-layout[L+line]);
     double total=0.;
-    for(int b=0;b<bins;b++)total+=hist[i*bins+b];
+    for(int b=0;b<bins;b++)total+=hist[pos+b];
     double available=src[6*i+5],tagged=total;
     if(retain){
         for(int j=0;j<L;j++){
             if(j==i%L||rates[2*j]!=rates[2*(i%L)])continue;
-            int start=(i/L*L+j)*bins;
-            for(int b=0;b<bins;b++)tagged+=hist[start+b];
+            for(int b=(int)layout[L+j];b<(int)layout[L+j+1];b++)tagged+=hist[row+b];
         }
         double survival=decor*exp(-dt*rates[2*(i%L)+1])*(tagged>available?available/tagged:1.);
-        for(int b=0;b<bins;b++)next[i*bins+b]=hist[i*bins+b]*survival;
+        for(int b=0;b<bins;b++)next[pos+b]=hist[pos+b]*survival;
     }
     double f=total>0.&&available>0.?p*decor/fmax(available,tagged):0.;
     norm[6*cells*L+2*i]=f;
@@ -70,18 +73,31 @@ __kernel void hist_mix(__global const double *src,__global const double *hist,
 """
 
 
-def buffers(spec,card):
+def prefix(counts):
+    return np.r_[0,np.cumsum(counts)].astype(np.int32)
+
+
+def layout(spec,card):
+    return card.resident('gas_offsets',spec.counts,
+                         lambda:np.r_[spec.offsets,prefix(spec.counts)*spec.directions])
+
+
+def buffers(spec,card,n,counts=None):
     from kinetic_gpu import P
-    return [P(card.static['gas_hist'+str(i)]) for i in (spec.slot,1-spec.slot)]
+    size = 8*n*spec.directions*int(np.sum(spec.counts if counts is None else counts))
+    # Source may still refer to the old AMR geometry or frequency partition.
+    dst = card.spectral_buffer('gas_hist'+str(1-spec.slot),size)
+    src = P(card.static['gas_hist'+str(spec.slot)]) if spec.previous is not None else dst
+    return src,dst
 
 
 def remap_device(spec,g,card,old):
     if spec.previous is None:
         return
     from kinetic_gpu import launch,P,I
-    cols = len(spec.centres)*spec.bins
+    cols = int(spec.counts.sum())*spec.directions
     launch(card,'hist_move',g.n*cols,old,P(card.static['amr_prev']),P(card.static['amr_cells']),
-           *buffers(spec,card),*map(I,g.ids.shape[:0:-1]),I(cols))
+           *buffers(spec,card,g.n),*map(I,g.ids.shape[:0:-1]),I(cols))
     spec.geometry = g.ids
     spec.slot = 1-spec.slot
     spec.remaps += 1
@@ -103,10 +119,10 @@ def device_step(spec,g,card,fluid,csr,faces,grid,width,dt):
     if spec.previous is None:
         return
     from kinetic_gpu import launch,I,ct
-    cols = len(spec.centres)*spec.bins
-    offsets = card.resident('gas_offsets',spec.offsets,lambda:spec.offsets)
-    launch(card,'hist_flux',g.n*cols,*buffers(spec,card),fluid,offsets,csr,faces,grid,
-           I(g.n),I(width),I(cols),I(spec.bins),ct.c_double(dt))
+    cols = int(spec.counts.sum())*spec.directions
+    offsets = layout(spec,card)
+    launch(card,'hist_flux',g.n*cols,*buffers(spec,card,g.n),fluid,offsets,csr,faces,grid,
+           I(g.n),I(width),I(cols),I(len(spec.centres)),ct.c_double(dt))
     spec.slot = 1-spec.slot
 
 

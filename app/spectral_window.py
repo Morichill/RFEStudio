@@ -6,16 +6,19 @@ KERNELS = r"""
 // One worker owns one histogram. No global atomics or host download.
 __kernel void hist_expand(__global const double *src,__global double *dst,
                           __global const double *ratio,int N,int M,int dirs,int L){
-    int i=get_global_id(0),start=i*M,mid=N/2;
-    int j=(i/dirs)%L,step=(int)ratio[L+j],last=(M-1)/step;
+    int i=get_global_id(0),j=(i/dirs)%L,d=i%dirs,cell=i/(dirs*L);
+    __global const double *a0=ratio+L,*a1=a0+L+1;
+    N=(int)(a0[j+1]-a0[j]);M=(int)(a1[j+1]-a1[j]);
+    int from=(cell*(int)a0[L]+(int)a0[j])*dirs+d*N;
+    int start=(cell*(int)a1[L]+(int)a1[j])*dirs+d*M,mid=N/2,last=M-1;
     double r=ratio[j]*last/(N-1);
     for(int j=0;j<M;j++)dst[start+j]=0.;
     for(int j=0;j<N;j++){
         double x=clamp(last/2+(j-mid)*r,0.,(double)last);
         int a=min((int)x,last-1);
-        double y=src[i*N+j],t=x-a;
-        dst[start+a*step]+=y*(1.-t);
-        dst[start+(a+1)*step]+=y*t;
+        double y=src[from+j],t=x-a;
+        dst[start+a]+=y*(1.-t);
+        dst[start+a+1]+=y*t;
     }
 }
 """
@@ -185,10 +188,10 @@ def adjust(spec,g,card,fields,velocity):
     if spec.previous is not None:
         if card:
             from kinetic_gpu import launch,I,P
-            from photon_memory import buffers
+            from photon_memory import buffers,prefix
             buf = P(card.static['line_ratio'])
-            card.upload(buf,np.concatenate((ratio,strides)),'hist_expand')
-            launch(card,'hist_expand',g.n*L*spec.directions,*buffers(spec,card),buf,
+            card.upload(buf,np.concatenate((ratio,prefix(spec.counts),prefix(counts))),'hist_expand')
+            launch(card,'hist_expand',g.n*L*spec.directions,*buffers(spec,card,g.n,counts),buf,
                    I(spec.nodes),I(nodes),I(spec.directions),I(L))
             spec.slot = 1-spec.slot
         else:

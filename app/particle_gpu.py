@@ -163,17 +163,17 @@ def pic_buffers(cfg):
     if s.get('gas_rates') or s.get('gas_tensor'):
         gases = len(s['neutral_gases'])
         channels = (3*gases+2*len(s.get('gas_lines',[]))) if s.get('gas_rates') else 0
-        topology['kinetic_stats'] = 8*leaves*(8+2*channels)
-        topology['rate_input'] = 8*(5*channels+3*gases*leaves if channels else 1)
+        topology['kinetic_stats'] = 8*leaves*(11+2*channels)
+        topology['rate_input'] = 8*(5*channels+max(4,3*gases)*leaves if channels else 1)
     if s.get('gas_local_te') or s.get('gas_eedf'):
         edges = len(s.get('gas_eedf',[]))
         topology['electron_fields'] = 8*leaves*(5+(2*(edges+1) if edges else 0))
         if edges:
             topology['electron_edges'] = 8*edges
     if s.get('gas_adaptive'):
-        topology['line_ratio'] = 16*len(s['gas_lines'])
+        topology['line_ratio'] = 8*(3*len(s['gas_lines'])+2)
         if s.get('gas_independent'):
-            topology['line_stride'] = 4*len(s['gas_lines'])
+            topology['line_stride'] = 4*(2*len(s['gas_lines'])+1)
     if s.get('gas_lines') or s.get('gas_velocity'):
         if s.get('gas_widths') or s.get('gas_auto'):
             L = len(s['gas_lines'])
@@ -187,7 +187,7 @@ def pic_buffers(cfg):
             if s.get('gas_doppler') or s.get('gas_prd') or s.get('gas_local'):
                 topology['gas_shape'] = 8*L*4099
             if s.get('gas_prd'):
-                topology['gas_offsets'] = 8*L
+                topology['gas_offsets'] = 8*(2*L+1)
                 topology['gas_hist0'] = topology['gas_hist1'] = 8*leaves*L*(s.get('gas_max_nodes') or s.get('gas_nodes',17))*(6 if s.get('gas_angle') else 1)
             topology['gas_bands'] = 8*L*(s.get('gas_max_nodes') or s.get('gas_nodes',17))*(2+2*L)
         width = 5*len(s['neutral_gases'])+len(multifluid.layout(s)[0])
@@ -294,7 +294,9 @@ class GPU:
                     self.kernels['profile_w'] = new('Kernel', prog, b'profile_w')
                 if angular:
                     self.static = {name: new('MemObject', self.context, 1, size, None, method='Buffer')
-                                   for name, size in self.static_sizes.items()}
+                                   for name, size in self.static_sizes.items() if not name.startswith('gas_hist') and name!='gas_bands'}
+                    self.spectral_sizes = {}
+                    self.make_spectral = lambda size: new('MemObject', self.context, 1, size, None, method='Buffer')
                     for count in (8, 24):
                         for mode in range(4 if count == 8 else 2):
                             name = f'collide_{count}'
@@ -341,6 +343,23 @@ class GPU:
         from dense import eos
         logs, theta = eos()
         return self.resident('eos', logs, lambda: np.concatenate((logs, theta)))
+
+    def spectral_buffer(self,name,size):
+        # The scheduler reserves the worst case, but allocate only active bins.
+        if not 0<size<=self.static_sizes[name]:
+            raise ValueError('Превышен резерв памяти частотных сеток.')
+        if self.spectral_sizes.get(name)!=size:
+            if name in self.static:
+                check(self.cl.clFinish(self.queue),'resize frequency history')
+                self.owners.pop(name,None)
+                obj = self.static.pop(name)
+                self.spectral_sizes.pop(name)
+                release = self.cl.clReleaseMemObject
+                self.cleanup.remove((release,obj))
+                check(release(obj),'release frequency history')
+            self.static[name] = self.make_spectral(size)
+            self.spectral_sizes[name] = size
+        return P(self.static[name])
 
     def close(self):
         if self.pending:
