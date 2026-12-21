@@ -1,4 +1,4 @@
-"""Implicit local CR step at frozen empirical EEDF. SI units."""
+"""Implicit local CR step with optional midpoint empirical EEDF. SI units."""
 import numpy as np
 from scipy.constants import k,m_e
 import cr_device
@@ -74,34 +74,81 @@ def update_velocities(f,mom,scale,targets,active):
         p.data[live,3:6] = v+(scale[cell,None]-1.)*(v-mom[cell,1:4])
 
 
-def double_step(pop,pairs,rates):
+def double_step(pop,pairs,rates,levels=False,refresh=None):
     full,_ = solve(pop,pairs,rates)
     mid,first = solve(pop,pairs,.5*rates)
-    end,second = solve(mid,pairs,.5*rates)
-    error = np.abs(end-full).sum(1)/np.maximum(pop.sum(1),1.e-100)
+    revised = refresh(first) if refresh else rates
+    end,second = solve(mid,pairs,.5*revised)
+    total = np.maximum(pop.sum(1),1.e-100)
+    diff = np.abs(end-full)
+    error = diff.sum(1)/total
+    if levels:
+        reference = np.maximum(np.maximum(end,full),1.e-12*total[:,None])
+        error = np.maximum(error,(diff/reference).max(1))
     return end,.5*(mid+end),first+second,error
 
 
+def particle_order(p):
+    from electron_pic import locate
+    live = np.flatnonzero(p.data[:,6]>0)
+    cell = locate(p.grid,p.data[live,:3])
+    return live[np.argsort(cell,kind='stable')],np.r_[0,np.bincount(cell,minlength=p.grid.n).cumsum()]
+
+
+def midpoint_cpu(p,idx,state,h,first,gaps,energy,order=None):
+    """Trial dilation about the local electron mean, without mutating PIC."""
+    ids,bounds = order if order is not None else particle_order(p)
+    counts = bounds[idx+1]-bounds[idx]
+    row = np.repeat(np.arange(len(idx)),counts)
+    offsets = bounds[idx]-np.cumsum(counts)+counts
+    live = ids[offsets[row]+np.arange(len(row))]
+    v,w = p.data[live,3:6],p.data[live,15]
+    loss = (first[:,:,0]-first[:,:,1])@gaps
+    scale = np.sqrt(np.maximum(0.,1.-loss/energy))
+    r = np.empty_like(first)
+    for j,(g,_,_,gap,up,down,_) in enumerate(p.edges):
+        u,d = np.split(state[idx[row],6*g:6*g+6],2,axis=1)
+        speed = np.linalg.norm(v-u+(scale[row,None]-1.)*(v-d),axis=1)
+        E = .5*m_e*speed**2
+        flux = w*speed/np.maximum(E,1.e-60)
+        r[:,j,0] = np.bincount(row,flux*(E>gap),minlength=len(idx))*up
+        r[:,j,1] = np.bincount(row,flux,minlength=len(idx))*down
+    return r*(h/p.grid.volume[idx])[:,None,None]
+
+
 def relative(f,mom):
-    rho = sum(q[:,0] for q in f.q)
-    gas = sum(q[:,1:4] for q in f.q)/rho[:,None]
+    mass = np.column_stack([q[:,0] for q in f.q])
+    weights = mass/mass.sum(1,keepdims=True)
+    if f.p.s.get('gas_cr_species'):
+        # Partition a common impulse by occupied collision strengths.
+        strength = np.zeros_like(mass)
+        pop = np.column_stack([q[:,5:] for q in f.q])
+        for g,l,u,_,up,down,_ in f.edges:
+            strength[:,g] += pop[:,l]*up+pop[:,u]*down
+        total = strength.sum(1,keepdims=True)
+        np.divide(strength,total,out=weights,where=total>0)
+    rho = 1./np.sum(weights**2/mass,axis=1)
+    gas = sum(weights[:,j,None]*q[:,1:4]/q[:,:1] for j,q in enumerate(f.q))
+    factors = weights*rho[:,None]/mass
     me = m_e*mom[:,0]
     mg = rho*f.p.grid.volume
     delta = mom[:,1:4]-gas
     reduced = me*mg/(me+mg)
-    return .5*reduced*np.sum(delta**2,1),delta,me/(me+mg)
+    return .5*reduced*np.sum(delta**2,1),delta,me/(me+mg),factors
 
 
-def drift_exchange(f,delta,share,scale):
+def drift_exchange(f,delta,share,scale,factors):
     p = f.p
-    shift = ((1.-scale)*share)[:,None]*delta
-    for q in f.q:
+    base = ((1.-scale)*share)[:,None]*delta
+    for j,q in enumerate(f.q):
+        shift = base*factors[:,j,None]
         work = np.sum(shift*(q[:,1:4]+.5*q[:,:1]*shift),1)
         q[:,1:4] += q[:,:1]*shift
         q[:,4] += work
         J = work@p.grid.volume
         f.exchange_J += J
         f.cr_work += J
+        f.cr_component_J[j] += J
         p.ke -= J
     dv = ((scale-1.)*(1.-share))[:,None]*delta
     if p.gpu:
@@ -129,15 +176,31 @@ def advance(f,mom,extra,dt):
     # Integer ticks on a dyadic mesh prevent drift at gas synchronization.
     tol = p.s.get('gas_cr_tol',0.)
     drift = p.s.get('gas_cr_drift',False)
+    mid = p.s.get('gas_cr_mid',False)
+    levels = p.s.get('gas_cr_levels',False)
     ticks = 32 if fraction or tol else 1
-    remaining = np.full(len(volume),ticks)
+    remaining = None if p.gpu else np.full(len(volume),ticks)
+    initial = ticks
+    order = particle_order(p) if mid and not p.gpu else None
     while True:
         thermal = 1.5*k*mom[:,0]*mom[:,4]
         if drift:
-            reservoir,delta,share = relative(f,mom)
+            reservoir,delta,share,factors = relative(f,mom)
             thermal += reservoir
-        remaining[(np.asarray(extra['effective'])<=1.+1.e-9)|(mom[:,4]<=1.e-12)] = 0
-        active = np.flatnonzero(remaining)
+        state = None
+        if mid:
+            fields = []
+            for j,q in enumerate(f.q):
+                correction = ((1.-share+share*factors[:,j])[:,None]*delta if drift else 0.)
+                fields.extend((q[:,1:4]/q[:,:1],mom[:,1:4]-correction))
+            state = np.column_stack(fields)
+        if p.gpu:
+            active = cr_device.queue(p,initial,state)
+            initial = 0
+            f.cr_queued += len(active)
+        else:
+            remaining[(np.asarray(extra['effective'])<=1.+1.e-9)|(mom[:,4]<=1.e-12)] = 0
+            active = np.flatnonzero(remaining)
         if not active.size:
             break
         if not p.gpu:
@@ -149,7 +212,7 @@ def advance(f,mom,extra,dt):
         f.cr_steps += 1
         for start in range(0,len(active),size):
             idx = active[start:start+size]
-            step = remaining[idx].copy()
+            step = np.zeros(len(idx)) if p.gpu else remaining[idx].copy()
             while idx.size:
                 if f.progress:
                     f.progress()
@@ -157,12 +220,14 @@ def advance(f,mom,extra,dt):
                 h = dt*step/ticks
                 if p.gpu:
                     after,avg,events,meta = cr_device.solve(p,pop,idx,dt/ticks/volume[idx],
-                                                           step,thermal[idx]/volume[idx],fraction,tol)
+                                                           step,thermal[idx]/volume[idx],fraction,tol,start,levels,mid)
                     step = meta[0].astype(int)
                     h = dt*step/ticks
                     error = meta[2]
                     rejected = int(meta[1].sum())
                     f.cr_retries += rejected
+                    if mid:
+                        f.cr_mid += len(idx)+rejected
                     f.cr_gpu += (len(idx)+rejected)*(3 if tol else 1)
                     if (not np.isfinite(after).all() or (after<0).any() or
                             not np.allclose(after.sum(1),pop.sum(1),rtol=1.e-10,atol=0.)):
@@ -170,7 +235,12 @@ def advance(f,mom,extra,dt):
                 else:
                     rates = coeff[idx]*(h*mom[idx,0]/volume[idx])[:,None,None]
                     if tol:
-                        after,avg,events,error = double_step(pop,pairs,rates)
+                        refresh = None
+                        if mid:
+                            f.cr_mid += len(idx)
+                            def refresh(first):
+                                return midpoint_cpu(p,idx,state,h,first,gaps,thermal[idx]/volume[idx],order)
+                        after,avg,events,error = double_step(pop,pairs,rates,levels,refresh)
                     else:
                         after,events = solve(pop,pairs,rates)
                         avg,error = after,np.zeros(len(idx))
@@ -190,7 +260,8 @@ def advance(f,mom,extra,dt):
                 ok = ~retry
                 cells = idx[ok]
                 if cells.size:
-                    remaining[cells] -= step[ok]
+                    if not p.gpu:
+                        remaining[cells] -= step[ok]
                     f.cr_min = min(f.cr_min,float(step[ok].min()/ticks))
                     cost = need[ok]
                     energy = thermal[cells]
@@ -210,8 +281,8 @@ def advance(f,mom,extra,dt):
                 idx,step = idx[retry],step[retry]//2
         update_velocities(f,mom,scale,targets,touched)
         if drift:
-            drift_exchange(f,delta,share,scale)
-        if not remaining.any():
+            drift_exchange(f,delta,share,scale,factors)
+        if not (cr_device.pending(p) if p.gpu else remaining.any()):
             break
         extra = {}
         mom,_ = sample(p,(),extra,kinetics_only=True)

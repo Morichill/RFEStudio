@@ -63,3 +63,77 @@ class Control(unittest.TestCase):
         for opts in [dict(gas_cr_tol=-1),dict(gas_cr_drift=True),dict(gas_scatter_g=1.)]:
             with self.assertRaises(ValueError):
                 validate(settings(**opts),{})
+
+
+    def test_rare_level(self):
+        pop = np.array([[1.,0.,1.e8]])
+        r = np.array([[[1.,0.]]])
+        base = double_step(pop,[(0,1)],r)[-1]
+        local = double_step(pop,[(0,1)],r,levels=True)[-1]
+        self.assertLess(base[0],1.e-8)
+        self.assertAlmostEqual(local[0],1/9)
+
+    def test_midpoint_threshold(self):
+        from electron_cr import midpoint_cpu
+        from types import SimpleNamespace
+        p,_ = ensemble([[1.e6,0,0],[-1.e6,0,0]],[1.,1.])
+        gap = .4*m_e*1.e12
+        model = SimpleNamespace(data=p.data,grid=p.grid,edges=[(0,0,1,gap,1.,1.,0.)])
+        def rates(loss):
+            return midpoint_cpu(model,np.array([0]),np.zeros((p.grid.n,6)),
+                                p.grid.volume[:1],np.array([[[loss,0.]]]),np.array([gap]),np.array([gap]))[0,0]
+        self.assertGreater(rates(0.)[0],0.)
+        self.assertEqual(rates(.5)[0],0.)
+        self.assertAlmostEqual(rates(.5)[1]/rates(0.)[1],np.sqrt(2.))
+
+    def test_species_recoil(self):
+        from electron_cr import relative,drift_exchange
+        p,_ = ensemble([[2.e6,0,0],[-1.e6,0,0]],[1.,1.])
+        p.s.update(gas_cr_species=True)
+        f = p.fluids
+        f.edges = [edge for edge in f.edges if edge[0]==0]
+        mom,_ = sample(p,())
+        E,d,w,factors = relative(f,mom)
+        initial = p.data[:2,3:6].copy()
+        other = f.q[1].copy()
+        drift_exchange(f,d,w,np.full(p.grid.n,.5),factors)
+        np.testing.assert_array_equal(other,f.q[1])
+        energy = .5*m_e*np.sum(initial**2-p.data[:2,3:6]**2)-f.cr_work
+        self.assertAlmostEqual(energy/E.sum(),.75)
+        np.testing.assert_allclose(f.q[0][0,1:4]*p.grid.volume[0],
+                                   m_e*(initial-p.data[:2,3:6]).sum(0),atol=1.e-34)
+        self.assertGreater(f.cr_component_J[0],0.)
+
+    def test_differential(self):
+        import dcs
+        rows = [[1,4,E,a,y*1.e-21] for E in (1,3) for a,y in zip((0,90,180),[1,1,1] if E==1 else [2,1,0])]
+        data = dcs.pack(dict(mcc=True,gas_dcs=rows))
+        self.assertIsNone(dcs.cosine(data,3,.9,.5))
+        self.assertIsNone(dcs.cosine(data,2,1,.5))
+        for u in (.01,.2,.7,.99):
+            self.assertAlmostEqual(dcs.cosine(data,3,1,u),2*u-1.)
+        self.assertAlmostEqual(dcs.cosine(data,3,2,.375),0.)
+        for bad in (rows[1:],rows+[rows[0]],rows[:3],[[*r[:4],0.] for r in rows]):
+            with self.assertRaises(ValueError):
+                dcs.pack(dict(mcc=True,gas_dcs=bad))
+
+    def test_midpoint_balance(self):
+        v = np.array([[.2,0,0],[.6,0,0],[0.,.9,0.],[-1.8,0,.2],[0.,-1.,-.3]])*1.e6
+        w = np.array([3.,1.,2.,1.,2.])
+        p,_ = ensemble(v,w)
+        p.s.update(gas_cr_mid=True,gas_cr_tol=.01,gas_cr_levels=True,gas_cr_species=True,
+                   gas_cr_drift=True,gas_cr_selective=True,gas_eedf_cr=True)
+        f = p.fluids
+        f.progress = None
+        a = {}
+        mom,_ = sample(p,(),a)
+        advance(f,mom,a,1.e-13)
+        self.assertGreater(f.cr_mid,0)
+        loss = .5*m_e*(w@(v*v-p.data[:len(w),3:6]**2)).sum()
+        cost = (f.eedf_counts[:,0]-f.eedf_counts[:,1])@np.array([edge[3] for edge in f.edges])
+        self.assertAlmostEqual(loss/(cost+sum(f.cr_component_J)),1.,places=7)
+
+    def test_new_options(self):
+        for name in ('gas_cr_mid','gas_cr_levels','gas_cr_species'):
+            with self.assertRaises(ValueError):
+                validate(settings(**{name:True}),{})

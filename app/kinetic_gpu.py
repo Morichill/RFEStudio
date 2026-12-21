@@ -6,8 +6,10 @@ from particle_gpu import I,P,S,U,check
 
 from photo_pairs import KERNELS as PHOTO_KERNELS
 
-NAMES = ('cr_shift','cr_weights','cr_matrix','cr_shape','principal_temperature','cr_rescale','kinetic_stats','stark_eval','stark_bounds','electron_mean','electron_variance','photo_add','hist_expand','photo_count','photo_scan','line_local','line_bounds','pic_photo','pic_bath_init','hist_move','hist_flux','hist_mix','gas_zero','gas_norm','pic_sources','pic_reduce','gas_spectrum','gas_photons','pic_attenuate','pic_moments','pic_stokes','pic_reconstruct','pic_group','pic_pairs_step','pic_clear','pic_bin','pic_push','pic_kick','pic_residual','pic_correct')
-KERNELS = PHOTO_KERNELS + r"""
+import dcs
+
+NAMES = ('cr_queue','cr_index','cr_shift','cr_matrix','cr_shape','principal_temperature','cr_rescale','kinetic_stats','stark_eval','stark_bounds','electron_mean','electron_variance','photo_add','hist_expand','photo_count','photo_scan','line_local','line_bounds','pic_photo','pic_bath_init','hist_move','hist_flux','hist_mix','gas_zero','gas_norm','pic_sources','pic_reduce','gas_spectrum','gas_photons','pic_attenuate','pic_moments','pic_stokes','pic_reconstruct','pic_group','pic_pairs_step','pic_clear','pic_bin','pic_push','pic_kick','pic_residual','pic_correct')
+KERNELS = PHOTO_KERNELS + dcs.KERNELS + r"""
 // Upload only densities, level populations and the neutral velocity moments.
 // Collision counters and reservation slots always start at zero after prepare().
 __kernel void pic_bath_init(__global const double *packed,__global double *bath,
@@ -338,7 +340,7 @@ inline double3 sample_atom(__global const double *cfg,__global const double *poo
 }
 __kernel void pic_push(__global double *D,__global double *A,__global const double *G,
     __global const double *field,__global double *cfg,int n,uint tick,uint seed,double dt,
-    __global const double *xs,__global double *stats,__global double *flux,__global double *bath,int moving,double phase_g){
+    __global const double *xs,__global double *stats,__global double *flux,__global double *bath,int moving,double phase_g,int dcs_off){
     int ng=max(1,(int)cfg[56]);
     int id=get_global_id(0);
     __global double *root=D+16*id;
@@ -423,12 +425,14 @@ __kernel void pic_push(__global double *D,__global double *A,__global const doub
                     double r=sqrt(1-z*z);
                     double3 dir=(double3)(r*cos(phi),r*sin(phi),z);
                     __global double *out=pool+(cfg[59]<0?bath_size(cfg)-48+12*kind:0);
-                    if(phase_g!=0.){
+                    int channel=choice<ion?0:choice<ion+excite?1:choice<ion+excite+reverse?2:3;
+                    double mu=dcs_off<0?2.:dcs_mu(xs+dcs_off,4*kind+channel,en/QE,.5*(z+1.));
+                    if(phase_g!=0.||mu<=1.){
                         double3 axis=v/speed;
                         double3 ref=fabs(axis.z)>.9?(double3)(1,0,0):(double3)(0,0,1);
                         double3 tangent=normalize(cross(axis,ref));
                         double t=(1.-phase_g*phase_g)/(1.+phase_g*z);
-                        double mu=clamp((1.+phase_g*phase_g-t*t)/(2.*phase_g),-1.,1.);
+                        if(mu>1.)mu=clamp((1.+phase_g*phase_g-t*t)/(2.*phase_g),-1.,1.);
                         dir=mu*axis+sqrt(1.-mu*mu)*(cos(phi)*tangent+sin(phi)*cross(axis,tangent));
                         if(choice>=ion)v=speed*dir;
                     }
@@ -923,7 +927,8 @@ def advance(wave,card,cloud,h,groups,external):
         if p.local or p.s.get('coulomb'):
             launch(card,'pic_group',len(p.data),D,H,G)
             launch(card,'pic_pairs_step',g.n,D,H,G,L,xs,A,X,U(p.tick),U(p.seed),d(h),fd,I(nt),bath)
-        launch(card,'pic_push',p.n,D,A,G,a,L,I(p.n),U(p.tick),U(p.seed),d(h),xs,X,F,bath,I(p.moving),d(p.s.get('gas_scatter_g',0.)))
+        launch(card,'pic_push',p.n,D,A,G,a,L,I(p.n),U(p.tick),U(p.seed),d(h),xs,X,F,bath,I(p.moving),d(p.s.get('gas_scatter_g',0.)),
+               I(len(p.xs)-7*len(p.edges)-p.dcs.size if p.dcs.size else -1))
         launch(card,'pic_bin',len(p.data),D,A,G,I(0),L,X)
         if fv:
             launch(card,'pic_reconstruct',g.n,G,normal,a,F,A,I(1),stride,I(0))

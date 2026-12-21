@@ -87,6 +87,7 @@ def estimate(kind,d,nbytes=0):
                             from spatial import angular_limit
                             leaves = angular_limit(spatial, voxels)
                             series = controls.get('series',{})
+                            ram += 1024*len(series.get('gas_dcs',[]))
                             if gpu:
                                 # Combined AMR state plus tiled upload and output views.
                                 ram += leaves*8*(64+6*series.get('bins',0))*4
@@ -101,6 +102,8 @@ def estimate(kind,d,nbytes=0):
                                             channels = 3*len(series['neutral_gases'])+2*len(series.get('gas_lines',[]))
                                             if series.get('gas_eedf_cr'):
                                                 ram += 128*min(512,leaves)*(2*len(series['gas_lines'])+1)**2+leaves*channels*256+leaves*512
+                                                if series.get("gas_cr_mid"):
+                                                    ram += 512*leaves*(1+series.get("ppc",8)*series.get("pic_slots",8))
                                                 if series.get("gas_cr_selective"):
                                                     ram += 256*leaves*series.get("ppc",8)*series.get("pic_slots",8)
                                             cols += 3*channels

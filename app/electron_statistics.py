@@ -134,11 +134,8 @@ def measure(p,mom,with_rates,cpu_state,kinetics_only=False):
                    I(gas.shape[1] if rows else 0),ct.c_double(m_e),I(variance))
         p.cr_pitch = pitch = raw.shape[1]
         if kinetics_only:
-            launch(card,'cr_weights',n,dst,I(pitch),I(n))
-            weights = np.empty(n)
-            card.read(dst,8*n*pitch,weights,'cr_weights')
-            effective = np.divide(mom[:,0]**2,weights,out=np.zeros(n),where=weights>0)
-            return dict(effective=effective)
+            # The queue reads sum(w²) in place. No per-leaf download.
+            return {}
         launch(card,'principal_temperature',n,dst,I(pitch),I(n))
         packed = np.empty(raw.size+3*n)
         card.read(dst,0,packed,'kinetic_stats')

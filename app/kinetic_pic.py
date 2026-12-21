@@ -3,6 +3,7 @@ import numpy as np
 from scipy.constants import atomic_mass,c,e,m_e,k,epsilon_0
 from electron_pic import locate,boris,Electrons
 import neutral_gas
+import dcs
 
 
 def angular(v,z,phi,g):
@@ -59,6 +60,7 @@ class Kinetic:
         self.events = np.zeros(5)
         self.stats = np.zeros(8)
         self.xs,self.targets = neutral_gas.parameters(s)
+        self.dcs = dcs.pack(s)
         self.line = s.get('cr_transition',0)
         self.gap = self.ratio_cr = 0.
         self.local = s.get('local_pairs',False) or s.get('z_max',1)>1
@@ -181,10 +183,21 @@ class Kinetic:
         r = np.sqrt(1-z*z)
         direction = np.column_stack((r*np.cos(phi),r*np.sin(phi),z))
         g = self.s.get('gas_scatter_g',0.)
-        if g:
+        if g or self.dcs.size:
             mask = event>0
-            direction[mask] = angular(a[idx[mask],3:6],z[mask],phi[mask],g)
-            inelastic = excited|down
+            if g:
+                direction[mask] = angular(a[idx[mask],3:6],z[mask],phi[mask],g)
+            else:
+                mask = np.zeros_like(scatter)
+            if self.dcs.size:
+                hits = np.flatnonzero(event>0)
+                picked = np.array([dcs.cosine(self.dcs,int(4*kind[i]+event[i]-1),
+                                              energy[i]/e,.5*(z[i]+1)) for i in hits],float)
+                valid = np.isfinite(picked)
+                hit = hits[valid]
+                direction[hit] = angular(a[idx[hit],3:6],picked[valid],phi[hit],0.)
+                mask[hit] = True
+            inelastic = (excited|down)&mask
             a[idx[inelastic],3:6] = np.linalg.norm(a[idx[inelastic],3:6],axis=1)[:,None]*direction[inelastic]
         a[idx[scatter],3:6] = speed[scatter,None]*direction[scatter]
         self.events[0] += scatter.sum()

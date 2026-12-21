@@ -38,6 +38,9 @@ def validate(s):
         raise ValueError('Проверьте параметры диагностики электронов и сетки.')
     tol = s.get('gas_cr_tol',0.)
     drift = s.get('gas_cr_drift',False)
+    for option in ('gas_cr_levels','gas_cr_mid','gas_cr_species'):
+        if type(s.get(option,False))!=bool or s.get(option) and not (drift if option=='gas_cr_species' else tol):
+            raise ValueError('Для контроля уровней и пересчёта ФРЭЭ задайте допуск CR. Для раздельной отдачи включите обмен дрейфом.')
     g = s.get('gas_scatter_g',0.)
     if (type(tol) not in (int,float) or not 0<=tol<=1 or type(drift)!=bool
             or (tol or drift) and not s.get('gas_eedf_cr') or drift and not s.get('gas_feedback')):

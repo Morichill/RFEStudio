@@ -2,6 +2,7 @@
 import numpy as np
 from scipy.constants import e,h,c
 import lxcat
+import dcs
 
 
 def validate(s,cfg):
@@ -14,6 +15,7 @@ def validate(s,cfg):
         raise ValueError('Проверьте формат таблиц нейтралов.')
     from electron_spectra import validate as validate_electrons
     validate_electrons(s)
+    dcs.pack(s)
     if not rows and (s.get('gas_velocity') or s.get('gas_lines') or s.get('gas_feedback') or s.get('gas_opacity') or s.get('gas_motion') or s.get('gas_widths') or s.get('gas_gamma') or s.get('gas_cascade') or s.get('gas_doppler') or s.get('gas_prd') or s.get('gas_auto') or s.get('gas_angle') or s.get('gas_continuum') or s.get('gas_photo') or s.get('gas_local') or s.get('gas_memory_ns') or s.get('gas_broadening') or s.get('gas_stark') or s.get('gas_te_K') or s.get('gas_adaptive') or s.get('gas_photo_edges')):
         raise ValueError('Сначала задайте состав нейтралов.')
     if not rows and not tables and not line:
@@ -65,6 +67,7 @@ def parameters(s):
     if not rows:
         params[0] = (0,s.get('neutral_m3',0.),s.get('excited_fraction',0.),s.get('g_ratio',1.),
                      s.get('cx_m2',0.),0.,0.,0.)
+    blocks.append(dcs.pack(s))
     if s.get('gas_lines'):
         from multifluid import layout
         blocks.append(np.array(layout(s)[1]).ravel())
