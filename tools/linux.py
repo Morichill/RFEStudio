@@ -87,7 +87,13 @@ def build(arch, packages, offline):
                 if p.name.startswith("session") or (folder != "examples" and p.name.endswith(".optics.json")):
                     continue
                 append(rel.as_posix(), p.read_bytes())
-        append("rfestudio", (ROOT/"platform/linux/rfestudio").read_bytes(), 0o755)
+        launcher = (ROOT/"platform/linux/rfestudio").read_bytes()
+        if arch == "aarch64":
+            # The SVE OpenBLAS path can repeat rows of a 6x3 product on
+            # QEMU max. Keep SVE available to other libraries (including Meep).
+            header, body = launcher.split(b"\n", 1)
+            launcher = header + b'\nexport OPENBLAS_CORETYPE="${OPENBLAS_CORETYPE:-ARMV8}"\n' + body
+        append("rfestudio", launcher, 0o755)
         append("linux-lock.json", LOCK.read_bytes())
         append("README.md", (ROOT/"platform/linux/README.md").read_bytes())
         for name in ("python/bin/python3.13", "python/lib/libmpi.so.12", SITES+"meep/_meep.so"):
