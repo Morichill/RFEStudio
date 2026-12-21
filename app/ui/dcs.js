@@ -5,11 +5,11 @@ export function parseDCS(text){
   if(!data)continue
   if(/^[,;]|[,;]$|[,;]\s*[,;]/.test(data))throw Error('Пустое поле в строке '+(index+1))
   const row=data.split(/[,;\s]+/).map(Number)
-  const [g,k,E,a,y]=row
-  if(row.length!==5||![g,k].every(x=>Number.isInteger(x)&&x>=1&&x<=4)||
+  const [g,k,E,a,y,lineId=0]=row
+  if(![5,6].includes(row.length)||!Number.isInteger(lineId)||lineId<0||lineId>256||lineId>0&&![2,3].includes(k)||![g,k].every(x=>Number.isInteger(x)&&x>=1&&x<=4)||
     !(E>0&&E<=1e9&&a>=0&&a<=180&&y>=0&&y<=1))
    throw Error('Проверьте строку '+(index+1)+' таблицы сечений.')
-  const id=10*g+k
+  const id=100*lineId+10*g+k
   if(!tables.has(id))tables.set(id,new Map())
   const table=tables.get(id)
   if(!table.has(E))table.set(E,new Map())

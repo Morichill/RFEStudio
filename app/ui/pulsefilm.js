@@ -92,17 +92,21 @@ export function seriesInput(cfg,val,check){
  ${check('gas_local_te','Температура электронов по ячейкам · вычесть дрейф PIC',s?.gas_local_te)}
  ${check('gas_tensor','Тензор температуры, анизотропия и погрешность PIC',s?.gas_tensor)}
  ${check('gas_eedf_cr','Связать ФРЭЭ с населённостями CR вместо случайных переходов PIC',s?.gas_eedf_cr)}
+ <label>Допуск ошибки энергии CR · доля запаса, 0 выкл.<input id="ap-gas_cr_energy_tol" type="number" step="any" min="0" max="1" value="${esc(s?.gas_cr_energy_tol??0)}"></label>
  <label>Допуск ошибки населённостей CR · 0 без оценки<input id="ap-gas_cr_tol" type="number" min="0" max="1" step="any" value="${esc(s?.gas_cr_tol??0)}"></label>
  ${check('gas_cr_levels','Контролировать относительную ошибку каждого уровня',s?.gas_cr_levels)}
  <details><summary>Индивидуальные допуски уровней CR</summary>
  <label>№ газа · энергия уровня, см⁻¹ · относительный допуск<textarea id="ap-gas_cr_tolerances" rows="3" placeholder="1 8000 0.0001">${esc((s?.gas_cr_tolerances||[]).map(r=>r.join(' ')).join('\n'))}</textarea></label>
  <small>Включите контроль каждого уровня. Для остальных уровней действует общий допуск.</small></details>
  ${check('gas_cr_mid','Пересчитывать ФРЭЭ между полушагами CR',s?.gas_cr_mid)}
- <small>Для обоих режимов задайте допуск выше нуля. Для избирательной поправки скоростей на полушаге включите также перераспределение энергии по сечениям. Редкие уровни могут потребовать меньшего шага газа.</small>
+ <small>Для пересчёта ФРЭЭ задайте любой из двух допусков выше нуля. Для избирательной поправки скоростей на полушаге включите также перераспределение энергии по сечениям. Редкие уровни могут потребовать меньшего шага газа.</small>
  <details><summary>Дифференциальные сечения PIC-MCC</summary>
  <label>Загрузить таблицу вместо текущей<input id="ap-dcs-file" type="file" accept=".txt,.csv,.tsv,.dat"></label>
- <label>№ газа · канал · эВ · угол, ° · dσ/dΩ, м²/ср<textarea rows="5" spellcheck="false" id="ap-gas_dcs">${esc((s?.gas_dcs||[]).map(r=>r.join(' ')).join('\n'))}</textarea></label>
+ <label>№ газа · канал · эВ · угол, ° · dσ/dΩ, м²/ср · № перехода (необязательно)<textarea rows="5" spellcheck="false" id="ap-gas_dcs">${esc((s?.gas_dcs||[]).map(r=>r.join(' ')).join('\n'))}</textarea></label>
  <small>Каналы 1 — ионизация, 2 — возбуждение, 3 — девозбуждение, 4 — упругое. Для каждой пары нужны минимум две энергии и одинаковые углы от 0 до 180°. Вне диапазона действует значение g.</small>
+ <small>Для каналов 2 и 3 шестой столбец указывает строку перехода газа с 1. При матричной связи ФРЭЭ–CR эти строки проверяются без дискретного рассеяния.</small>
+ <label>Эталон σmt · газ, канал, № перехода (0 для всего канала), эВ, м²<textarea id="ap-gas_mt" rows="3" placeholder="1 4 0 2 1.2e-20">${esc((s?.gas_mt||[]).map(r=>r.join(' ')).join('\n'))}</textarea></label>
+ <small>Проверяем угловой момент с весом 1 − cos θ. Сравнение сеток выполняется при трёх и более углах.</small>
  <label>Допуск сравнения с интегральным сечением · доля<input id="ap-gas_dcs_tol" type="number" step="any" min="0" max="1" value="${esc(s?.gas_dcs_tol??.05)}"></label>
  ${check('gas_dcs_strict','Остановить расчёт при превышении допуска или отсутствии эталона',s?.gas_dcs_strict)}
  <small>По умолчанию результат сравнения виден в отчёте. Интегральные сечения не заменяются.</small>
@@ -245,7 +249,16 @@ export function readSeries(c,read){
  if(s.gas_independent&&!cap)throw Error('Для независимых сеток задайте верхний предел узлов.')
  const eedf=$('ap-gas_eedf').value.trim()
  s.gas_cr_tol=Number($('ap-gas_cr_tol').value)
- if((s.gas_cr_mid||s.gas_cr_levels)&&!s.gas_cr_tol)throw Error('Для пересчёта ФРЭЭ и контроля уровней задайте ненулевой допуск CR.')
+ s.gas_cr_energy_tol=Number($('ap-gas_cr_energy_tol').value)
+ if(!(s.gas_cr_energy_tol>=0&&s.gas_cr_energy_tol<=1))throw Error('Допуск ошибки энергии должен быть от 0 до 1.')
+ if(s.gas_cr_mid&&!s.gas_cr_tol&&!s.gas_cr_energy_tol)throw Error('Для пересчёта ФРЭЭ задайте допуск населённостей или энергии.')
+ if(s.gas_cr_levels&&!s.gas_cr_tol)throw Error('Для контроля уровней задайте допуск населённостей.')
+ const mt=$('ap-gas_mt').value.trim()
+ if(mt)s.gas_mt=mt.split(/\n+/).map(line=>{
+  const row=line.trim().split(/[,;\s]+/).map(Number)
+  if(row.length!==5||!row.every(Number.isFinite))throw Error('Для σmt укажите газ, канал, переход, эВ и м².')
+  return row
+ })
  if(s.gas_cr_species&&!s.gas_cr_drift)throw Error('Для раздельной отдачи включите обмен энергией дрейфа.')
  if(s.gas_cr_rate_recoil&&!s.gas_cr_species)throw Error('Для взвешивания по скоростям реакций включите раздельную отдачу.')
  const tols=$('ap-gas_cr_tolerances').value.trim()
@@ -269,7 +282,7 @@ export function readSeries(c,read){
  if(s.gas_scatter_g&&(!s.mcc||Math.abs(s.gas_scatter_g)>.99||Math.abs(s.gas_scatter_g)<1e-6))throw Error('Для MCC укажите 0 или 0,000001 ≤ |g| ≤ 0,99.')
  s.gas_cr_fraction=Number($('ap-gas_cr_fraction').value)
  if(!(s.gas_cr_fraction>=0&&s.gas_cr_fraction<=1))throw Error('Доля энергии CR должна быть от 0 до 1.')
- if((s.gas_cr_fraction||s.gas_cr_selective||s.gas_cr_tol||s.gas_cr_drift)&&!s.gas_eedf_cr)throw Error('Для адаптации и перераспределения включите связь ФРЭЭ с CR.')
+ if((s.gas_cr_fraction||s.gas_cr_selective||s.gas_cr_energy_tol||s.gas_cr_tol||s.gas_cr_drift)&&!s.gas_eedf_cr)throw Error('Для адаптации и перераспределения включите связь ФРЭЭ с CR.')
  if(s.gas_eedf_cr&&(!s.gas_rates||!s.gas_lines?.length))throw Error('Для связи ФРЭЭ с CR включите расчёт скоростей и задайте линии газа.')
  if((s.gas_tensor||s.gas_rates)&&!eedf&&!s.gas_local_te)throw Error('Включите локальную Tₑ или задайте границы ФРЭЭ.')
  if(eedf)s.gas_eedf=eedf.split(/\s+/).map(Number)
@@ -377,9 +390,19 @@ export function seriesSummary({series:s}){
   return [i+1,f.step,...v.map(x=>x==null?'—':x.toPrecision(5))]
  })))+
  (s.records.some(r=>r.maxwell?.dcs_report?.length)?table(
-  ['Окно','Газ','Канал ДС','Проверено','Без эталона','Выше допуска','E макс. ошибки, эВ','∫ ДС, м²','Эталон, м²','Расхождение, %'],
-  s.records.flatMap((r,i)=>(r.maxwell?.dcs_report||[]).map(d=>[i+1,d.gas,d.channel,d.checked,d.missing,d.mismatch,
+  ['Окно','Газ','Канал ДС','Переход','Режим','Проверено','Без эталона','Выше допуска','E макс. ошибки, эВ','∫ ДС, м²','Эталон, м²','Расхождение, %'],
+  s.records.flatMap((r,i)=>(r.maxwell?.dcs_report||[]).map(d=>[i+1,d.gas,d.channel,d.line||'все',d.discrete===false?'только сверка':'MCC',d.checked,d.missing,d.mismatch,
    d.energy_eV??'—',d.integral_m2?.toExponential(4)??'—',d.reference_m2?.toExponential(4)??'—',d.relative==null?'—':fmt(100*d.relative)]))):'')+
+ (s.records.some(r=>r.maxwell?.dcs_report?.length)?table(
+  ['Окно','Газ','Канал','Переход','E, эВ','σmt, м²','Эталон, м²','Сверено','Вне таблицы','Выше допуска','Ошибка σmt, %','Δ сетки σ, %','Δ сетки σmt, %','Порядок σ','Порядок σmt'],
+  s.records.flatMap((r,i)=>(r.maxwell?.dcs_report||[]).map(d=>[i+1,d.gas,d.channel,d.line||'все',d.mt_energy_eV,
+   d.mt_m2?.toExponential(4),d.mt_reference_m2?.toExponential(4)??'—',d.mt_checked,d.mt_missing,d.mt_mismatch,
+   ...[d.mt_relative,d.angular_change,d.angular_mt_change].map(x=>x==null?'—':fmt(100*x)),
+   d.angular_order?.toFixed(2)??'—',d.angular_mt_order?.toFixed(2)??'—']))):'')+
+ (s.records.some(r=>r.maxwell?.neutrals?.eedf_cr)?table(
+  ['Окно','Ошибка энергии CR / запас','Выше допуска на 1/32','Переносов уровней AMR','Повторных использований GPU'],
+  s.records.map(({maxwell:m},i)=>[i+1,m.neutrals?.cr_energy_error?.toExponential(4)??'—',m.neutrals?.cr_energy_floor??0,
+   m.neutrals?.cr_amr_transfers??0,m.neutrals?.cr_amr_reuse??0])):'')+
  (s.records.some(r=>r.maxwell?.neutrals?.eedf_cr)?table(['Окно','ФРЭЭ → CR','Повторов','Мин. Δt / Δt газа','Превышений на мин. шаге','Ограничений энергии','Матриц GPU','Взвешенная ошибка CR','Выше допуска','Дрейф газа, Дж','Пересчётов ФРЭЭ','Ячеек в очередях GPU','Возвратов населённостей с GPU','Отдача по газам, Дж'],s.records.map((r,i)=>{
   const n=r.maxwell?.neutrals
   return [i+1,n?.eedf_cr?'вкл.':'выкл.',n?.cr_retries??0,n?.cr_min_fraction??1,n?.cr_floor??0,n?.cr_limited??0,n?.cr_gpu_systems??0,n?.cr_error?.toExponential(3)??'—',n?.cr_error_floor??0,n?.cr_drift_J?.toExponential(3)??'—',n?.cr_mid_trials??0,n?.cr_queued??0,n?.cr_population_syncs??0,n?.components?.map(c=>c.cr_recoil_J?.toExponential(3)).join(' / ')||'—']
