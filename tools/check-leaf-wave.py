@@ -90,6 +90,7 @@ def coupled(adapter,kinetic=False,closure=False):
     if kinetic==6:
         cfg['series']['neutral_gases'][1][3] = 3.
         cfg['series'].update(gas_auto=True,gas_memory_ns=.1,gas_local=True,
+            gas_cr_tol=1.e-6 if closure else 0.,gas_cr_drift=closure,gas_scatter_g=.35 if closure else 0.,
             gas_eedf_cr=closure,gas_cr_fraction=.5 if closure else 0.,gas_cr_selective=closure,gas_independent=True,gas_tensor=True,gas_rates=True,gas_adaptive=True,gas_max_nodes=65,gas_local_te=True,gas_eedf=[.5,1.5,5.,20.],gas_sample=3,gas_photo_edges=[.1,.5,1.],
             gas_stark=[[1,1.e16,12500.,1.3e5,.01,1.e16],[1,1.e16,12500.,1.6e5,400.,1.e16],[1,1.e16,12500.,2.e5,.01,1.e16]],
             gas_broadening=[[2.e-19,0.]]+[[2.e-19,.001]]*3,gas_photo=[[0.,1.e-20],[0.,1.e-20],[0.,0.]],gas_angle=.55,gas_continuum=[[1.e-20,2.e-20],[0.,0.],[3.e-20,0.]],gas_doppler=True,gas_prd=.6,gas_gamma=[.01,200.,150.,80.],
@@ -147,13 +148,13 @@ def coupled(adapter,kinetic=False,closure=False):
             if closure:
                 print('CR systems, retries, floor, limited',b['cr_gpu_systems'],b['cr_retries'],b['cr_floor'],b['cr_limited'])
                 assert b['cr_gpu_systems']>0 and not a['cr_gpu_systems']
-                for key in ('cr_retries','cr_floor','cr_limited','cr_min_fraction','cr_substeps'):
+                for key in ('cr_retries','cr_error_floor','cr_floor','cr_limited','cr_min_fraction','cr_substeps'):
                     assert a[key]==b[key],key
             assert b['redistribution']['history_bytes_per_leaf']==48*sum(b['redistribution']['line_nodes'])
             assert a['redistribution']['node_changes']>0
             assert len(a['electrons']['frames'])>1
             for x,y in zip(a['electrons']['frames'],b['electrons']['frames'],strict=True):
-                for key in ('tensor_K','principal_K','effective','anisotropy','temperature_se_K','agyrotropy_Q','parallel_Pa','perpendicular_Pa'):
+                for key in ('tensor_K','principal_K','effective','anisotropy','temperature_se_K','agyrotropy_Q','Q_bias','parallel_Pa','perpendicular_Pa'):
                     np.testing.assert_allclose(np.array(x[key],float),np.array(y[key],float),rtol=1.e-6,atol=2.e-6)
                 for r,t in zip(x['rates'],y['rates'],strict=True):
                     for key in ('coefficient_m3s','rate_m3s','se_m3s','events_s'):
@@ -236,10 +237,41 @@ def check_scan(card):
     print('GPU exclusive scan OK through',n,'blocks')
 
 
+def check_controller(card):
+    from types import SimpleNamespace
+    from kinetic_gpu import P
+    from electron_cr import double_step
+    import cr_device
+    edge = (0,0,1,1.,1.,0.,0.)
+    p = SimpleNamespace(gpu=card,xs=np.array(edge),edges=[edge],cr_pitch=4)
+    coeff = np.array([.01,1.,10.])
+    raw = np.zeros((3,4))
+    raw[:,0] = coeff
+    card.upload(P(card.static['kinetic_stats']),raw,'cr_matrix')
+    pop = np.tile([1.,0.],(3,1))
+    after,avg,events,meta = cr_device.solve(p,pop,np.arange(3),np.full(3,1/32),
+                                          np.full(3,32),np.ones(3),0.,.01)
+    for i,c in enumerate(coeff):
+        step,retries = 32,0
+        while True:
+            result = double_step(pop[i:i+1],[(0,1)],np.array([[[step*c/32,0.]]]))
+            if result[-1][0]<=.01 or step==1:
+                break
+            step //= 2
+            retries += 1
+        for a,b in zip((after,avg,events),result[:3]):
+            np.testing.assert_allclose(a[i],b[0],rtol=1.e-12)
+        np.testing.assert_allclose(meta[:,i],[step,retries,result[-1][0]],atol=1.e-14)
+    assert meta[1,0]==0 and 0<meta[1,1]<5 and meta[1,2]==5
+    print('GPU CR ticks, retries, errors',meta.tolist())
+
+
 def benchmark(adapter):
     from particle_gpu import GPU
-    card = GPU(adapter,125,extended=True,spatial=True,angular=True,pic=dict(pic_pairs=128))
+    card = GPU(adapter,125,extended=True,spatial=True,angular=True,pic=dict(pic_pairs=128,pic_xs=56,kinetic_stats=96,
+        cr_inputs=144,cr_matrix=144,cr_rhs=264))
     try:
+        check_controller(card)
         check_scan(card)
         for depth in (1,2,3):
             g = Octree((5,)*3,(2.e-6,1.e-6,3.e-6),dict(depth=depth,parents=40,threshold=.2),4)

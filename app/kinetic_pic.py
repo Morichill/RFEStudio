@@ -5,6 +5,19 @@ from electron_pic import locate,boris,Electrons
 import neutral_gas
 
 
+def angular(v,z,phi,g):
+    """Henyey–Greenstein polar cosine about incoming gas-frame velocity."""
+    axis = v/np.linalg.norm(v,axis=1)[:,None]
+    ref = np.zeros_like(axis)
+    ref[:,2] = 1.
+    ref[np.abs(axis[:,2])>.9] = [1.,0.,0.]
+    a = np.cross(axis,ref)
+    a /= np.linalg.norm(a,axis=1)[:,None]
+    mu = np.clip((1+g*g-((1-g*g)/(1+g*z))**2)/(2*g),-1.,1.) if g else z
+    tangent = np.cos(phi)[:,None]*a+np.sin(phi)[:,None]*np.cross(axis,a)
+    return mu[:,None]*axis+np.sqrt(1-mu**2)[:,None]*tangent
+
+
 def random01(indices,tick,channel,seed):
     # Counter hash, identical unsigned operations in OpenCL and NumPy.
     x = indices.astype(np.uint32) ^ np.uint32((seed+tick*0x9e3779b9+channel*0x85ebca6b)&0xffffffff)
@@ -167,6 +180,12 @@ class Kinetic:
         z,phi = 2*u(3)-1,2*np.pi*u(4)
         r = np.sqrt(1-z*z)
         direction = np.column_stack((r*np.cos(phi),r*np.sin(phi),z))
+        g = self.s.get('gas_scatter_g',0.)
+        if g:
+            mask = event>0
+            direction[mask] = angular(a[idx[mask],3:6],z[mask],phi[mask],g)
+            inelastic = excited|down
+            a[idx[inelastic],3:6] = np.linalg.norm(a[idx[inelastic],3:6],axis=1)[:,None]*direction[inelastic]
         a[idx[scatter],3:6] = speed[scatter,None]*direction[scatter]
         self.events[0] += scatter.sum()
         if birth.any():

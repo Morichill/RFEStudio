@@ -217,6 +217,8 @@ class Fluids:
         self.starved = 0.
         self.events = np.zeros((len(self.edges),3))
         self.cr_limited = self.cr_retries = self.cr_floor = self.cr_gpu = 0
+        self.cr_work = self.cr_error = 0.
+        self.cr_error_floor = 0
         self.cr_steps = 0
         self.cr_min = 1.
         self.eedf_counts = np.zeros((len(self.edges),2))
@@ -508,6 +510,7 @@ class Fluids:
                 levels_cm=[self.levels[i][1] for i in ids],populations=(g.volume@q[:,5:]).tolist(),
                 fields=np.column_stack((n,v,p/(n*k),p)).tolist()))
         return dict(self.budget(),cr_retries=self.cr_retries,cr_min_fraction=self.cr_min,
+                    cr_error_floor=self.cr_error_floor,cr_error=self.cr_error,cr_drift_J=self.cr_work,
                     cr_floor=self.cr_floor,cr_substeps=self.cr_steps,cr_gpu_systems=self.cr_gpu,
                     cr_limited=self.cr_limited,eedf_cr=bool(self.p.s.get('gas_eedf_cr')),electrons=self.electron_diag.summary(self.p),continuum_heat_J=self.continuum_heat.tolist(),
                     photo_edges_eV=self.photo_edges.tolist(),

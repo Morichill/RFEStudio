@@ -36,6 +36,14 @@ def validate(s):
     local = s.get('gas_local_te',False)
     if any(type(s.get(name,False))!=bool for name in ('gas_tensor','gas_rates','gas_independent','gas_eedf_cr')):
         raise ValueError('Проверьте параметры диагностики электронов и сетки.')
+    tol = s.get('gas_cr_tol',0.)
+    drift = s.get('gas_cr_drift',False)
+    g = s.get('gas_scatter_g',0.)
+    if (type(tol) not in (int,float) or not 0<=tol<=1 or type(drift)!=bool
+            or (tol or drift) and not s.get('gas_eedf_cr') or drift and not s.get('gas_feedback')):
+        raise ValueError('Для оценки ошибки нужен допуск 0…1 и связь ФРЭЭ с CR. Для дрейфа включите обратную связь газа.')
+    if type(g) not in (int,float) or not -.99<=g<=.99 or g and (abs(g)<1.e-6 or not s.get('mcc')):
+        raise ValueError('Для углового рассеяния включите MCC и задайте 10⁻⁶ ≤ |g| ≤ 0,99 или 0.')
     fraction = s.get('gas_cr_fraction',0.)
     selective = s.get('gas_cr_selective',False)
     if (type(fraction) not in (float,int) or not 0<=fraction<=1 or type(selective)!=bool

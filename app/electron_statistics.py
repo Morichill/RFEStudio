@@ -190,7 +190,10 @@ def measure(p,mom,with_rates,cpu_state,kinetics_only=False):
         good = valid&(norm>0)&(denom>1.e-14*trace**2)
         num = .5*(residual[:,:3]**2).sum(1)+(residual[:,3:]**2).sum(1)
         Q = np.clip(np.divide(num,denom,out=np.zeros_like(num),where=good),0.,1.)
-        result.update(agyrotropy_Q=[float(v) if ok else None for v,ok in zip(Q,good)],
+        # Leading isotropic Gaussian null bias (four noisy shear modes).
+        bias = 4./(3.*np.maximum(neff-1.,1.))
+        result.update(Q_bias=[float(v) if ok else None for v,ok in zip(bias,good&(neff>=10.))],
+                      agyrotropy_Q=[float(v) if ok else None for v,ok in zip(Q,good)],
                       B_T=field.tolist(),parallel_Pa=defined(pressure*projected),
                       perpendicular_Pa=defined(.5*pressure*(tensor[:,:3].sum(1)-projected)))
     if rows:

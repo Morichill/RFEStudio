@@ -96,7 +96,7 @@ def estimate(kind,d,nbytes=0):
                                     if series.get('gas_eedf') or series.get('gas_local_te'):
                                         cols = 13+2*len(series.get('gas_eedf',[]))
                                         if series.get('gas_rates') or series.get('gas_tensor'):
-                                            cols += 26
+                                            cols += 28
                                         if series.get('gas_rates'):
                                             channels = 3*len(series['neutral_gases'])+2*len(series.get('gas_lines',[]))
                                             if series.get('gas_eedf_cr'):

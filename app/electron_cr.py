@@ -74,6 +74,48 @@ def update_velocities(f,mom,scale,targets,active):
         p.data[live,3:6] = v+(scale[cell,None]-1.)*(v-mom[cell,1:4])
 
 
+def double_step(pop,pairs,rates):
+    full,_ = solve(pop,pairs,rates)
+    mid,first = solve(pop,pairs,.5*rates)
+    end,second = solve(mid,pairs,.5*rates)
+    error = np.abs(end-full).sum(1)/np.maximum(pop.sum(1),1.e-100)
+    return end,.5*(mid+end),first+second,error
+
+
+def relative(f,mom):
+    rho = sum(q[:,0] for q in f.q)
+    gas = sum(q[:,1:4] for q in f.q)/rho[:,None]
+    me = m_e*mom[:,0]
+    mg = rho*f.p.grid.volume
+    delta = mom[:,1:4]-gas
+    reduced = me*mg/(me+mg)
+    return .5*reduced*np.sum(delta**2,1),delta,me/(me+mg)
+
+
+def drift_exchange(f,delta,share,scale):
+    p = f.p
+    shift = ((1.-scale)*share)[:,None]*delta
+    for q in f.q:
+        work = np.sum(shift*(q[:,1:4]+.5*q[:,:1]*shift),1)
+        q[:,1:4] += q[:,:1]*shift
+        q[:,4] += work
+        J = work@p.grid.volume
+        f.exchange_J += J
+        f.cr_work += J
+        p.ke -= J
+    dv = ((scale-1.)*(1.-share))[:,None]*delta
+    if p.gpu:
+        from kinetic_gpu import launch,geometry,P
+        card = p.gpu
+        state = P(card.static['rate_input'])
+        card.upload(state,dv,'cr_shift')
+        launch(card,'cr_shift',len(p.data),P(card.static['pic_pairs']),geometry(p),state)
+    else:
+        from electron_pic import locate
+        live = p.data[:,6]>0
+        p.data[live,3:6] += dv[locate(p.grid,p.data[live,:3])]
+
+
 def advance(f,mom,extra,dt):
     from electron_spectra import sample
     p = f.p
@@ -85,10 +127,15 @@ def advance(f,mom,extra,dt):
     count = len(pairs)
     size = cr_device.batch(len(f.levels))
     # Integer ticks on a dyadic mesh prevent drift at gas synchronization.
-    ticks = 32 if fraction else 1
+    tol = p.s.get('gas_cr_tol',0.)
+    drift = p.s.get('gas_cr_drift',False)
+    ticks = 32 if fraction or tol else 1
     remaining = np.full(len(volume),ticks)
     while True:
         thermal = 1.5*k*mom[:,0]*mom[:,4]
+        if drift:
+            reservoir,delta,share = relative(f,mom)
+            thermal += reservoir
         remaining[(np.asarray(extra['effective'])<=1.+1.e-9)|(mom[:,4]<=1.e-12)] = 0
         active = np.flatnonzero(remaining)
         if not active.size:
@@ -109,20 +156,35 @@ def advance(f,mom,extra,dt):
                 pop = np.column_stack([q[idx,5:] for q in f.q])
                 h = dt*step/ticks
                 if p.gpu:
-                    after,events = cr_device.solve(p,pop,idx,h/volume[idx])
-                    f.cr_gpu += len(idx)
+                    after,avg,events,meta = cr_device.solve(p,pop,idx,dt/ticks/volume[idx],
+                                                           step,thermal[idx]/volume[idx],fraction,tol)
+                    step = meta[0].astype(int)
+                    h = dt*step/ticks
+                    error = meta[2]
+                    rejected = int(meta[1].sum())
+                    f.cr_retries += rejected
+                    f.cr_gpu += (len(idx)+rejected)*(3 if tol else 1)
                     if (not np.isfinite(after).all() or (after<0).any() or
                             not np.allclose(after.sum(1),pop.sum(1),rtol=1.e-10,atol=0.)):
                         raise ArithmeticError('Неустойчивая матрица CR на GPU. Уменьшите шаг газа.')
                 else:
                     rates = coeff[idx]*(h*mom[idx,0]/volume[idx])[:,None,None]
-                    after,events = solve(pop,pairs,rates)
+                    if tol:
+                        after,avg,events,error = double_step(pop,pairs,rates)
+                    else:
+                        after,events = solve(pop,pairs,rates)
+                        avg,error = after,np.zeros(len(idx))
                 events *= volume[idx,None,None]
                 need = (events[:,:,0]-events[:,:,1])@gaps
                 if not np.isfinite(need).all():
                     raise ArithmeticError('Недопустимый обмен энергией ФРЭЭ–CR.')
                 over = (need>fraction*thermal[idx]) if fraction else np.zeros(len(idx),bool)
-                retry = over&(step>1)
+                if not np.isfinite(error).all():
+                    raise ArithmeticError('Недопустимая оценка ошибки CR.')
+                excessive = error>tol
+                retry = (over|excessive)&(step>1) if not p.gpu else np.zeros(len(idx),bool)
+                f.cr_error_floor += int((excessive&~retry).sum())
+                f.cr_error = max(f.cr_error,float(error[~retry].max(initial=0.)))
                 f.cr_retries += int(retry.sum())
                 f.cr_floor += int((over&~retry).sum())
                 ok = ~retry
@@ -138,7 +200,7 @@ def advance(f,mom,extra,dt):
                     f.cr_limited += int(limited.sum())
                     scale[cells] = np.sqrt(np.maximum(0.,1.-cost/energy))
                     if selective:
-                        targets[cells] = (after[ok][:,np.asarray(pairs)]*
+                        targets[cells] = (avg[ok][:,np.asarray(pairs)]*
                                           (h[ok]*factor)[:,None,None]).reshape(len(cells),-1)
                         touched[cells] = 1.
                     updated = after[ok]*factor[:,None]+pop[ok]*(1.-factor[:,None])
@@ -147,6 +209,8 @@ def advance(f,mom,extra,dt):
                     f.eedf_counts += (events[ok]*factor[:,None,None]).sum(0)
                 idx,step = idx[retry],step[retry]//2
         update_velocities(f,mom,scale,targets,touched)
+        if drift:
+            drift_exchange(f,delta,share,scale)
         if not remaining.any():
             break
         extra = {}
