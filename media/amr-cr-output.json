@@ -1,0 +1,180 @@
+{
+  "cr_retries": 0,
+  "cr_min_fraction": 1,
+  "cr_error_floor": 0,
+  "cr_error": 2.9974549454654922e-05,
+  "cr_drift_J": -1.3812460990778718e-22,
+  "cr_population_syncs": 228,
+  "cr_amr_transfers": 13,
+  "cr_amr_reuse": 12,
+  "cr_energy_error": 6.348741008244298e-05,
+  "cr_energy_floor": 0,
+  "cr_mid_trials": 25205,
+  "cr_queued": 25105,
+  "cr_floor": 0,
+  "cr_substeps": 229,
+  "cr_gpu_systems": 75315,
+  "cr_limited": 0,
+  "cr_recoil_J": [
+    -1.4614748270231762e-22,
+    8.022872794530519e-24
+  ],
+  "global_error": 2.2193620854802236e-17,
+  "stark_clamped": [
+    228,
+    0,
+    0,
+    0
+  ],
+  "dcs_report": [
+    {
+      "gas": 1,
+      "channel": 4,
+      "line": 0,
+      "checked": 2,
+      "missing": 0,
+      "discrete": true,
+      "mt_checked": 2,
+      "mt_mismatch": 0,
+      "mt_missing": 0,
+      "mt_relative": 0.004639647036359629,
+      "mt_energy_eV": 4,
+      "mt_m2": 5.676214005755432e-21,
+      "mt_reference_m2": 5.65e-21,
+      "angular_change": 0.004092413335447376,
+      "angular_mt_change": 0.01088745083125549,
+      "angular_order": 1.7741552792359376,
+      "angular_mt_order": 1.7741552793740123,
+      "angular_over": 0,
+      "transport": [
+        [
+          2,
+          1.1352428011508665e-20
+        ],
+        [
+          4,
+          5.676214005755432e-21
+        ]
+      ],
+      "mismatch": 1,
+      "energy_eV": 4,
+      "integral_m2": 6.711551985121598e-21,
+      "reference_m2": 1.8000000000000002e-20,
+      "relative": 0.6271360008265779
+    },
+    {
+      "gas": 1,
+      "channel": 2,
+      "line": 1,
+      "checked": 2,
+      "missing": 0,
+      "discrete": false,
+      "mt_checked": 0,
+      "mt_mismatch": 0,
+      "mt_missing": 0,
+      "mt_relative": null,
+      "mt_energy_eV": 2,
+      "mt_m2": 1.031709003215063e-20,
+      "mt_reference_m2": null,
+      "angular_change": 0.004092413334940612,
+      "angular_mt_change": 0.015307810375608263,
+      "angular_order": 1.7741552793893764,
+      "angular_mt_order": 1.7741552794026532,
+      "angular_over": 0,
+      "transport": [
+        [
+          2,
+          1.031709003215063e-20
+        ],
+        [
+          4,
+          5.158545016072965e-21
+        ]
+      ],
+      "mismatch": 2,
+      "energy_eV": 2,
+      "integral_m2": 1.342310397025206e-20,
+      "reference_m2": 1.1969411810132794e-20,
+      "relative": 0.12145059282600933
+    },
+    {
+      "gas": 1,
+      "channel": 3,
+      "line": 1,
+      "checked": 2,
+      "missing": 0,
+      "discrete": false,
+      "mt_checked": 0,
+      "mt_mismatch": 0,
+      "mt_missing": 0,
+      "mt_relative": null,
+      "mt_energy_eV": 2,
+      "mt_m2": 1.031709003215063e-20,
+      "mt_reference_m2": null,
+      "angular_change": 0.004092413334940612,
+      "angular_mt_change": 0.015307810375608263,
+      "angular_order": 1.7741552793893764,
+      "angular_mt_order": 1.7741552794026532,
+      "angular_over": 0,
+      "transport": [
+        [
+          2,
+          1.031709003215063e-20
+        ],
+        [
+          4,
+          5.158545016072965e-21
+        ]
+      ],
+      "mismatch": 2,
+      "energy_eV": 2,
+      "integral_m2": 1.342310397025206e-20,
+      "reference_m2": 3.989803936710932e-21,
+      "relative": 2.3643517784780275
+    },
+    {
+      "gas": 1,
+      "channel": 2,
+      "line": 2,
+      "checked": 2,
+      "missing": 0,
+      "discrete": false,
+      "mt_checked": 0,
+      "mt_mismatch": 0,
+      "mt_missing": 0,
+      "mt_relative": null,
+      "mt_energy_eV": 2,
+      "mt_m2": 1.6529117908353485e-20,
+      "mt_reference_m2": null,
+      "angular_change": 0.004092413334940949,
+      "angular_mt_change": 0.002907976018095367,
+      "angular_order": 1.7741552793892348,
+      "angular_mt_order": 1.774155279306079,
+      "angular_over": 0,
+      "transport": [
+        [
+          2,
+          1.6529117908353485e-20
+        ],
+        [
+          4,
+          8.26455895417107e-21
+        ]
+      ],
+      "mismatch": 2,
+      "energy_eV": 4,
+      "integral_m2": 6.711551985122018e-21,
+      "reference_m2": 7.480882381332997e-21,
+      "relative": 0.1028395257397288
+    }
+  ],
+  "warnings": [
+    "1 · Для импульсов короче 10 пс вероятно электронно-решёточное неравновесие. Однотемпературная модель ориентировочная.",
+    "1 · За границей расчётного квадрата 80.45 % энергии пучка.",
+    "1 · Излучение ограничено доступной тепловой энергией. Проверьте временное разрешение.",
+    "1 · Плавление или абляция. Прямая линейная фотоакустика даёт только ориентировочную оценку.",
+    "1 · Для смешанного пара приняты параметры верхнего слоя.",
+    "1 · Размер частиц велик для дипольной модели или толщины слоя. Спектр эффективной среды оценочный.",
+    "1 · Ожидаемое число сфер на участке вне 0,5…256. Измените период."
+  ]
+}
