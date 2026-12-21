@@ -1,0 +1,7 @@
+# Synthetic data for testing only. Gas,channel,E_eV,theta_deg,differential_m2_sr
+1,4,0.1,0,1e-21
+1,4,0.1,90,1e-21
+1,4,0.1,180,1e-21
+1,4,50,0,3e-21
+1,4,50,90,2e-21
+1,4,50,180,1e-21
