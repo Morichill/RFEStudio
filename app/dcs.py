@@ -2,6 +2,44 @@
 import numpy as np
 
 
+def slot(s,g,t,line):
+    if not (g in (1,2,3,4) and t in (1,2,3,4)):
+        raise ValueError('Неверный номер газа или канала ДС.')
+    if not line:
+        return int(4*(g-1)+t-1)
+    lines = s.get('gas_lines',[])
+    if (t not in (2,3) or not 1<=line<=len(lines) or int(line)!=line
+            or lines[int(line)-1][0]!=g):
+        raise ValueError('Для ДС перехода укажите канал 2 или 3 и номер строки переходов этого газа.')
+    return int(16+2*(line-1)+t-2)
+
+
+def moments(mu,y):
+    # The sampler is uniform in cosine within each probability interval.
+    area = np.pi*(y[1:]+y[:-1])*np.diff(mu)
+    return np.array([area.sum(),area@(1.-.5*(mu[1:]+mu[:-1]))])
+
+
+def angular_check(mu,y):
+    fine = moments(mu,y)
+    if len(mu)<3:
+        return (*fine,None,None,None,None)
+    keep = np.unique(np.r_[np.arange(0,len(mu),2),len(mu)-1])
+    coarse = moments(mu[keep],y[keep])
+    change = np.abs(fine-coarse)/np.maximum(fine,1.e-300)
+    order = [None,None]
+    if (len(mu)-1)%4==0:
+        # Only quote a Richardson order for a uniform angle or cosine grid.
+        regular = any(np.allclose(np.diff(x),x[1]-x[0],rtol=1.e-7,atol=1.e-13)
+                      for x in (mu,np.arccos(mu)))
+        if regular:
+            rough = moments(mu[::4],y[::4])
+            for i,(a,b) in enumerate(zip(rough-coarse,coarse-fine)):
+                if a*b>0 and min(abs(a),abs(b))>1.e-12*fine[i]:
+                    order[i] = float(np.log2(abs(a/b)))
+    return (*fine,*change,*order)
+
+
 def pack(s,integrals=None):
     rows = s.get('gas_dcs',[])
     if not isinstance(rows,list) or len(rows)>16384 or (rows and not s.get('mcc')):
@@ -10,14 +48,15 @@ def pack(s,integrals=None):
         return np.empty(0)
     groups = {}
     for row in rows:
-        if not isinstance(row,list) or len(row)!=5 or not all(type(x) in (float,int) for x in row):
+        if not isinstance(row,list) or len(row) not in (5,6) or not all(type(x) in (float,int) for x in row):
             raise ValueError('Ожидаются газ, канал, энергия, угол и dσ/dΩ.')
-        g,t,E,a,y = row
+        g,t,E,a,y = row[:5]
+        line = row[5] if len(row)==6 else 0
         if not (1<=g<=min(4,len(s.get('neutral_gases') or [0])) and g==int(g)
                 and t in (1,2,3,4) and 0<E<=1.e9 and 0<=a<=180 and 0<=y<=1):
             raise ValueError('Проверьте газ, канал 1…4, энергию в эВ, угол в градусах и сечение в м²/ср.')
-        groups.setdefault(int(4*(g-1)+t-1),{}).setdefault(E,[]).append((a,y))
-    data = [0.]*16
+        groups.setdefault(slot(s,g,t,line),{}).setdefault(E,[]).append((a,y))
+    data = [0.]*(16+2*len(s.get('gas_lines',[])))
     for key,table in groups.items():
         data[key] = len(data)
         angles = sorted(a for a,y in table[min(table)])
@@ -35,9 +74,17 @@ def pack(s,integrals=None):
             if not cdf[-1]>0:
                 raise ValueError('Нулевой интеграл ДС.')
             if integrals is not None:
-                integrals.setdefault(key,[]).append((energy,float(np.pi*cdf[-1])))
+                integrals.setdefault(key,[]).append((energy,*angular_check(mu,y)))
             data.extend([energy,0.,*(cdf/cdf[-1])])
     return np.array(data,dtype=float)
+
+
+def scatter(data,gas,event,line,E,u):
+    if line and event in (2,3):
+        value = cosine(data,16+2*(line-1)+event-2,E,u)
+        if value is not None:
+            return value
+    return cosine(data,4*gas+event-1,E,u)
 
 
 def cosine(data,key,E,u):
@@ -91,10 +138,29 @@ def audit(s):
         raise ValueError('Допуск сравнения сечений должен быть от 0 до 1.')
     tables = {}
     pack(s,tables)
+    refs = s.get('gas_mt',[])
+    if not isinstance(refs,list) or len(refs)>16384:
+        raise ValueError('Для транспортных сечений укажите до 16384 строк.')
+    mt = {}
+    for row in refs:
+        if not isinstance(row,list) or len(row)!=5 or any(type(x) not in (int,float) for x in row):
+            raise ValueError('Эталон σmt — газ, канал, переход, эВ и м².')
+        g,t,line,E,sigma = row
+        key = slot(s,g,t,line)
+        if key not in tables or not 0<E<=1.e9 or not 0<sigma<=1 or E in mt.setdefault(key,{}):
+            raise ValueError('Проверьте соответствие σmt таблице ДС, энергии и положительные сечения.')
+        mt[key][E] = sigma
     result = []
     for key,points in tables.items():
-        j,t = divmod(key,4)
-        energy,integral = np.array(points).T
+        line = 0
+        if key>=16:
+            from multifluid import layout
+            line = (key-16)//2+1
+            j,_,_,delta,up,down,_ = layout(s)[1][line-1]
+            t = key%2+1
+        else:
+            j,t = divmod(key,4)
+        energy,integral,transport,coarse,coarse_mt,order,order_mt = np.array(points,float).T
         ratio = s.get('g_ratio',1.)
         if s.get('neutral_gases'):
             row = s['neutral_gases'][j]
@@ -115,16 +181,42 @@ def audit(s):
         ref = lxcat.sigma(x,channel,query)
         if t==2:
             ref *= ratio*query/energy
+        if line:
+            from scipy.constants import e
+            ref = (up if t==1 else down)/(energy*e)
+            valid = (energy*e>delta) if t==1 else np.ones(energy.size,bool)
         valid &= np.isfinite(ref)&(ref>0)
         err = np.divide(abs(integral-ref),ref,out=np.zeros_like(ref),where=valid)
         worst = int(np.argmax(np.where(valid,err,-1.)))
         missing = int((~valid).sum())
         bad = int((err>tol).sum())
-        result.append(dict(gas=j+1,channel=t+1,checked=int(valid.sum()),missing=missing,
+        mref = np.full_like(energy,np.nan)
+        if key in mt:
+            xp = sorted(mt[key])
+            mref = np.interp(energy,xp,[mt[key][x] for x in xp],left=np.nan,right=np.nan)
+        checked = np.isfinite(mref)
+        merr = np.divide(abs(transport-mref),mref,out=np.zeros_like(energy),where=checked)
+        mbad = int((merr>tol).sum())
+        mmissing = int((~checked).sum()) if key in mt else 0
+        mw = int(np.argmax(np.where(checked,merr,-1.)))
+        result.append(dict(gas=j+1,channel=t+1,line=line,checked=int(valid.sum()),missing=missing,
+                           discrete=not (t in (1,2) and s.get('gas_eedf_cr',False)),
+                           mt_checked=int(checked.sum()),mt_mismatch=mbad,mt_missing=mmissing,
+                           mt_relative=float(merr[mw]) if checked.any() else None,
+                           mt_energy_eV=float(energy[mw]),mt_m2=float(transport[mw]),
+                           mt_reference_m2=float(mref[mw]) if checked.any() else None,
+                           angular_change=float(coarse.max()) if np.isfinite(coarse).all() else None,
+                           angular_mt_change=float(coarse_mt.max()) if np.isfinite(coarse_mt).all() else None,
+                           angular_order=float(order.min()) if np.isfinite(order).all() else None,
+                           angular_mt_order=float(order_mt.min()) if np.isfinite(order_mt).all() else None,
+                           angular_over=int((np.maximum(coarse,coarse_mt)>tol).sum()),
+                           transport=[[float(x),float(y)] for x,y in zip(energy,transport)],
                            mismatch=bad,energy_eV=float(energy[worst]) if valid.any() else None,
                            integral_m2=float(integral[worst]) if valid.any() else None,
                            reference_m2=float(ref[worst]) if valid.any() else None,
                            relative=float(err[worst]) if valid.any() else None))
+        if strict and (mbad or mmissing):
+            raise ValueError(f'Газ {j+1}, канал {t+1}, переход {line}. Расхождений σmt — {mbad}, вне диапазона — {mmissing}.')
         if strict and (bad or missing):
-            raise ValueError(f'Газ {j+1}, канал {t+1}. Выше допуска ДС — {bad}, без положительного эталона — {missing}.')
+            raise ValueError(f'Газ {j+1}, канал {t+1}, переход {line}. Выше допуска ДС — {bad}, без положительного эталона — {missing}.')
     return result

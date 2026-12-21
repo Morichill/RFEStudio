@@ -396,7 +396,7 @@ __kernel void pic_push(__global double *D,__global double *A,__global const doub
                     __global const double *xsec=xs+(int)cfg[60+8*kind];
                     int linked=cfg[57]>0&&!kind;
                     double gap=linked?cfg[58]:QE*xsec[6];
-                    int level=choice<ion+excite?0:1;
+                    int level=choice<ion+excite?0:1,transition=-1;
                     int accepted=1;
                     if(choice>=ion&&choice<ion+excite+reverse){
                         if(cfg[57]<0&&line_count(cfg)>0){
@@ -409,7 +409,7 @@ __kernel void pic_push(__global double *D,__global double *A,__global const doub
                                 int src=20+(int)q[1+level];
                                 ticket-=pool[src]*q[4+level]*scale;
                                 if(ticket<0.){
-                                    gap=q[3];
+                                    gap=q[3];transition=r;
                                     accepted=reserve_level(pool+src+N,pool[src],p[15]);
                                     if(accepted)accumulate(pool+20+2*N+2*r+level,p[15]);
                                     break;
@@ -426,7 +426,11 @@ __kernel void pic_push(__global double *D,__global double *A,__global const doub
                     double3 dir=(double3)(r*cos(phi),r*sin(phi),z);
                     __global double *out=pool+(cfg[59]<0?bath_size(cfg)-48+12*kind:0);
                     int channel=choice<ion?0:choice<ion+excite?1:choice<ion+excite+reverse?2:3;
-                    double mu=dcs_off<0?2.:dcs_mu(xs+dcs_off,4*kind+channel,en/QE,.5*(z+1.));
+                    double mu=2.;
+                    if(dcs_off>=0){
+                        if(transition>=0)mu=dcs_mu(xs+dcs_off,16+2*transition+level,en/QE,.5*(z+1.));
+                        if(mu>1.)mu=dcs_mu(xs+dcs_off,4*kind+channel,en/QE,.5*(z+1.));
+                    }
                     if(phase_g!=0.||mu<=1.){
                         double3 axis=v/speed;
                         double3 ref=fabs(axis.z)>.9?(double3)(1,0,0):(double3)(0,0,1);

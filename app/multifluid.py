@@ -241,7 +241,10 @@ class Fluids:
         self.cr_work = self.cr_error = 0.
         self.cr_error_floor = 0
         self.cr_steps = self.cr_mid = self.cr_queued = 0
-        self.cr_syncs = 0
+        self.cr_syncs = self.cr_amr = self.cr_reuse = 0
+        self.amr_ready = None
+        self.cr_energy_error = 0.
+        self.cr_energy_floor = 0
         self.cr_component_J = np.zeros(len(self.q))
         self.cr_min = 1.
         self.eedf_counts = np.zeros((len(self.edges),2))
@@ -249,6 +252,7 @@ class Fluids:
         self.steps = 0
 
     def remap(self,move):
+        self.amr_ready = None
         if self.spectrum:
             from photon_memory import remap
             remap(self.spectrum,self.p.grid,move)
@@ -321,6 +325,7 @@ class Fluids:
         self.card,self.progress = card,progress
         self.eedf_counts.fill(0.)
         local_te = self.electron_diag.observe(self.p,dt=dt)
+        self.amr_ready = None
         self.electron_diag.step += 1
         self.electron_diag.time += dt
         time = dt
@@ -456,6 +461,7 @@ class Fluids:
         return True
 
     def finish(self,w):
+        self.amr_ready = None
         N = len(self.levels)
         b = self.p.bath
         for i,(_,l,u,gap,*_) in enumerate(self.edges):
@@ -534,7 +540,8 @@ class Fluids:
                 fields=np.column_stack((n,v,p/(n*k),p)).tolist()))
         return dict(self.budget(),cr_retries=self.cr_retries,cr_min_fraction=self.cr_min,
                     cr_error_floor=self.cr_error_floor,cr_error=self.cr_error,cr_drift_J=self.cr_work,
-                    cr_population_syncs=self.cr_syncs,cr_mid_trials=self.cr_mid,cr_queued=self.cr_queued,cr_floor=self.cr_floor,cr_substeps=self.cr_steps,cr_gpu_systems=self.cr_gpu,
+                    cr_population_syncs=self.cr_syncs,cr_amr_transfers=self.cr_amr,cr_amr_reuse=self.cr_reuse,
+                    cr_energy_error=self.cr_energy_error,cr_energy_floor=self.cr_energy_floor,cr_mid_trials=self.cr_mid,cr_queued=self.cr_queued,cr_floor=self.cr_floor,cr_substeps=self.cr_steps,cr_gpu_systems=self.cr_gpu,
                     cr_limited=self.cr_limited,eedf_cr=bool(self.p.s.get('gas_eedf_cr')),electrons=self.electron_diag.summary(self.p),continuum_heat_J=self.continuum_heat.tolist(),
                     photo_edges_eV=self.photo_edges.tolist(),
                     photo_hist=self.photo_hist.tolist() if self.photo_edges.size else [],

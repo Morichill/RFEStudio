@@ -90,9 +90,11 @@ def coupled(adapter,kinetic=False,closure=False):
     if kinetic==6:
         cfg['series']['neutral_gases'][1][3] = 3.
         cfg['series'].update(gas_auto=True,gas_memory_ns=.1,gas_local=True,
-            gas_cr_rate_recoil=closure,gas_cr_tolerances=[[1,8000,.0007]] if closure else [],
+            gas_cr_energy_tol=.001 if closure else 0.,gas_cr_rate_recoil=closure,gas_cr_tolerances=[[1,8000,.0007]] if closure else [],
             gas_cr_mid=closure,gas_cr_species=closure,gas_cr_levels=closure,
-            gas_dcs=[[1,4,E,a,y] for E in (.001,10000.) for a,y in ((0,3.e-21),(90,2.e-21),(180,1.e-21))] if closure else [],
+            gas_dcs=[[1,4,E,a,y] for E in (.001,10000.) for a,y in ((0,3.e-21),(90,2.e-21),(180,1.e-21))] if closure else [
+                [1,2,E,a,y,line] for line in (1,2) for E in (1.6,10000.) for a,y in
+                ((0,line*1.e-21),(90,1.e-21),(180,(3-line)*1.e-21))],
             gas_cr_tol=1.e-3 if closure else 0.,gas_cr_drift=closure,gas_scatter_g=.35 if closure else 0.,
             gas_eedf_cr=closure,gas_cr_fraction=.5 if closure else 0.,gas_cr_selective=closure,gas_independent=True,gas_tensor=True,gas_rates=True,gas_adaptive=True,gas_max_nodes=65,gas_local_te=True,gas_eedf=[.5,1.5,5.,20.],gas_sample=3,gas_photo_edges=[.1,.5,1.],
             gas_stark=[[1,1.e16,12500.,1.3e5,.01,1.e16],[1,1.e16,12500.,1.6e5,400.,1.e16],[1,1.e16,12500.,2.e5,.01,1.e16]],
@@ -148,8 +150,13 @@ def coupled(adapter,kinetic=False,closure=False):
             print('adaptive',a['redistribution']['expansions'],a['redistribution']['electron_K'],a['photo_hist'])
             print('Line nodes',a['redistribution']['line_nodes'])
             assert a['eedf_cr']==b['eedf_cr']==closure
+            if not closure:
+                assert [v['line'] for v in m['dcs_report']]==[1,2]
             if closure:
                 print('CR systems, retries, floor, limited',b['cr_gpu_systems'],b['cr_retries'],b['cr_floor'],b['cr_limited'])
+                print('GPU level transfers, reuse, energy error',b['cr_amr_transfers'],b['cr_amr_reuse'],b['cr_energy_error'])
+                assert b['cr_amr_transfers']>=b['cr_amr_reuse']>0
+                np.testing.assert_allclose(a['cr_energy_error'],b['cr_energy_error'],rtol=1.e-6,atol=1.e-13)
                 assert 0<b['cr_population_syncs']<b['cr_substeps']
                 assert b['cr_queued']>0 and b['cr_mid_trials']==a['cr_mid_trials']>0
                 assert b['cr_gpu_systems']>0 and not a['cr_gpu_systems']
@@ -314,12 +321,23 @@ def check_controller(card):
     np.testing.assert_allclose(q[:,5:].sum(1),1.,rtol=1.e-13)
     assert f.cr_syncs==1
     print('GPU resident populations, two accepted rounds, one return OK')
+    q[:,5:] = pop
+    cr_device.begin(f,np.ones(2))
+    active = cr_device.queue(p,32,None)
+    trial = cr_device.solve(p,None,active,np.full(2,1/32),np.zeros(2),np.ones(2),
+                            0.,0.,0,etol=.01)
+    _,_,_,meta = trial
+    # Unit gap and heat capacity: |ΔN_upper| is the energy fraction.
+    x = coeff[active]*meta[0]/32
+    np.testing.assert_allclose(meta[3],abs(1/(1+x)-1/(1+x/2)**2),atol=1.e-14)
+    np.testing.assert_array_equal(meta[0],[32 if i==0 else 8 for i in active])
+    print('GPU independent energy control OK',meta[3])
 
 
 def benchmark(adapter):
     from particle_gpu import GPU
     card = GPU(adapter,125,extended=True,spatial=True,angular=True,pic=dict(pic_pairs=128,pic_xs=56,kinetic_stats=120,cr_queue=44,electron_fields=120,
-        cr_inputs=144,cr_matrix=144,cr_rhs=264,cr_population=48,cr_weights=16,cr_compact=120))
+        cr_inputs=144,cr_matrix=144,cr_rhs=264,cr_population=48,cr_weights=16,cr_compact=144))
     try:
         check_controller(card)
         check_scan(card)

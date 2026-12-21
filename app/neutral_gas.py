@@ -120,7 +120,7 @@ def targets(p,cell,rand,offset):
     return velocities
 
 
-def sample(p,idx,cell,energy,speed,h,rand,active,atoms=None):
+def sample(p,idx,cell,energy,speed,h,rand,active,atoms=None,transition=None):
     # Competing Poisson processes. No sequential bias from the order of gases.
     rates = []
     for j,(offset,n,f,ratio,*_) in enumerate(p.targets):
@@ -200,6 +200,8 @@ def sample(p,idx,cell,energy,speed,h,rand,active,atoms=None):
                         v[20+N+source] += amount
                         v[20+2*N+2*i+d] += amount
                         loss[row] = delta
+                        if transition is not None:
+                            transition[row] = i+1
                     else:
                         v[11] += 1
                         event[row] = 0

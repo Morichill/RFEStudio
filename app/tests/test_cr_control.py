@@ -211,5 +211,78 @@ class Control(unittest.TestCase):
         a = cr_device.reserve(s,1000,8000,6)
         self.assertEqual(a['cr_population'],48000)
         self.assertEqual(a['cr_activity'],16000)
-        self.assertEqual(a['cr_compact'],8*512*(2*len(s['gas_lines'])+3))
+        self.assertEqual(a['cr_compact'],8*512*(2*len(s['gas_lines'])+4))
         self.assertEqual(a['cr_hazards'],16*1000*len(s['gas_lines']))
+
+
+    def test_energy_ratio(self):
+        # A two-level one-way decay, one Euler step vs two half steps.
+        pop = np.array([[1.,0.]])
+        result = double_step(pop,[(0,1)],np.array([[[1.,0.]]]),
+                             budget=(np.array([3.]),np.array([2.])))
+        self.assertAlmostEqual(result[-1][0],(1/2-1/2.25)*3/2)
+
+    def test_energy_only(self):
+        p,_ = ensemble([[2.e6,0,0],[-1.e6,0,0]],[1.,1.])
+        p.s.update(gas_cr_energy_tol=1.e-15,gas_eedf_cr=True)
+        a = {}
+        mom,_ = sample(p,(),a)
+        f = p.fluids
+        f.progress = None
+        advance(f,mom,a,1.e-12)
+        self.assertGreater(f.cr_retries,0)
+        self.assertGreater(f.cr_energy_floor,0)
+        self.assertEqual(f.cr_error_floor,0)
+        self.assertEqual(f.cr_min,1/32)
+
+    def test_transport_reference(self):
+        import dcs
+        y = 1.e-21
+        rows = [[1,4,E,a,y] for E in (2.,3.) for a in range(0,181,15)]
+        s = dict(mcc=True,gas_dcs=rows,elastic_m2=4*np.pi*y,gas_dcs_strict=True,
+                 gas_mt=[[1,4,0,E,4*np.pi*y] for E in (1.,4.)])
+        report = dcs.audit(s)[0]
+        self.assertEqual(report['mt_checked'],2)
+        self.assertLess(report['mt_relative'],1.e-13)
+        self.assertLess(report['angular_mt_change'],1.e-13)
+        with self.assertRaises(ValueError):
+            dcs.audit(dict(s,gas_mt=[[1,4,0,2.,y]]))
+
+    def test_angular_order(self):
+        import dcs
+        mu = np.linspace(-1.,1.,65)
+        total,mt,_,_,order,mt_order = dcs.angular_check(mu,1+mu+mu**2)
+        self.assertAlmostEqual(order,2.,places=7)
+        self.assertAlmostEqual(mt_order,2.,places=7)
+        self.assertAlmostEqual(total/np.pi,16/3,delta=.001)
+        self.assertAlmostEqual(mt/np.pi,4.,delta=.002)
+        self.assertIsNone(dcs.angular_check(mu[::64],np.ones(2))[2])
+
+    def test_transition_table(self):
+        import dcs
+        s = settings()
+        rows = [[1,2,E,a,v*1.e-21,line] for line in (1,2)
+                for E in (2.,4.) for a,v in zip((0,90,180),[3,1,0] if line==1 else [0,1,3])]
+        s.update(gas_dcs=rows)
+        packed = dcs.pack(s)
+        self.assertGreater(dcs.scatter(packed,0,2,1,3.,.5),0.)
+        self.assertLess(dcs.scatter(packed,0,2,2,3.,.5),0.)
+        self.assertIsNone(dcs.scatter(packed,0,3,1,3.,.5))
+        self.assertEqual([d['line'] for d in dcs.audit(s)],[1,2])
+        with self.assertRaises(ValueError):
+            dcs.pack(dict(s,gas_dcs=[[1,2,1.,0.,1.,3]]))
+
+    def test_transition_integral(self):
+        import dcs,multifluid
+        from scipy.constants import e
+        s = settings()
+        edge = multifluid.layout(s)[1][0]
+        s.update(gas_dcs_strict=True,gas_dcs=[[1,t,E,a,edge[t+2]/(E*e*4*np.pi),1]
+                 for t in (2,3) for E in (2.,3.) for a in (0,90,180)])
+        self.assertTrue(all(d['checked']==2 and d['mismatch']==0 for d in dcs.audit(s)))
+
+    def test_amr_capacity(self):
+        import cr_device
+        a = cr_device.reserve(settings(),100,600,6)
+        self.assertEqual(a['cr_population'],a['cr_amr'])
+        self.assertEqual(a['cr_amr'],4800)

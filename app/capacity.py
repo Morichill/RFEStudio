@@ -87,7 +87,8 @@ def estimate(kind,d,nbytes=0):
                             from spatial import angular_limit
                             leaves = angular_limit(spatial, voxels)
                             series = controls.get('series',{})
-                            ram += 1536*len(series.get('gas_dcs',[]))
+                            ram += 2048*len(series.get('gas_dcs',[]))+512*len(series.get('gas_mt',[]))
+                            disk += 256*len(series.get('gas_dcs',[]))*series.get('shots',1)
                             if series.get('gas_eedf_cr'):
                                 ram += 128*leaves*(1+len(series.get('gas_lines',[])))
                             if gpu:

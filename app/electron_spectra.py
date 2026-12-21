@@ -40,9 +40,12 @@ def validate(s):
             s.get('gas_cr_rate_recoil') and not s.get('gas_cr_species')):
         raise ValueError('Для отдачи по скоростям реакций включите раздельную отдачу.')
     tol = s.get('gas_cr_tol',0.)
+    etol = s.get('gas_cr_energy_tol',0.)
+    if type(etol) not in (int,float) or not 0<=etol<=1 or etol and not s.get('gas_eedf_cr'):
+        raise ValueError('Для контроля энергии включите связь ФРЭЭ с CR и задайте допуск 0…1.')
     drift = s.get('gas_cr_drift',False)
     for option in ('gas_cr_levels','gas_cr_mid','gas_cr_species'):
-        if type(s.get(option,False))!=bool or s.get(option) and not (drift if option=='gas_cr_species' else tol):
+        if type(s.get(option,False))!=bool or s.get(option) and not (drift if option=='gas_cr_species' else tol or (option=='gas_cr_mid' and etol)):
             raise ValueError('Для контроля уровней и пересчёта ФРЭЭ задайте допуск CR. Для раздельной отдачи включите обмен дрейфом.')
     g = s.get('gas_scatter_g',0.)
     if (type(tol) not in (int,float) or not 0<=tol<=1 or type(drift)!=bool

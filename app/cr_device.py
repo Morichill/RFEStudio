@@ -99,7 +99,7 @@ __kernel void cr_matrix(__global double *work,__global double *rows,
         __global int *queue,int start,int cells,int levels,int gases,
         __global const double *D,__global const double *state,__global double *trial,double mass,
         __global double *population,__global const double *weights,__global double *compact,
-        __global const double *mom,__global double *vel,__global double *hazards,int resident,int selective,double tick){
+        __global const double *mom,__global double *vel,__global double *hazards,int resident,int selective,double tick,double etol){
     int i=get_global_id(0);
     __global double *a=work+i*n*(n+1),*b=rows+i*(3*n+2*lines+3);
     __global double *avg=b+n,*mid=b+2*n,*events=mid+n;
@@ -110,9 +110,13 @@ __kernel void cr_matrix(__global double *work,__global double *rows,
     xs+=off;
     int step=start<0?(int)args[2]:queue[2+cells+cell],retries=0;
     for(;;){
-        double dtv=args[1]*step,err=0.,need=0.;
+        double dtv=args[1]*step,err=0.,need=0.,whole=0.,energy_err=0.;
         backward(a,b,data,xs,rates,n,lines,dtv);
-        if(tol>0.){
+        if(tol>0.||etol>0.){
+            if(etol>0.)for(int j=0;j<lines;j++){
+                __global const double *q=xs+7*j;
+                whole+=q[3]*dtv*(b[(int)q[1]]*rates[4*j]-b[(int)q[2]]*rates[4*j+2]);
+            }
             backward(a,mid,data,xs,rates,n,lines,.5*dtv);
             __global const double *second=rates;
             if(gases){
@@ -174,7 +178,8 @@ __kernel void cr_matrix(__global double *work,__global double *rows,
             if(!gases)events[2*j+1]=avg[(int)q[2]]*rates[4*j+2]*dtv;
             need+=(events[2*j]-events[2*j+1])*q[3];
         }
-        if(step>1&&((eta>0.&&need>eta*args[3])||(tol>0.&&err>tol))){
+        if(etol>0.)energy_err=fabs(need-whole)/args[3];
+        if(step>1&&((eta>0.&&need>eta*args[3])||(tol>0.&&err>tol)||energy_err>etol)){
             step/=2;retries++;continue;
         }
         if(start>=0){
@@ -193,7 +198,7 @@ __kernel void cr_matrix(__global double *work,__global double *rows,
                 population[n*cell+j]=factor*b[j]+(1.-factor)*data[j];
             }
             if(fabs(after-before)>1.e-10*before)err=NAN;
-            __global double *out=compact+i*(2*lines+3);
+            __global double *out=compact+i*(2*lines+4);
             for(int j=0;j<2*lines;j++)out[j]=events[j];
             if(selective)for(int j=0;j<lines;j++){
                 int base=2*(cell*lines+j);
@@ -201,7 +206,7 @@ __kernel void cr_matrix(__global double *work,__global double *rows,
                 hazards[base+1]=avg[(int)xs[7*j+2]]*(tick*step*factor);
             }
             out+=2*lines;
-            out[0]=step;out[1]=retries;out[2]=err;
+            out[0]=step;out[1]=retries;out[2]=err;out[3]=energy_err;
             return;
         }
         events[2*lines]=step;events[2*lines+1]=retries;events[2*lines+2]=err;
@@ -259,8 +264,8 @@ def reserve(s,leaves,pairs,levels):
     lines = len(s['gas_lines'])
     n = min(leaves,batch(levels))
     buffers = dict(cr_inputs=8*n*(levels+4),cr_matrix=8*n*levels*(levels+1),cr_rhs=8*n*(3*levels+2*lines+3))
-    buffers.update(cr_population=8*leaves*levels,cr_weights=8*levels,
-                   cr_compact=8*n*(2*lines+3))
+    buffers.update(cr_population=8*leaves*levels,cr_amr=8*leaves*levels,cr_weights=8*levels,
+                   cr_compact=8*n*(2*lines+4))
     if s.get('gas_cr_species'):
         buffers['cr_activity'] = 8*leaves*len(s['neutral_gases'])
     buffers['cr_queue'] = 4*(2+3*leaves+(pairs if s.get('gas_cr_mid') else 0))
@@ -306,8 +311,13 @@ def pending(p):
 def begin(f,weights):
     from kinetic_gpu import P
     card = f.p.gpu
-    pop = np.column_stack([q[:,5:] for q in f.q])
-    for key,buf in (('cr_population',pop),('cr_weights',weights)):
+    uploads = [('cr_weights',weights)]
+    if getattr(f,'amr_ready',None) is card:
+        f.cr_reuse += 1
+    else:
+        uploads.append(('cr_population',np.column_stack([q[:,5:] for q in f.q])))
+    f.amr_ready = None
+    for key,buf in uploads:
         if buf.nbytes>card.static_sizes[key]:
             raise ValueError('Превышен резерв населённостей CR.')
         card.upload(P(card.static[key]),buf,key)
@@ -340,7 +350,7 @@ def activity(p,actual):
     return out
 
 
-def solve(p,pop,idx,tick,step,energy,eta,tol,start=-1,levels=False,mid=False,time_tick=0.):
+def solve(p,pop,idx,tick,step,energy,eta,tol,start=-1,levels=False,mid=False,time_tick=0.,etol=0.):
     import ctypes as ct
     from kinetic_gpu import launch,P,I
     card = p.gpu
@@ -356,7 +366,7 @@ def solve(p,pop,idx,tick,step,energy,eta,tol,start=-1,levels=False,mid=False,tim
     xs = card.resident('pic_xs',p.xs,lambda:p.xs)
     src = P(card.static['cr_inputs'])
     card.upload(src,rows,'cr_matrix')
-    width = (2*L+3) if resident else 3*n+2*L+3
+    width = (2*L+4) if resident else 3*n+2*L+3
     if resident and 8*len(idx)*width>card.static_sizes['cr_compact']:
         raise ValueError('Превышен резерв результатов CR.')
     out = np.empty((len(idx),width))
@@ -369,10 +379,10 @@ def solve(p,pop,idx,tick,step,energy,eta,tol,start=-1,levels=False,mid=False,tim
            P(card.static['cr_state']) if mid else src,P(card.static['cr_rates']) if mid else src,ct.c_double(m_e),
            buffer('cr_population'),buffer('cr_weights'),buffer('cr_compact'),buffer('electron_fields'),
            buffer('cr_trial') if selective else src,buffer('cr_hazards') if selective else src,
-           I(resident),I(selective),ct.c_double(time_tick))
+           I(resident),I(selective),ct.c_double(time_tick),ct.c_double(etol))
     if resident:
         card.read(buffer('cr_compact'),0,out,'cr_matrix')
-        return None,None,out[:,:2*L].reshape(len(idx),L,2),out[:,-3:].T
+        return None,None,out[:,:2*L].reshape(len(idx),L,2),out[:,-4:].T
     card.read(rhs,0,out,'cr_matrix')
     return out[:,:n],out[:,n:2*n],out[:,3*n:-3].reshape(len(pop),L,2),out[:,-3:].T
 

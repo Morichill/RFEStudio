@@ -157,7 +157,8 @@ class Kinetic:
         if self.feedback:
             previous = a[idx,3:6].copy()
         atoms = neutral_gas.targets(self,cell,u,40) if self.moving else None
-        kind,event,loss,linked = neutral_gas.sample(self,idx,cell,energy,speed,h,u,~recombine,atoms)
+        transition = np.zeros(len(idx),int) if self.dcs.size else None
+        kind,event,loss,linked = neutral_gas.sample(self,idx,cell,energy,speed,h,u,~recombine,atoms,transition)
         if atoms:
             drift = np.asarray(atoms)[kind,np.arange(len(idx))]
             active = event>0
@@ -192,7 +193,7 @@ class Kinetic:
                 mask = np.zeros_like(scatter)
             if self.dcs.size:
                 hits = np.flatnonzero(event>0)
-                picked = np.array([dcs.cosine(self.dcs,int(4*kind[i]+event[i]-1),
+                picked = np.array([dcs.scatter(self.dcs,kind[i],event[i],transition[i],
                                               energy[i]/e,.5*(z[i]+1)) for i in hits],float)
                 valid = np.isfinite(picked)
                 hit = hits[valid]

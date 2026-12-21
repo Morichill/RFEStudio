@@ -9,7 +9,7 @@ from particle_gpu import P,I
 from kinetic_gpu import launch
 
 NAMES = ('amr_expand','amr_neighbours','amr_input','amr_lift','amr_relax','amr_defect','amr_fluid','amr_species','amr_divergence','amr_summary','amr_snapshot','amr_rays','amr_absorb','amr_small_sort','amr_graph','amr_metric','amr_clear','amr_norm','amr_wave','amr_score','amr_sort','amr_mark','amr_offsets',
-         'amr_paint','amr_links','amr_move')
+         'amr_paint','amr_links','amr_levels','amr_move')
 KERNELS = r"""
 __kernel void amr_expand(__global const double *input,__global double *out,
         __global const int *active,double nx,double ny,double factor,double stride){
@@ -388,6 +388,27 @@ __kernel void amr_small_sort(__global double2 *v,int n){
     }
 }
 
+// Conservative transfer of per-volume level densities. An octree leaf
+// either lies within one old cell or is tiled by finer old cells.
+__kernel void amr_levels(__global const double *old,__global const double *previous,
+        __global const double *box,__global const double *src,__global double *dst,
+        int nx,int ny,int levels){
+    int t=get_global_id(0),i=t/levels,l=t%levels;
+    int4 b=convert_int4(vload4(0,box+5*i));
+    int first=(int)old[(b.z*ny+b.y)*nx+b.x];
+    if(previous[5*first+3]>=b.w){
+        dst[t]=src[first*levels+l];
+        return;
+    }
+    double sum=0.;
+    for(int z=b.z;z<b.z+b.w;z++)for(int y=b.y;y<b.y+b.w;y++)
+        for(int x=b.x;x<b.x+b.w;x++){
+            int j=(int)old[(z*ny+y)*nx+x];
+            sum+=src[j*levels+l];
+        }
+    dst[t]=sum/(b.w*b.w*b.w);
+}
+
 // Mode 0: integral over the leaf. 1: density. 2: column. 3: peak.
 __kernel void amr_move(__global const double *old,__global const double *previous,
         __global const double *box,__global const double *src,__global double *dst,
@@ -467,6 +488,27 @@ class DeviceMap:
     def __init__(self,g,card,old):
         self.g,self.card,self.old = g,card,old
 
+    def levels(self,f,volume):
+        g,c = self.g,self.card
+        n = len(f.levels)
+        old = np.column_stack([q[:,5:] for q in f.q])
+        new = np.empty((g.n,n))
+        if max(old.nbytes,new.nbytes)>c.static_sizes['cr_population']:
+            raise ValueError('Превышен резерв переноса населённостей AMR.')
+        src,dst = 'cr_population','cr_amr'
+        if getattr(f,'amr_ready',None) is not c:
+            c.upload(c.static[src],old,'amr_levels')
+        launch(c,'amr_levels',new.size,self.old,P(c.static['amr_prev']),P(c.static['amr_cells']),
+               P(c.static[src]),P(c.static[dst]),*map(I,g.ids.shape[:0:-1]),I(n))
+        c.read(c.static[dst],0,new,'amr_levels')
+        if (not np.isfinite(new).all() or (new<0).any() or
+                not np.allclose(volume@old,g.volume@new,rtol=1.e-10,atol=0.)):
+            raise ArithmeticError('При переносе AMR нарушен баланс населённостей.')
+        c.static[src],c.static[dst] = c.static[dst],c.static[src]
+        f.amr_ready = c
+        f.cr_amr += 1
+        return new
+
     def transfer(self,gas):
         # One packed pass for all state carried across the same change of topology.
         # Wide CR inventories are tiled to fit the existing scratch allocation.
@@ -489,7 +531,7 @@ class DeviceMap:
         if gas.cr is not None:
             add(gas.cr,'values',2)
         cloud = getattr(gas,'cloud',None)
-        wave = None
+        wave = moved_levels = None
         if cloud is not None:
             add(cloud,'mom',0)
             if cloud.dust is not None:
@@ -509,8 +551,11 @@ class DeviceMap:
                         if wave.pic.fluids.spectrum:
                             from photon_memory import remap_device
                             remap_device(wave.pic.fluids.spectrum,g,c,self.old)
-                        for j,x in enumerate(wave.pic.fluids.q):
-                            add(wave.pic.fluids.q,j,1,x)
+                        f = wave.pic.fluids
+                        if f.levels and 'cr_amr' in c.static:
+                            moved_levels = self.levels(f,wave.vol)
+                        for j,x in enumerate(f.q):
+                            add(f.q,j,1,x if moved_levels is None else x[:,:5])
         state = np.column_stack(arrays)
         dest = np.empty((g.n,len(modes)))
         width = min(c.sizes[0]//(8*(len(state)+1)),c.sizes[1]//(8*g.n))
@@ -533,6 +578,8 @@ class DeviceMap:
             else:
                 setattr(obj,key,result.T if key=='peaks' else result)
             at += size
+        if moved_levels is not None:
+            f.q = [np.column_stack((q,moved_levels[:,ids])) for q,ids in zip(f.q,f.indices)]
         if wave is not None:
             wave.restore_mesh(before,wave.stokes.external if wave.stokes else None)
         gas.length,gas.area = g.length,g.weight*g.area

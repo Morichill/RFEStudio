@@ -74,8 +74,8 @@ def update_velocities(f,mom,scale,targets,active):
         p.data[live,3:6] = v+(scale[cell,None]-1.)*(v-mom[cell,1:4])
 
 
-def double_step(pop,pairs,rates,levels=False,refresh=None,weights=None):
-    full,_ = solve(pop,pairs,rates)
+def double_step(pop,pairs,rates,levels=False,refresh=None,weights=None,budget=None):
+    full,direct = solve(pop,pairs,rates)
     mid,first = solve(pop,pairs,.5*rates)
     revised = refresh(first,mid) if refresh else rates
     end,second = solve(mid,pairs,.5*revised)
@@ -88,7 +88,12 @@ def double_step(pop,pairs,rates,levels=False,refresh=None,weights=None):
         if weights is not None:
             scaled *= weights
         error = np.maximum(error,scaled.max(1))
-    return end,.5*(mid+end),first+second,error
+    result = end,.5*(mid+end),first+second,error
+    if budget is None:
+        return result
+    gaps,available = budget
+    delta = first+second-direct
+    return (*result,np.abs((delta[:,:,0]-delta[:,:,1])@gaps)/available)
 
 
 def particle_order(p):
@@ -215,7 +220,9 @@ def advance(f,mom,extra,dt):
     drift = p.s.get('gas_cr_drift',False)
     mid = p.s.get('gas_cr_mid',False)
     levels = p.s.get('gas_cr_levels',False)
-    ticks = 32 if fraction or tol else 1
+    etol = p.s.get('gas_cr_energy_tol',0.)
+    estimate = bool(tol or etol)
+    ticks = 32 if fraction or estimate else 1
     remaining = None if p.gpu else np.full(len(volume),ticks)
     initial = ticks
     order = particle_order(p) if mid and not p.gpu else None
@@ -262,25 +269,30 @@ def advance(f,mom,extra,dt):
                 h = dt*step/ticks
                 if p.gpu:
                     after,avg,events,meta = cr_device.solve(p,pop,idx,dt/ticks/volume[idx],
-                                                           step,thermal[idx]/volume[idx],fraction,tol,start,levels,mid,dt/ticks)
+                                                           step,thermal[idx]/volume[idx],fraction,tol,start,levels,mid,dt/ticks,etol)
                     step = meta[0].astype(int)
                     h = dt*step/ticks
-                    error = meta[2]
+                    error,energy_error = meta[2:4]
                     rejected = int(meta[1].sum())
                     f.cr_retries += rejected
                     if mid:
                         f.cr_mid += len(idx)+rejected
-                    f.cr_gpu += (len(idx)+rejected)*(3 if tol else 1)
+                    f.cr_gpu += (len(idx)+rejected)*(3 if estimate else 1)
                 else:
                     rates = coeff[idx]*(h*mom[idx,0]/volume[idx])[:,None,None]
-                    if tol:
+                    energy_error = np.zeros(len(idx))
+                    if estimate:
                         refresh = None
                         if mid:
                             f.cr_mid += len(idx)
                             def refresh(first,mid_pop):
                                 return midpoint_cpu(p,idx,state,h,first,gaps,thermal[idx]/volume[idx],order,
                                                     (mid_pop,mom) if selective else None)
-                        after,avg,events,error = double_step(pop,pairs,rates,levels,refresh,weights)
+                        trial = double_step(pop,pairs,rates,levels,refresh,weights,
+                                            (gaps,thermal[idx]/volume[idx]) if etol else None)
+                        after,avg,events,error = trial[:4]
+                        if etol:
+                            energy_error = trial[4]
                     else:
                         after,events = solve(pop,pairs,rates)
                         avg,error = after,np.zeros(len(idx))
@@ -289,10 +301,13 @@ def advance(f,mom,extra,dt):
                 if not np.isfinite(need).all():
                     raise ArithmeticError('Недопустимый обмен энергией ФРЭЭ–CR.')
                 over = (need>fraction*thermal[idx]) if fraction else np.zeros(len(idx),bool)
-                if not np.isfinite(error).all():
+                if not np.isfinite(error).all() or not np.isfinite(energy_error).all():
                     raise ArithmeticError('Недопустимая оценка ошибки CR.')
-                excessive = error>tol
-                retry = (over|excessive)&(step>1) if not p.gpu else np.zeros(len(idx),bool)
+                excessive = (tol>0)&(error>tol)
+                energy_excess = energy_error>etol
+                retry = (over|excessive|energy_excess)&(step>1) if not p.gpu else np.zeros(len(idx),bool)
+                f.cr_energy_floor += int((energy_excess&~retry).sum())
+                f.cr_energy_error = max(f.cr_energy_error,float(energy_error[~retry].max(initial=0.)))
                 f.cr_error_floor += int((excessive&~retry).sum())
                 f.cr_error = max(f.cr_error,float(error[~retry].max(initial=0.)))
                 f.cr_retries += int(retry.sum())
