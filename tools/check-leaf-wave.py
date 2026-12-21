@@ -90,7 +90,9 @@ def coupled(adapter,kinetic=False,closure=False):
     if kinetic==6:
         cfg['series']['neutral_gases'][1][3] = 3.
         cfg['series'].update(gas_auto=True,gas_memory_ns=.1,gas_local=True,
-            gas_cr_tol=1.e-6 if closure else 0.,gas_cr_drift=closure,gas_scatter_g=.35 if closure else 0.,
+            gas_cr_mid=closure,gas_cr_species=closure,gas_cr_levels=closure,
+            gas_dcs=[[1,4,E,a,y] for E in (.001,10000.) for a,y in ((0,3.e-21),(90,2.e-21),(180,1.e-21))] if closure else [],
+            gas_cr_tol=1.e-3 if closure else 0.,gas_cr_drift=closure,gas_scatter_g=.35 if closure else 0.,
             gas_eedf_cr=closure,gas_cr_fraction=.5 if closure else 0.,gas_cr_selective=closure,gas_independent=True,gas_tensor=True,gas_rates=True,gas_adaptive=True,gas_max_nodes=65,gas_local_te=True,gas_eedf=[.5,1.5,5.,20.],gas_sample=3,gas_photo_edges=[.1,.5,1.],
             gas_stark=[[1,1.e16,12500.,1.3e5,.01,1.e16],[1,1.e16,12500.,1.6e5,400.,1.e16],[1,1.e16,12500.,2.e5,.01,1.e16]],
             gas_broadening=[[2.e-19,0.]]+[[2.e-19,.001]]*3,gas_photo=[[0.,1.e-20],[0.,1.e-20],[0.,0.]],gas_angle=.55,gas_continuum=[[1.e-20,2.e-20],[0.,0.],[3.e-20,0.]],gas_doppler=True,gas_prd=.6,gas_gamma=[.01,200.,150.,80.],
@@ -147,6 +149,7 @@ def coupled(adapter,kinetic=False,closure=False):
             assert a['eedf_cr']==b['eedf_cr']==closure
             if closure:
                 print('CR systems, retries, floor, limited',b['cr_gpu_systems'],b['cr_retries'],b['cr_floor'],b['cr_limited'])
+                assert b['cr_queued']>0 and b['cr_mid_trials']==a['cr_mid_trials']>0
                 assert b['cr_gpu_systems']>0 and not a['cr_gpu_systems']
                 for key in ('cr_retries','cr_error_floor','cr_floor','cr_limited','cr_min_fraction','cr_substeps'):
                     assert a[key]==b[key],key
@@ -265,10 +268,36 @@ def check_controller(card):
     assert meta[1,0]==0 and 0<meta[1,1]<5 and meta[1,2]==5
     print('GPU CR ticks, retries, errors',meta.tolist())
 
+    # Cold cells and singleton ensembles must not enter the device queue.
+    p.grid = SimpleNamespace(n=3)
+    p.cr_pitch = 5
+    fields = np.zeros((3,5))
+    fields[:,0] = [2.,2.,1.]
+    fields[:,4] = [1.,0.,1.]
+    stats = np.column_stack(([2.,2.,1.],raw))
+    card.upload(P(card.static['kinetic_stats']),stats,'cr_queue')
+    card.upload(P(card.static['electron_fields']),fields,'cr_queue')
+    np.testing.assert_array_equal(cr_device.queue(p,32,None),[0])
+    fields[1,4] = 1.
+    card.upload(P(card.static['electron_fields']),fields,'cr_queue')
+    active = cr_device.queue(p,32,None)
+    np.testing.assert_array_equal(np.sort(active),[0,1])
+    trial = cr_device.solve(p,pop[active],active,np.full(2,1/32),np.zeros(2),
+                            np.ones(2),0.,.01,0)
+    np.testing.assert_array_equal(trial[-1][0],meta[0,active])
+    assert cr_device.pending(p)==1
+    np.testing.assert_array_equal(cr_device.queue(p,0,None),[1])
+    # The next attempt starts with 28 ticks. It must not restart at 32.
+    trial = cr_device.solve(p,pop[1:2],np.array([1]),np.array([1/32]),
+                            np.zeros(1),np.ones(1),0.,0.,0)
+    assert trial[-1][0,0]==28 and not cr_device.pending(p)
+    assert not len(cr_device.queue(p,0,None))
+    print('GPU CR queue, cold/singleton filters and remaining time OK')
+
 
 def benchmark(adapter):
     from particle_gpu import GPU
-    card = GPU(adapter,125,extended=True,spatial=True,angular=True,pic=dict(pic_pairs=128,pic_xs=56,kinetic_stats=96,
+    card = GPU(adapter,125,extended=True,spatial=True,angular=True,pic=dict(pic_pairs=128,pic_xs=56,kinetic_stats=120,cr_queue=44,electron_fields=120,
         cr_inputs=144,cr_matrix=144,cr_rhs=264))
     try:
         check_controller(card)
