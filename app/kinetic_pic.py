@@ -61,6 +61,7 @@ class Kinetic:
         self.stats = np.zeros(8)
         self.xs,self.targets = neutral_gas.parameters(s)
         self.dcs = dcs.pack(s)
+        self.dcs_report = dcs.audit(s)
         self.line = s.get('cr_transition',0)
         self.gap = self.ratio_cr = 0.
         self.local = s.get('local_pairs',False) or s.get('z_max',1)>1

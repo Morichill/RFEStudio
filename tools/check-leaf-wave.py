@@ -90,6 +90,7 @@ def coupled(adapter,kinetic=False,closure=False):
     if kinetic==6:
         cfg['series']['neutral_gases'][1][3] = 3.
         cfg['series'].update(gas_auto=True,gas_memory_ns=.1,gas_local=True,
+            gas_cr_rate_recoil=closure,gas_cr_tolerances=[[1,8000,.0007]] if closure else [],
             gas_cr_mid=closure,gas_cr_species=closure,gas_cr_levels=closure,
             gas_dcs=[[1,4,E,a,y] for E in (.001,10000.) for a,y in ((0,3.e-21),(90,2.e-21),(180,1.e-21))] if closure else [],
             gas_cr_tol=1.e-3 if closure else 0.,gas_cr_drift=closure,gas_scatter_g=.35 if closure else 0.,
@@ -149,6 +150,7 @@ def coupled(adapter,kinetic=False,closure=False):
             assert a['eedf_cr']==b['eedf_cr']==closure
             if closure:
                 print('CR systems, retries, floor, limited',b['cr_gpu_systems'],b['cr_retries'],b['cr_floor'],b['cr_limited'])
+                assert 0<b['cr_population_syncs']<b['cr_substeps']
                 assert b['cr_queued']>0 and b['cr_mid_trials']==a['cr_mid_trials']>0
                 assert b['cr_gpu_systems']>0 and not a['cr_gpu_systems']
                 for key in ('cr_retries','cr_error_floor','cr_floor','cr_limited','cr_min_fraction','cr_substeps'):
@@ -294,11 +296,30 @@ def check_controller(card):
     assert not len(cr_device.queue(p,0,None))
     print('GPU CR queue, cold/singleton filters and remaining time OK')
 
+    # Two accepted solves with no intermediate population download. Poison
+    # the host copy after uploading and check the analytic Euler product.
+    q = np.column_stack((np.zeros((3,5)),pop))
+    p.s = {}
+    p.fluids = f = SimpleNamespace(p=p,levels=[0,1],q=[q],indices=[np.arange(2)],cr_syncs=0)
+    cr_device.begin(f,np.ones(2))
+    active = cr_device.queue(p,32,None)
+    q[:,5:] = np.nan
+    cr_device.solve(p,None,active,np.full(2,1/32),np.zeros(2),np.ones(2),0.,.01,0)
+    ids = cr_device.queue(p,0,None)
+    np.testing.assert_array_equal(ids,[1])
+    cr_device.solve(p,None,ids,np.array([1/32]),np.zeros(1),np.ones(1),0.,0.,0)
+    assert f.cr_syncs==0 and not cr_device.pending(p)
+    cr_device.finish(f)
+    np.testing.assert_allclose(q[:,5],[(1+.005)**-2,(1+2/32)**-2/(1+28/32),1.],rtol=1.e-13)
+    np.testing.assert_allclose(q[:,5:].sum(1),1.,rtol=1.e-13)
+    assert f.cr_syncs==1
+    print('GPU resident populations, two accepted rounds, one return OK')
+
 
 def benchmark(adapter):
     from particle_gpu import GPU
     card = GPU(adapter,125,extended=True,spatial=True,angular=True,pic=dict(pic_pairs=128,pic_xs=56,kinetic_stats=120,cr_queue=44,electron_fields=120,
-        cr_inputs=144,cr_matrix=144,cr_rhs=264))
+        cr_inputs=144,cr_matrix=144,cr_rhs=264,cr_population=48,cr_weights=16,cr_compact=120))
     try:
         check_controller(card)
         check_scan(card)

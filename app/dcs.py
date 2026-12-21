@@ -2,7 +2,7 @@
 import numpy as np
 
 
-def pack(s):
+def pack(s,integrals=None):
     rows = s.get('gas_dcs',[])
     if not isinstance(rows,list) or len(rows)>16384 or (rows and not s.get('mcc')):
         raise ValueError('Для таблицы ДС включите MCC. Допустимо до 16384 строк.')
@@ -34,6 +34,8 @@ def pack(s):
             cdf = np.cumsum((y[1:]+y[:-1])*np.diff(mu))
             if not cdf[-1]>0:
                 raise ValueError('Нулевой интеграл ДС.')
+            if integrals is not None:
+                integrals.setdefault(key,[]).append((energy,float(np.pi*cdf[-1])))
             data.extend([energy,0.,*(cdf/cdf[-1])])
     return np.array(data,dtype=float)
 
@@ -78,3 +80,51 @@ inline double dcs_mu(__global const double *d,int key,double E,double u){
     return mix(mu[l],mu[h],(u-v)/(w-v));
 }
 """
+
+
+def audit(s):
+    """Compare the *unnormalized* solid-angle integral at each imported energy."""
+    import lxcat
+    tol = s.get('gas_dcs_tol',.05)
+    strict = s.get('gas_dcs_strict',False)
+    if type(tol) not in (int,float) or not 0<=tol<=1 or type(strict)!=bool:
+        raise ValueError('Допуск сравнения сечений должен быть от 0 до 1.')
+    tables = {}
+    pack(s,tables)
+    result = []
+    for key,points in tables.items():
+        j,t = divmod(key,4)
+        energy,integral = np.array(points).T
+        ratio = s.get('g_ratio',1.)
+        if s.get('neutral_gases'):
+            row = s['neutral_gases'][j]
+            ratio = row[9]
+            gases = s.get('neutral_tables',[])
+            x = lxcat.pack(dict(elastic_m2=row[1],impact_m2=row[2],threshold_eV=row[3],
+                                lxcat=gases[j] if j<len(gases) else {}))
+        else:
+            x = lxcat.pack(s)
+        channel = (2,1,1,0)[t]
+        offset,count,gap,_ = x[4*channel:4*channel+4]
+        query = energy+gap if t==2 else energy
+        valid = np.ones(energy.size,bool)
+        if count:
+            valid &= (query>=x[int(offset)])&(query<=x[int(offset+2*count-2)])
+        if t in (1,2) and (not count or s.get('gas_lines') or (j==0 and s.get('cr_transition'))):
+            valid[:] = False
+        ref = lxcat.sigma(x,channel,query)
+        if t==2:
+            ref *= ratio*query/energy
+        valid &= np.isfinite(ref)&(ref>0)
+        err = np.divide(abs(integral-ref),ref,out=np.zeros_like(ref),where=valid)
+        worst = int(np.argmax(np.where(valid,err,-1.)))
+        missing = int((~valid).sum())
+        bad = int((err>tol).sum())
+        result.append(dict(gas=j+1,channel=t+1,checked=int(valid.sum()),missing=missing,
+                           mismatch=bad,energy_eV=float(energy[worst]) if valid.any() else None,
+                           integral_m2=float(integral[worst]) if valid.any() else None,
+                           reference_m2=float(ref[worst]) if valid.any() else None,
+                           relative=float(err[worst]) if valid.any() else None))
+        if strict and (bad or missing):
+            raise ValueError(f'Газ {j+1}, канал {t+1}. Выше допуска ДС — {bad}, без положительного эталона — {missing}.')
+    return result

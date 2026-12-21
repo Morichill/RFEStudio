@@ -36,6 +36,9 @@ def validate(s):
     local = s.get('gas_local_te',False)
     if any(type(s.get(name,False))!=bool for name in ('gas_tensor','gas_rates','gas_independent','gas_eedf_cr')):
         raise ValueError('Проверьте параметры диагностики электронов и сетки.')
+    if (type(s.get('gas_cr_rate_recoil',False))!=bool or
+            s.get('gas_cr_rate_recoil') and not s.get('gas_cr_species')):
+        raise ValueError('Для отдачи по скоростям реакций включите раздельную отдачу.')
     tol = s.get('gas_cr_tol',0.)
     drift = s.get('gas_cr_drift',False)
     for option in ('gas_cr_levels','gas_cr_mid','gas_cr_species'):

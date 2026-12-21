@@ -74,17 +74,20 @@ def update_velocities(f,mom,scale,targets,active):
         p.data[live,3:6] = v+(scale[cell,None]-1.)*(v-mom[cell,1:4])
 
 
-def double_step(pop,pairs,rates,levels=False,refresh=None):
+def double_step(pop,pairs,rates,levels=False,refresh=None,weights=None):
     full,_ = solve(pop,pairs,rates)
     mid,first = solve(pop,pairs,.5*rates)
-    revised = refresh(first) if refresh else rates
+    revised = refresh(first,mid) if refresh else rates
     end,second = solve(mid,pairs,.5*revised)
     total = np.maximum(pop.sum(1),1.e-100)
     diff = np.abs(end-full)
     error = diff.sum(1)/total
     if levels:
         reference = np.maximum(np.maximum(end,full),1.e-12*total[:,None])
-        error = np.maximum(error,(diff/reference).max(1))
+        scaled = diff/reference
+        if weights is not None:
+            scaled *= weights
+        error = np.maximum(error,scaled.max(1))
     return end,.5*(mid+end),first+second,error
 
 
@@ -95,7 +98,7 @@ def particle_order(p):
     return live[np.argsort(cell,kind='stable')],np.r_[0,np.bincount(cell,minlength=p.grid.n).cumsum()]
 
 
-def midpoint_cpu(p,idx,state,h,first,gaps,energy,order=None):
+def midpoint_cpu(p,idx,state,h,first,gaps,energy,order=None,shape=None):
     """Trial dilation about the local electron mean, without mutating PIC."""
     ids,bounds = order if order is not None else particle_order(p)
     counts = bounds[idx+1]-bounds[idx]
@@ -105,10 +108,14 @@ def midpoint_cpu(p,idx,state,h,first,gaps,energy,order=None):
     v,w = p.data[live,3:6],p.data[live,15]
     loss = (first[:,:,0]-first[:,:,1])@gaps
     scale = np.sqrt(np.maximum(0.,1.-loss/energy))
+    offset = 0.
+    if shape is not None:
+        mid,mom = shape
+        offset = trial_shape(p,idx,state,h,mid,mom,row,v,w,scale)
     r = np.empty_like(first)
     for j,(g,_,_,gap,up,down,_) in enumerate(p.edges):
         u,d = np.split(state[idx[row],6*g:6*g+6],2,axis=1)
-        speed = np.linalg.norm(v-u+(scale[row,None]-1.)*(v-d),axis=1)
+        speed = np.linalg.norm(v-u+(scale[row,None]-1.)*(v-d)+offset,axis=1)
         E = .5*m_e*speed**2
         flux = w*speed/np.maximum(E,1.e-60)
         r[:,j,0] = np.bincount(row,flux*(E>gap),minlength=len(idx))*up
@@ -116,15 +123,45 @@ def midpoint_cpu(p,idx,state,h,first,gaps,energy,order=None):
     return r*(h/p.grid.volume[idx])[:,None,None]
 
 
-def relative(f,mom):
+def trial_shape(p,idx,state,h,mid,mom,row,v,w,scale):
+    """Difference from affine prediction. No state changes during a retry."""
+    cells = idx[row]
+    d = v-mom[cells,1:4]
+    loss = np.zeros(len(v))
+    for g,l,u,gap,up,down,_ in p.edges:
+        speed = np.linalg.norm(v-state[cells,6*g:6*g+3],axis=1)
+        E = .5*m_e*speed**2
+        loss += gap*speed/np.maximum(E,1.e-60)*(np.where(E>gap,up*mid[row,l],0.)-down*mid[row,u])
+    en = .5*m_e*np.sum(d*d,1)
+    ratio = np.divide(.5*h[row]*loss,en,out=np.zeros_like(loss),where=en>0.)
+    y = d*np.sqrt(np.maximum(0.,1.-ratio))[:,None]
+    def mean(x):
+        return np.bincount(row,w*x,minlength=len(idx))[row]/mom[cells,0]
+    centre = np.column_stack([mean(c) for c in y.T])
+    second = mean(np.sum(y*y,1))
+    var = second-np.sum(centre*centre,1)
+    good = var>1.e-13*second
+    offset = np.zeros_like(v)
+    offset[good] = scale[row[good],None]*((y-centre)[good]*
+        np.sqrt(3*k/m_e*mom[cells[good],4]/var[good])[:,None]-d[good])
+    return offset
+
+
+def relative(f,mom,coeff=None):
     mass = np.column_stack([q[:,0] for q in f.q])
     weights = mass/mass.sum(1,keepdims=True)
     if f.p.s.get('gas_cr_species'):
         # Partition a common impulse by occupied collision strengths.
-        strength = np.zeros_like(mass)
-        pop = np.column_stack([q[:,5:] for q in f.q])
-        for g,l,u,_,up,down,_ in f.edges:
-            strength[:,g] += pop[:,l]*up+pop[:,u]*down
+        actual = f.p.s.get('gas_cr_rate_recoil',False)
+        if f.p.gpu:
+            strength = cr_device.activity(f.p,actual)
+        else:
+            strength = np.zeros_like(mass)
+            pop = np.column_stack([q[:,5:] for q in f.q])
+            for i,(g,l,u,_,up,down,_) in enumerate(f.edges):
+                if actual:
+                    up,down = coeff[:,i].T
+                strength[:,g] += pop[:,l]*up+pop[:,u]*down
         total = strength.sum(1,keepdims=True)
         np.divide(strength,total,out=weights,where=total>0)
     rho = 1./np.sum(weights**2/mass,axis=1)
@@ -182,10 +219,18 @@ def advance(f,mom,extra,dt):
     remaining = None if p.gpu else np.full(len(volume),ticks)
     initial = ticks
     order = particle_order(p) if mid and not p.gpu else None
+    from multifluid import level_weights
+    weights = level_weights(p.s,f.levels)
+    if p.gpu:
+        cr_device.begin(f,weights)
     while True:
+        coeff = None
+        if not p.gpu:
+            coeff = np.array([r['coefficient_m3s'] for r in extra['rates'][-2*count:]]).T
+            coeff = coeff.reshape(len(volume),count,2)
         thermal = 1.5*k*mom[:,0]*mom[:,4]
         if drift:
-            reservoir,delta,share,factors = relative(f,mom)
+            reservoir,delta,share,factors = relative(f,mom,coeff)
             thermal += reservoir
         state = None
         if mid:
@@ -203,11 +248,8 @@ def advance(f,mom,extra,dt):
             active = np.flatnonzero(remaining)
         if not active.size:
             break
-        if not p.gpu:
-            coeff = np.array([r['coefficient_m3s'] for r in extra['rates'][-2*count:]]).T
-            coeff = coeff.reshape(len(volume),count,2)
         scale = np.ones(len(volume))
-        targets = np.zeros((len(volume),2*count)) if selective else None
+        targets = np.zeros((len(volume),0 if p.gpu else 2*count)) if selective else None
         touched = np.zeros(len(volume))
         f.cr_steps += 1
         for start in range(0,len(active),size):
@@ -216,11 +258,11 @@ def advance(f,mom,extra,dt):
             while idx.size:
                 if f.progress:
                     f.progress()
-                pop = np.column_stack([q[idx,5:] for q in f.q])
+                pop = None if p.gpu else np.column_stack([q[idx,5:] for q in f.q])
                 h = dt*step/ticks
                 if p.gpu:
                     after,avg,events,meta = cr_device.solve(p,pop,idx,dt/ticks/volume[idx],
-                                                           step,thermal[idx]/volume[idx],fraction,tol,start,levels,mid)
+                                                           step,thermal[idx]/volume[idx],fraction,tol,start,levels,mid,dt/ticks)
                     step = meta[0].astype(int)
                     h = dt*step/ticks
                     error = meta[2]
@@ -229,18 +271,16 @@ def advance(f,mom,extra,dt):
                     if mid:
                         f.cr_mid += len(idx)+rejected
                     f.cr_gpu += (len(idx)+rejected)*(3 if tol else 1)
-                    if (not np.isfinite(after).all() or (after<0).any() or
-                            not np.allclose(after.sum(1),pop.sum(1),rtol=1.e-10,atol=0.)):
-                        raise ArithmeticError('Неустойчивая матрица CR на GPU. Уменьшите шаг газа.')
                 else:
                     rates = coeff[idx]*(h*mom[idx,0]/volume[idx])[:,None,None]
                     if tol:
                         refresh = None
                         if mid:
                             f.cr_mid += len(idx)
-                            def refresh(first):
-                                return midpoint_cpu(p,idx,state,h,first,gaps,thermal[idx]/volume[idx],order)
-                        after,avg,events,error = double_step(pop,pairs,rates,levels,refresh)
+                            def refresh(first,mid_pop):
+                                return midpoint_cpu(p,idx,state,h,first,gaps,thermal[idx]/volume[idx],order,
+                                                    (mid_pop,mom) if selective else None)
+                        after,avg,events,error = double_step(pop,pairs,rates,levels,refresh,weights)
                     else:
                         after,events = solve(pop,pairs,rates)
                         avg,error = after,np.zeros(len(idx))
@@ -271,12 +311,14 @@ def advance(f,mom,extra,dt):
                     f.cr_limited += int(limited.sum())
                     scale[cells] = np.sqrt(np.maximum(0.,1.-cost/energy))
                     if selective:
-                        targets[cells] = (avg[ok][:,np.asarray(pairs)]*
-                                          (h[ok]*factor)[:,None,None]).reshape(len(cells),-1)
+                        if not p.gpu:
+                            selected = avg[ok][:,np.asarray(pairs)]
+                            targets[cells] = (selected*(h[ok]*factor)[:,None,None]).reshape(len(cells),-1)
                         touched[cells] = 1.
-                    updated = after[ok]*factor[:,None]+pop[ok]*(1.-factor[:,None])
-                    for q,ids in zip(f.q,f.indices):
-                        q[cells,5:] = updated[:,ids]
+                    if not p.gpu:
+                        updated = after[ok]*factor[:,None]+pop[ok]*(1.-factor[:,None])
+                        for q,ids in zip(f.q,f.indices):
+                            q[cells,5:] = updated[:,ids]
                     f.eedf_counts += (events[ok]*factor[:,None,None]).sum(0)
                 idx,step = idx[retry],step[retry]//2
         update_velocities(f,mom,scale,targets,touched)
@@ -286,4 +328,6 @@ def advance(f,mom,extra,dt):
             break
         extra = {}
         mom,_ = sample(p,(),extra,kinetics_only=True)
+    if p.gpu:
+        cr_device.finish(f)
     p.ke -= (f.eedf_counts[:,0]-f.eedf_counts[:,1])@gaps

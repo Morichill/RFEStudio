@@ -137,3 +137,79 @@ class Control(unittest.TestCase):
         for name in ('gas_cr_mid','gas_cr_levels','gas_cr_species'):
             with self.assertRaises(ValueError):
                 validate(settings(**{name:True}),{})
+
+
+    def test_selective_trial(self):
+        from electron_cr import trial_shape
+        v = np.array([[-2.,0,0],[1.,0,0],[.5,0,0]])*1.e6
+        w = np.array([1.,1.,2.])
+        p,_ = ensemble(v,w)
+        mom,_ = sample(p,())
+        before = p.data.copy()
+        p.edges = [(0,0,1,.75*m_e*1.e12,1.e-38,0.,0.)]
+        scale = np.array([.95])
+        offset = trial_shape(p,np.array([0]),np.zeros((1,6)),np.array([1.e-12]),
+                             np.array([[1.e25,0.]]),mom,np.zeros(3,int),v,w,scale)
+        y = scale[0]*v+offset
+        self.assertGreater(np.linalg.norm(offset),1.)
+        np.testing.assert_allclose(w@y,w@v,atol=1.e-8)
+        self.assertAlmostEqual((w@(y*y)).sum()/(w@(v*v)).sum(),scale[0]**2)
+        np.testing.assert_array_equal(p.data,before)
+
+    def test_level_tolerance(self):
+        from multifluid import level_weights
+        opt = dict(gas_cr_levels=True,gas_cr_tol=.01,gas_cr_tolerances=[[2,50,.001]])
+        levels = [(0,0),(1,50),(0,50)]
+        weights = level_weights(opt,levels)
+        np.testing.assert_allclose(weights,[1,10,1])
+        pop = np.array([[1.,0.,1.e4]])
+        result = double_step(pop,[(0,1)],np.array([[[1.,0.]]]),True,weights=weights)
+        self.assertAlmostEqual(result[-1][0],1.)
+        for rows in ([[2,55,.1]],[[2,50,0]],[[2,50,.1]]*2):
+            with self.assertRaises(ValueError):
+                level_weights(dict(opt,gas_cr_tolerances=rows),levels)
+
+    def test_rate_recoil(self):
+        from electron_cr import relative
+        p,_ = ensemble([[1.e6,0,0],[-.5e6,0,0]],[1.,1.])
+        p.s.update(gas_cr_rate_recoil=True,gas_cr_species=True)
+        mom,_ = sample(p,())
+        coeff = np.zeros((p.grid.n,len(p.edges),2))
+        coeff[:,0,:] = 1.e-14
+        factors = relative(p.fluids,mom,coeff)[-1]
+        np.testing.assert_allclose(factors[:,0],1.)
+        np.testing.assert_allclose(factors[:,1],0.)
+        np.testing.assert_allclose(relative(p.fluids,mom,0*coeff)[-1],1.)
+
+    def test_dcs_integral(self):
+        import dcs
+        y = 1.e-21
+        rows = [[1,4,E,a,y] for E in (2.,3.) for a in (0.,23.,104.,180.)]
+        s = dict(mcc=True,gas_dcs=rows,elastic_m2=4*np.pi*y,gas_dcs_strict=True)
+        self.assertLess(dcs.audit(s)[0]['relative'],1.e-13)
+        s['elastic_m2'] *= 2.
+        with self.assertRaises(ValueError):
+            validate(s,{})
+        r = dcs.audit(dict(s,gas_dcs_strict=False))[0]
+        self.assertAlmostEqual(r['relative'],.5)
+        self.assertEqual(r['mismatch'],2)
+
+    def test_dcs_lxcat(self):
+        import dcs
+        rows = [[1,1,E,a,2.e-21/(4*np.pi)] for E in (1.,4.,8.) for a in (0.,180.)]
+        s = dict(mcc=True,gas_dcs=rows,lxcat=dict(impact=dict(kind='IONIZATION',
+                 threshold=2.,data=[[2.,0.],[6.,4.e-21]])))
+        r = dcs.audit(s)[0]
+        self.assertEqual((r['checked'],r['missing'],r['mismatch']),(1,2,0))
+        self.assertEqual(r['energy_eV'],4.)
+        with self.assertRaises(ValueError):
+            dcs.audit(dict(s,gas_dcs_strict=True))
+
+    def test_resident_buffers(self):
+        import cr_device
+        s = settings(gas_cr_species=True,gas_cr_selective=True,gas_cr_mid=True)
+        a = cr_device.reserve(s,1000,8000,6)
+        self.assertEqual(a['cr_population'],48000)
+        self.assertEqual(a['cr_activity'],16000)
+        self.assertEqual(a['cr_compact'],8*512*(2*len(s['gas_lines'])+3))
+        self.assertEqual(a['cr_hazards'],16*1000*len(s['gas_lines']))

@@ -116,6 +116,26 @@ def validate(s):
         if (j,l) not in connected:
             raise ValueError('Все уровни должны быть связаны с основным состоянием.')
         connected.add((j,u))
+    if s.get("gas_cr_tolerances"):
+        layout(s)
+
+
+def level_weights(s,levels):
+    rows = s.get('gas_cr_tolerances',[])
+    if not isinstance(rows,list) or (rows and not (s.get('gas_cr_levels') and s.get('gas_cr_tol'))):
+        raise ValueError('Для таблицы допусков включите контроль каждого уровня и задайте общий допуск.')
+    factors = np.ones(len(levels))
+    seen = set()
+    for row in rows:
+        if not isinstance(row,list) or len(row)!=3 or any(type(x) not in (int,float) for x in row):
+            raise ValueError('Задайте номер газа, уровень в см⁻¹ и допуск.')
+        g,E,t = row
+        key = (g-1,E)
+        if key in seen or key not in levels or not 1.e-15<=t<=1:
+            raise ValueError('Для каждого уровня укажите один допуск 10⁻¹⁵…1. Проверьте газ и энергию.')
+        seen.add(key)
+        factors[levels.index(key)] = s['gas_cr_tol']/t
+    return factors
 
 
 def layout(s):
@@ -126,6 +146,7 @@ def layout(s):
     for j,l,u,a,b,A,omega in s.get('gas_lines',[]):
         j = int(j)-1
         edges.append((j,idx[j,l],idx[j,u],100*h*c*(u-l),OMEGA_UNIT*omega/a,OMEGA_UNIT*omega/b,A))
+    level_weights(s,levels)
     return levels,edges
 
 
@@ -220,6 +241,7 @@ class Fluids:
         self.cr_work = self.cr_error = 0.
         self.cr_error_floor = 0
         self.cr_steps = self.cr_mid = self.cr_queued = 0
+        self.cr_syncs = 0
         self.cr_component_J = np.zeros(len(self.q))
         self.cr_min = 1.
         self.eedf_counts = np.zeros((len(self.edges),2))
@@ -512,7 +534,7 @@ class Fluids:
                 fields=np.column_stack((n,v,p/(n*k),p)).tolist()))
         return dict(self.budget(),cr_retries=self.cr_retries,cr_min_fraction=self.cr_min,
                     cr_error_floor=self.cr_error_floor,cr_error=self.cr_error,cr_drift_J=self.cr_work,
-                    cr_mid_trials=self.cr_mid,cr_queued=self.cr_queued,cr_floor=self.cr_floor,cr_substeps=self.cr_steps,cr_gpu_systems=self.cr_gpu,
+                    cr_population_syncs=self.cr_syncs,cr_mid_trials=self.cr_mid,cr_queued=self.cr_queued,cr_floor=self.cr_floor,cr_substeps=self.cr_steps,cr_gpu_systems=self.cr_gpu,
                     cr_limited=self.cr_limited,eedf_cr=bool(self.p.s.get('gas_eedf_cr')),electrons=self.electron_diag.summary(self.p),continuum_heat_J=self.continuum_heat.tolist(),
                     photo_edges_eV=self.photo_edges.tolist(),
                     photo_hist=self.photo_hist.tolist() if self.photo_edges.size else [],
