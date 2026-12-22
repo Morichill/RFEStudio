@@ -99,6 +99,8 @@ export function seriesInput(cfg,val,check){
  ${check('gas_amr_wls','Взвешенный МНК для линейной реконструкции AMR',s?.gas_amr_wls)}
  ${check('gas_leaf_rates','Доля отклонений по листьям · последний шаг CR',s?.gas_leaf_rates)}
  <label>Таблица корреляции · E (эВ), средний косинус<textarea id="ap-gas_corr_table" placeholder="5 -0.8&#10;20 -0.3&#10;50 0.25">${esc((s?.gas_corr_table||[]).map(r=>r.join(' ')).join('\n'))}</textarea></label>
+ <label>Таблицы по газам · № газа, E (эВ), средний косинус<textarea id="ap-gas_corr_gases" placeholder="1 5 -0.8&#10;1 50 0.25&#10;2 5 -0.5&#10;2 50 0.1">${esc((s?.gas_corr_gases||[]).map(r=>r.join(' ')).join('\n'))}</textarea></label>
+ ${check('gas_cov_spectrum','Усреднить спектральные профили по неопределённости центров линий',s?.gas_cov_spectrum)}
  <label>Матрица ковариаций уровней · JSON<textarea id="ap-gas_cov_matrix" placeholder='{"levels":[[1,0],[1,8000]],"matrix":[[0.04,0.01],[0.01,0.01]]}'>${esc(s?.gas_cov_matrix?JSON.stringify(s.gas_cov_matrix):'')}</textarea></label>
  <label>Корреляция · E₀ g₀ E₁ g₁, энергии в эВ<input id="ap-gas_corr_curve" value="${esc((s?.gas_corr_curve||[]).join(' '))}"></label>
  <label>Ковариации · № перехода, u нижнего и верхнего уровней (см⁻¹), cov (см⁻²)<textarea id="ap-gas_line_cov">${esc((s?.gas_line_cov||[]).map(r=>r.join(' ')).join('\n'))}</textarea></label>
@@ -211,14 +213,14 @@ export function readSeries(c,read){
  const s=c.series=Object.fromEntries(opts.map(([key])=>[key,read('film-'+key)]))
  s.continue_plume=$('ap-continue').checked
  s.feedback=$('ap-feedback').checked
- for(const key of ['burst','backheat','recycle','separate','em','gpu_field','coherent','maxwell','leaf_wave','pic','wall_diffusion','ions','mcc','coulomb','local_pairs','pic_heat','gas_feedback','gas_motion','gas_doppler','gas_auto','gas_local','gas_adaptive','gas_local_te','gas_tensor','gas_rates','gas_eedf_cr','gas_cr_drift','gas_cr_species','gas_cr_rate_recoil','gas_dcs_strict','gas_finite_mass','gas_ion_recoil','gas_amr_wls','gas_leaf_rates','gas_cr_map','gas_dcs_experiment','gas_dcs_exact','gas_cr_components','gas_amr_linear','gas_dcs_refine','gas_cr_mid','gas_cr_levels','gas_cr_selective','gas_independent','closed_energy','dense_pairs','face_ampere','energy_projection','field_amr','wall_fitted'])s[key]=$('ap-'+key).checked
+ for(const key of ['burst','backheat','recycle','separate','em','gpu_field','coherent','maxwell','leaf_wave','pic','wall_diffusion','ions','mcc','coulomb','local_pairs','pic_heat','gas_feedback','gas_motion','gas_doppler','gas_auto','gas_local','gas_adaptive','gas_local_te','gas_tensor','gas_rates','gas_eedf_cr','gas_cr_drift','gas_cr_species','gas_cr_rate_recoil','gas_dcs_strict','gas_finite_mass','gas_ion_recoil','gas_amr_wls','gas_cov_spectrum','gas_leaf_rates','gas_cr_map','gas_dcs_experiment','gas_dcs_exact','gas_cr_components','gas_amr_linear','gas_dcs_refine','gas_cr_mid','gas_cr_levels','gas_cr_selective','gas_independent','closed_energy','dense_pairs','face_ampere','energy_projection','field_amr','wall_fitted'])s[key]=$('ap-'+key).checked
  const species=$('ap-species').value.trim()
  if(species)s.species=species.split(/\n+/).map(line=>{
   const [name,...v]=line.trim().split(/\s+/)
   if(![3,9].includes(v.length)||!v.map(Number).every(Number.isFinite))throw Error('Введите имя, массу, пропорцию и заряд иона.')
   return [name,...v.map(Number)]
  })
- for(const [name,width] of [['gas_velocity',3],['gas_lines',7],['gas_cascade',3],['gas_partial_dcs',3],['gas_line_cov',4],['gas_corr_table',2]]){
+ for(const [name,width] of [['gas_velocity',3],['gas_lines',7],['gas_cascade',3],['gas_partial_dcs',3],['gas_line_cov',4],['gas_corr_table',2],['gas_corr_gases',3]]){
   const rows=$('ap-'+name).value.trim()
   if(rows)s[name]=rows.split(/\n+/).map(line=>{
    const values=line.trim().split(/\s+/).map(Number)
@@ -431,7 +433,7 @@ export function seriesSummary({series:s}){
  return b?.components?[[i+1,fmt(b.absorbed_J*1e15),fmt(b.radiation_J*1e15),fmt(b.exchange_J*1e15),b.starved]]:[]
  }))+
  table(['№','Строка каскада','Заселено атомов'],s.records.flatMap(({maxwell:m},i)=>(m?.neutrals?.cascade_atoms||[]).map((x,j)=>[i+1,j+1,fmt(x)])))+
- table(['№','Линия CR','σ окна, см⁻¹','γ окна, см⁻¹'],s.records.flatMap(({maxwell:m},i)=>(m?.neutrals?.redistribution?.widths_cm||[]).map((v,j)=>[i+1,j+1,...v.map(x=>x.toPrecision(5))])))+
+ table(['№','Линия CR','σ окна, см⁻¹','γ окна, см⁻¹','u центра, см⁻¹'],s.records.flatMap(({maxwell:m},i)=>(m?.neutrals?.redistribution?.widths_cm||[]).map((v,j)=>[i+1,j+1,...v.map(x=>x.toPrecision(5)),m.neutrals.redistribution.centroid_sigma_cm?.[j]?.toPrecision(5)??'—'])))+
  table(['№','Линия','Узлов в конце','Смен сетки частот','Шагов с нехваткой узлов'],s.records.flatMap(({maxwell:m},i)=>{
   const r=m?.neutrals?.redistribution
   return (r?.line_nodes||[]).map((count,j)=>[i+1,j+1,count,r.line_node_changes[j],r.line_limit_steps[j]])
