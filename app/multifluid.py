@@ -150,6 +150,43 @@ def layout(s):
     return levels,edges
 
 
+def prolong(box,ids,cells,src,dst,progress=None):
+    """Minmod of excited fractions, with the ground state closing the sum."""
+    for i,child in enumerate(cells):
+        if progress and i%1024==0:
+            progress()
+        j = ids[tuple(child[2::-1])]
+        parent = box[j]
+        w = parent[3]
+        if w<=child[3] or src.shape[1]<2:
+            continue
+        total = src[j].sum()
+        if total<=0:
+            continue
+        slopes = np.zeros((src.shape[1],3))
+        for axis,size in enumerate(ids.shape[::-1]):
+            point = parent[:3].copy()
+            if point[axis]<w or point[axis]+2*w>size:
+                continue
+            point[axis] -= w
+            a = ids[tuple(point[::-1])]
+            point[axis] += 2*w
+            b = ids[tuple(point[::-1])]
+            if box[a,3]!=w or box[b,3]!=w:
+                continue
+            left,right = src[a].sum(),src[b].sum()
+            if min(left,right)<=0:
+                continue
+            u = src[j,1:]-src[a,1:]*(total/left)
+            v = src[b,1:]*(total/right)-src[j,1:]
+            slopes[1:,axis] = np.where(u*v>0,np.sign(u)*np.minimum(abs(u),abs(v)),0.)
+        slopes[0] = -slopes[1:].sum(0)
+        bound = .5*np.abs(slopes).sum(1)
+        alpha = np.divide(src[j],bound,out=np.ones_like(bound),where=bound>0).min(initial=1.)
+        shift = (child[:3]-parent[:3]+.5*(child[3]-w))/w
+        dst[i] = src[j]+alpha*(slopes@shift)
+
+
 def stride(s):
     levels,edges = layout(s)
     return 16 if not (edges or s.get('gas_velocity')) else 20+2*(len(levels)+len(edges))+48*int(s.get("gas_feedback",False))
@@ -251,13 +288,18 @@ class Fluids:
         self.radiation = self.unresolved = 0.
         self.steps = 0
 
-    def remap(self,move):
+    def remap(self,move,topology=None):
         self.amr_ready = None
         if self.spectrum:
             from photon_memory import remap
             remap(self.spectrum,self.p.grid,move)
+        original = self.q
         fields = move(np.column_stack(self.q))
         self.q = np.split(fields,np.cumsum([x.shape[1] for x in self.q])[:-1],axis=1)
+
+        if topology is not None and self.p.s.get('gas_amr_linear'):
+            for old,new in zip(original,self.q):
+                prolong(*topology,self.p.grid.cells,old[:,5:],new[:,5:],getattr(self,'progress',None))
 
     def exchange(self,dt):
         # Local Maxwellian closure. Each pair conserves momentum and total energy.

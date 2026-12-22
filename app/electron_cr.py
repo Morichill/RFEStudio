@@ -91,9 +91,14 @@ def double_step(pop,pairs,rates,levels=False,refresh=None,weights=None,budget=No
     result = end,.5*(mid+end),first+second,error
     if budget is None:
         return result
-    gaps,available = budget
+    gaps,available,*groups = budget
     delta = first+second-direct
-    return (*result,np.abs((delta[:,:,0]-delta[:,:,1])@gaps)/available)
+    changes = (delta[:,:,0]-delta[:,:,1])*gaps
+    maximum = np.abs(changes.sum(1))
+    if groups:
+        for gas in np.unique(groups[0]):
+            maximum = np.maximum(maximum,np.abs(changes[:,groups[0]==gas].sum(1)))
+    return (*result,maximum/available)
 
 
 def particle_order(p):
@@ -213,6 +218,7 @@ def advance(f,mom,extra,dt):
     selective = p.s.get('gas_cr_selective',False)
     pairs = [(l,u) for _,l,u,*_ in f.edges]
     gaps = np.array([edge[3] for edge in f.edges])
+    groups = (np.array([edge[0] for edge in f.edges]),) if p.s.get('gas_cr_components') else ()
     count = len(pairs)
     size = cr_device.batch(len(f.levels))
     # Integer ticks on a dyadic mesh prevent drift at gas synchronization.
@@ -289,7 +295,7 @@ def advance(f,mom,extra,dt):
                                 return midpoint_cpu(p,idx,state,h,first,gaps,thermal[idx]/volume[idx],order,
                                                     (mid_pop,mom) if selective else None)
                         trial = double_step(pop,pairs,rates,levels,refresh,weights,
-                                            (gaps,thermal[idx]/volume[idx]) if etol else None)
+                                            (gaps,thermal[idx]/volume[idx],*groups) if etol else None)
                         after,avg,events,error = trial[:4]
                         if etol:
                             energy_error = trial[4]

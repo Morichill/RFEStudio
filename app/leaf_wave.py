@@ -106,7 +106,7 @@ class LeafWave:
         self.j = np.zeros_like(self.q)
         self.history = []
 
-    def remap(self,matrix):
+    def remap(self,matrix,topology=None):
         before = self.energy()
         g = self.g
         def move(x):
@@ -121,7 +121,7 @@ class LeafWave:
         if self.stokes:
             extra = pieces[-1][:,0]*g.volume
         if self.pic and self.pic.fluids:
-            self.pic.fluids.remap(move)
+            self.pic.fluids.remap(move,topology)
         self.restore_mesh(before,extra if self.stokes else None)
 
     def restore_mesh(self,before,extra):

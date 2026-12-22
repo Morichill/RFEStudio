@@ -90,10 +90,11 @@ def coupled(adapter,kinetic=False,closure=False):
     if kinetic==6:
         cfg['series']['neutral_gases'][1][3] = 3.
         cfg['series'].update(gas_auto=True,gas_memory_ns=.1,gas_local=True,
+            gas_cr_components=closure,gas_amr_linear=closure,gas_dcs_refine=True,
             gas_cr_energy_tol=.001 if closure else 0.,gas_cr_rate_recoil=closure,gas_cr_tolerances=[[1,8000,.0007]] if closure else [],
             gas_cr_mid=closure,gas_cr_species=closure,gas_cr_levels=closure,
             gas_dcs=[[1,4,E,a,y] for E in (.001,10000.) for a,y in ((0,3.e-21),(90,2.e-21),(180,1.e-21))] if closure else [
-                [1,2,E,a,y,line] for line in (1,2) for E in (1.6,10000.) for a,y in
+                [1,2,E,a,y,0,8000 if line==1 else 12000] for line in (1,2) for E in (1.6,10000.) for a,y in
                 ((0,line*1.e-21),(90,1.e-21),(180,(3-line)*1.e-21))],
             gas_cr_tol=1.e-3 if closure else 0.,gas_cr_drift=closure,gas_scatter_g=.35 if closure else 0.,
             gas_eedf_cr=closure,gas_cr_fraction=.5 if closure else 0.,gas_cr_selective=closure,gas_independent=True,gas_tensor=True,gas_rates=True,gas_adaptive=True,gas_max_nodes=65,gas_local_te=True,gas_eedf=[.5,1.5,5.,20.],gas_sample=3,gas_photo_edges=[.1,.5,1.],
@@ -334,11 +335,36 @@ def check_controller(card):
     print('GPU independent energy control OK',meta[3])
 
 
+def check_prolongation(card):
+    from types import SimpleNamespace
+    from amr_device import DeviceMap,P
+    old = np.array([[0,0,0,2],[2,0,0,2],[4,0,0,2]])
+    new = np.array([old[0],*[[2+x,y,z,1] for x,y,z in np.ndindex(2,2,2)],old[2]])
+    ids = np.indices((2,2,6))[2]//2
+    for name,box in [('amr_prev',old),('amr_cells',new)]:
+        card.upload(card.static[name],np.column_stack((box,np.zeros(len(box)))),name)
+    card.upload(card.static['amr_ids'],ids.astype(float),'amr_ids')
+    grid = SimpleNamespace(n=len(new),ids=ids,volume=new[:,3]**3)
+    mesh = DeviceMap(grid,card,P(card.static['amr_ids']))
+    q = np.zeros((3,7))
+    q[:,6] = [.1,.2,.3]
+    q[:,5] = 1.-q[:,6]
+    state = SimpleNamespace(q=[q,q*2],levels=range(4),indices=[[0,1],[2,3]],cr_amr=0,
+                            p=SimpleNamespace(s=dict(gas_amr_linear=True)))
+    result = mesh.levels(state,old[:,3]**3)
+    np.testing.assert_allclose(result[1:-1,1],.2+.05*(new[1:-1,0]-2.5))
+    np.testing.assert_allclose(result[:,2:],2*result[:,:2])
+    np.testing.assert_allclose(result[:,:2].sum(1),1.)
+    print('GPU linear AMR, two gases OK')
+
+
 def benchmark(adapter):
     from particle_gpu import GPU
     card = GPU(adapter,125,extended=True,spatial=True,angular=True,pic=dict(pic_pairs=128,pic_xs=56,kinetic_stats=120,cr_queue=44,electron_fields=120,
-        cr_inputs=144,cr_matrix=144,cr_rhs=264,cr_population=48,cr_weights=16,cr_compact=144))
+        cr_inputs=144,cr_matrix=144,cr_rhs=264,cr_population=320,cr_weights=16,cr_compact=144,
+        cr_amr=320,amr_prev=120,amr_cells=400,amr_ids=192))
     try:
+        check_prolongation(card)
         check_controller(card)
         check_scan(card)
         for depth in (1,2,3):

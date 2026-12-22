@@ -99,7 +99,7 @@ __kernel void cr_matrix(__global double *work,__global double *rows,
         __global int *queue,int start,int cells,int levels,int gases,
         __global const double *D,__global const double *state,__global double *trial,double mass,
         __global double *population,__global const double *weights,__global double *compact,
-        __global const double *mom,__global double *vel,__global double *hazards,int resident,int selective,double tick,double etol){
+        __global const double *mom,__global double *vel,__global double *hazards,int resident,int selective,double tick,double etol,int components){
     int i=get_global_id(0);
     __global double *a=work+i*n*(n+1),*b=rows+i*(3*n+2*lines+3);
     __global double *avg=b+n,*mid=b+2*n,*events=mid+n;
@@ -111,11 +111,14 @@ __kernel void cr_matrix(__global double *work,__global double *rows,
     int step=start<0?(int)args[2]:queue[2+cells+cell],retries=0;
     for(;;){
         double dtv=args[1]*step,err=0.,need=0.,whole=0.,energy_err=0.;
+        double balance[4]={0.,0.,0.,0.};
         backward(a,b,data,xs,rates,n,lines,dtv);
         if(tol>0.||etol>0.){
             if(etol>0.)for(int j=0;j<lines;j++){
                 __global const double *q=xs+7*j;
-                whole+=q[3]*dtv*(b[(int)q[1]]*rates[4*j]-b[(int)q[2]]*rates[4*j+2]);
+                double direct=q[3]*dtv*(b[(int)q[1]]*rates[4*j]-b[(int)q[2]]*rates[4*j+2]);
+                whole+=direct;
+                if(components)balance[(int)q[0]]-=direct;
             }
             backward(a,mid,data,xs,rates,n,lines,.5*dtv);
             __global const double *second=rates;
@@ -176,9 +179,15 @@ __kernel void cr_matrix(__global double *work,__global double *rows,
             __global const double *q=xs+7*j;
             if(!gases)events[2*j]=avg[(int)q[1]]*rates[4*j]*dtv;
             if(!gases)events[2*j+1]=avg[(int)q[2]]*rates[4*j+2]*dtv;
-            need+=(events[2*j]-events[2*j+1])*q[3];
+            double part=(events[2*j]-events[2*j+1])*q[3];
+            need+=part;
+            if(components)balance[(int)q[0]]+=part;
         }
-        if(etol>0.)energy_err=fabs(need-whole)/args[3];
+        if(etol>0.){
+            energy_err=fabs(need-whole);
+            if(components)for(int k=0;k<4;k++)energy_err=fmax(energy_err,fabs(balance[k]));
+            energy_err/=args[3];
+        }
         if(step>1&&((eta>0.&&need>eta*args[3])||(tol>0.&&err>tol)||energy_err>etol)){
             step/=2;retries++;continue;
         }
@@ -379,7 +388,7 @@ def solve(p,pop,idx,tick,step,energy,eta,tol,start=-1,levels=False,mid=False,tim
            P(card.static['cr_state']) if mid else src,P(card.static['cr_rates']) if mid else src,ct.c_double(m_e),
            buffer('cr_population'),buffer('cr_weights'),buffer('cr_compact'),buffer('electron_fields'),
            buffer('cr_trial') if selective else src,buffer('cr_hazards') if selective else src,
-           I(resident),I(selective),ct.c_double(time_tick),ct.c_double(etol))
+           I(resident),I(selective),ct.c_double(time_tick),ct.c_double(etol),I(bool(getattr(p,'s',{}).get('gas_cr_components'))))
     if resident:
         card.read(buffer('cr_compact'),0,out,'cr_matrix')
         return None,None,out[:,:2*L].reshape(len(idx),L,2),out[:,-4:].T

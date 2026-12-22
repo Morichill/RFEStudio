@@ -300,6 +300,7 @@ class Octree:
             self.history.append([self.attempts,*[float(w.min()*1e6) for w in self.width],(self.n-self.parents)//7,self.n])
             remap.transfer(gas)
             return
+        topology = self.cells,self.ids
         old = self.ids.ravel()
         names = ('absorbed', 'reflected', 'injected', 'escaped', 'radiation')
         electronic = gas.ee+gas.sea() if gas.cold_enabled else gas.ee
@@ -315,7 +316,7 @@ class Octree:
             state = np.column_stack((state,gas.cr.values/gas.length[:,None]))
         u = gather(remap,state,gas.gpu)
         if getattr(gas, "cloud", None) is not None:
-            gas.cloud.remap(remap, old_volume, self)
+            gas.cloud.remap(remap, old_volume, self, topology)
         if gas.cr is not None:
             gas.cr.values = u[:,9+len(names):].copy()
         gas.length, gas.area = self.length, self.weight*self.area

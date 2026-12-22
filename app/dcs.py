@@ -40,7 +40,36 @@ def angular_check(mu,y):
     return (*fine,*change,*order)
 
 
-def pack(s,integrals=None):
+def resolve(s,g,t,lower,upper):
+    matches = [i for i,row in enumerate(s.get('gas_lines',[]),1)
+               if tuple(row[:3])==(g,lower,upper)]
+    if t not in (2,3) or len(matches)!=1:
+        raise ValueError('Укажите единственный переход этого газа по уровням в см⁻¹ для канала 2 или 3.')
+    return matches[0]
+
+
+def refine(mu,values):
+    # Max midpoint CDF error of the piecewise-constant sampler vs linear DCS.
+    # Common power-of-two subdivision for all incident energies.
+    w = np.diff(mu)
+    area = (values[:,1:]+values[:,:-1])@w
+    if np.any(area<=0):
+        raise ValueError('Нулевой интеграл ДС.')
+    error = (.25*np.abs(np.diff(values,axis=1))*w/area[:,None]).max(0)
+    parts = np.ones(len(w),int)
+    for _ in range(3):
+        parts[error>1.e-3*parts**2] *= 2
+    i = np.repeat(np.arange(len(w)),parts)
+    offset = np.arange(len(i))-np.repeat(parts.cumsum()-parts,parts)
+    x = np.r_[mu[i]+w[i]*offset/parts[i],mu[-1]]
+    if np.any(np.diff(x)<=0):
+        raise ValueError('Слишком близкие углы для уточнения ДС.')
+    return x,np.array([np.interp(x,mu,y) for y in values])
+
+
+def pack(s,integrals=None,grids=None):
+    if type(s.get('gas_dcs_refine',False))!=bool:
+        raise ValueError('Проверьте переключатель уточнения ДС.')
     rows = s.get('gas_dcs',[])
     if not isinstance(rows,list) or len(rows)>16384 or (rows and not s.get('mcc')):
         raise ValueError('Для таблицы ДС включите MCC. Допустимо до 16384 строк.')
@@ -48,13 +77,15 @@ def pack(s,integrals=None):
         return np.empty(0)
     groups = {}
     for row in rows:
-        if not isinstance(row,list) or len(row) not in (5,6) or not all(type(x) in (float,int) for x in row):
+        if not isinstance(row,list) or len(row) not in (5,6,7) or not all(type(x) in (float,int) for x in row):
             raise ValueError('Ожидаются газ, канал, энергия, угол и dσ/dΩ.')
         g,t,E,a,y = row[:5]
         line = row[5] if len(row)==6 else 0
         if not (1<=g<=min(4,len(s.get('neutral_gases') or [0])) and g==int(g)
                 and t in (1,2,3,4) and 0<E<=1.e9 and 0<=a<=180 and 0<=y<=1):
             raise ValueError('Проверьте газ, канал 1…4, энергию в эВ, угол в градусах и сечение в м²/ср.')
+        if len(row)==7:
+            line = resolve(s,g,t,*row[5:])
         groups.setdefault(slot(s,g,t,line),{}).setdefault(E,[]).append((a,y))
     data = [0.]*(16+2*len(s.get('gas_lines',[])))
     for key,table in groups.items():
@@ -65,16 +96,27 @@ def pack(s,integrals=None):
         mu = np.cos(np.deg2rad(angles[::-1]))
         if np.any(np.diff(mu)<=0):
             raise ValueError('Повторяющиеся углы ДС.')
-        data.extend([len(mu),len(table),*mu])
-        for energy,points in sorted(table.items()):
+        original = len(mu)
+        values = []
+        for points in (table[E] for E in sorted(table)):
             if sorted(a for a,y in points)!=angles:
                 raise ValueError('Угловая сетка должна совпадать для всех энергий канала.')
             y = np.array([v for a,v in sorted(points,reverse=True)])
+            values.append(y)
+        if s.get('gas_dcs_refine'):
+            mu,values = refine(mu,np.asarray(values))
+        if grids is not None:
+            grids[key] = (original,len(mu))
+        data.extend([len(mu),len(table),*mu])
+        for energy,y in zip(sorted(table),values):
             cdf = np.cumsum((y[1:]+y[:-1])*np.diff(mu))
             if not cdf[-1]>0:
                 raise ValueError('Нулевой интеграл ДС.')
             if integrals is not None:
-                integrals.setdefault(key,[]).append((energy,*angular_check(mu,y)))
+                check = angular_check(mu,y)
+                if len(mu)!=original:
+                    check = (*check[:4],None,None)
+                integrals.setdefault(key,[]).append((energy,*check))
             data.extend([energy,0.,*(cdf/cdf[-1])])
     return np.array(data,dtype=float)
 
@@ -137,15 +179,20 @@ def audit(s):
     if type(tol) not in (int,float) or not 0<=tol<=1 or type(strict)!=bool:
         raise ValueError('Допуск сравнения сечений должен быть от 0 до 1.')
     tables = {}
-    pack(s,tables)
+    grids = {}
+    pack(s,tables,grids)
     refs = s.get('gas_mt',[])
     if not isinstance(refs,list) or len(refs)>16384:
         raise ValueError('Для транспортных сечений укажите до 16384 строк.')
     mt = {}
     for row in refs:
-        if not isinstance(row,list) or len(row)!=5 or any(type(x) not in (int,float) for x in row):
+        if not isinstance(row,list) or len(row) not in (5,6) or any(type(x) not in (int,float) for x in row):
             raise ValueError('Эталон σmt — газ, канал, переход, эВ и м².')
-        g,t,line,E,sigma = row
+        if len(row)==6:
+            g,t,lower,upper,E,sigma = row
+            line = resolve(s,g,t,lower,upper)
+        else:
+            g,t,line,E,sigma = row
         key = slot(s,g,t,line)
         if key not in tables or not 0<E<=1.e9 or not 0<sigma<=1 or E in mt.setdefault(key,{}):
             raise ValueError('Проверьте соответствие σmt таблице ДС, энергии и положительные сечения.')
@@ -199,7 +246,17 @@ def audit(s):
         mbad = int((merr>tol).sum())
         mmissing = int((~checked).sum()) if key in mt else 0
         mw = int(np.argmax(np.where(checked,merr,-1.)))
-        result.append(dict(gas=j+1,channel=t+1,line=line,checked=int(valid.sum()),missing=missing,
+        longitudinal = []
+        if line:
+            # Signed momentum lost along the incident direction in units of p_in.
+            outgoing = energy+(-1 if t==1 else 1)*delta/e
+            sigma_p = integral-np.sqrt(np.maximum(outgoing,0.)/energy)*(integral-transport)
+            longitudinal = [[float(x),float(y) if z>0 else None]
+                            for x,y,z in zip(energy,sigma_p,outgoing)]
+        result.append(dict(input_nodes=grids[key][0],angular_nodes=grids[key][1],
+                           longitudinal_m2=longitudinal,
+                           levels_cm1=list(s['gas_lines'][line-1][1:3]) if line else None,
+                           gas=j+1,channel=t+1,line=line,checked=int(valid.sum()),missing=missing,
                            discrete=not (t in (1,2) and s.get('gas_eedf_cr',False)),
                            mt_checked=int(checked.sum()),mt_mismatch=mbad,mt_missing=mmissing,
                            mt_relative=float(merr[mw]) if checked.any() else None,

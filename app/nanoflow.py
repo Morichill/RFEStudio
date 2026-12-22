@@ -123,7 +123,7 @@ class Cloud:
                 from maxwell import Maxwell
                 self.maxwell = Maxwell(gas.shape,gas.spacing,self.pop.s.get('probe_Vm',0.))
 
-    def remap(self, matrix, old_volume, grid):
+    def remap(self, matrix, old_volume, grid, topology=None):
         from grid_ops import gather
         values = self.mom if self.dust is None else np.column_stack((self.mom,self.dust))
         moved = gather(matrix,values/old_volume[:,None],self.gpu)*(grid.area*grid.weight[:,None])
@@ -133,7 +133,7 @@ class Cloud:
         if self.pop is not None:
             self.pop.remap(matrix,old_volume,grid,self.gpu)
             if self.pop.s.get('leaf_wave'):
-                self.maxwell.remap(matrix)
+                self.maxwell.remap(matrix,topology)
 
     def step(self, gas, dt):
         g, a, o = gas.grid, self.aero, self.opt

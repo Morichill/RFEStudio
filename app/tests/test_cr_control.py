@@ -281,6 +281,75 @@ class Control(unittest.TestCase):
                  for t in (2,3) for E in (2.,3.) for a in (0,90,180)])
         self.assertTrue(all(d['checked']==2 and d['mismatch']==0 for d in dcs.audit(s)))
 
+    def test_energy_cancellation(self):
+        pop = np.array([[1.,0.,0.,1.]])
+        rates = np.array([[[1.,0.],[0.,1.]]])
+        budget = (np.ones(2),np.ones(1))
+        args = (pop,[(0,1),(2,3)],rates)
+        self.assertAlmostEqual(double_step(*args,budget=budget)[4][0],0.)
+        local = double_step(*args,budget=(*budget,np.array([0,1])))
+        self.assertAlmostEqual(local[4][0],1/18)
+
+    def test_linear_amr(self):
+        from multifluid import prolong
+        box = np.array([[0,0,0,2],[2,0,0,2],[4,0,0,2]])
+        ids = np.indices((2,2,6))[2]//2
+        children = np.array([[2+x,y,z,1] for x,y,z in np.ndindex(2,2,2)])
+        src = np.array([[.9,.1],[.8,.2],[.7,.3]])
+        dst = np.tile(src[1],(8,1))
+        prolong(box,ids,children,src,dst)
+        np.testing.assert_allclose(dst[:,1],.2+.05*(children[:,0]-2.5))
+        np.testing.assert_allclose(dst.sum(1),1.)
+        np.testing.assert_allclose(dst.mean(0),src[1])
+        src[2] = src[0]
+        prolong(box,ids,children,src,dst)
+        np.testing.assert_allclose(dst,np.tile(src[1],(8,1)))
+
+    def test_positive_amr_corner(self):
+        from multifluid import prolong
+        box = np.array([[2*x,2*y,2*z,2] for z,y,x in np.ndindex(3,3,3)])
+        ids = np.arange(27).reshape(3,3,3).repeat(2,0).repeat(2,1).repeat(2,2)
+        children = np.array([[4+x,4+y,4+z,1] for x,y,z in np.ndindex(4,4,4)])
+        fraction = np.clip(.01+.01*(box[:,:3].sum(1)/2-3),0,1)
+        src = np.column_stack([fraction,1-fraction])
+        dst = np.zeros((64,2))
+        prolong(2*box,ids.repeat(2,0).repeat(2,1).repeat(2,2),children,src,dst)
+        self.assertTrue((dst>=0).all())
+        np.testing.assert_allclose(dst.sum(1),1.)
+        np.testing.assert_allclose(dst.mean(0),src[13])
+
+    def test_energy_key_and_recoil(self):
+        import dcs
+        from scipy.constants import h,c,e
+        s = settings()
+        s.update(gas_dcs=[[1,t,E,a,y,0,8000] for t in (2,3) for E in (.5,2.)
+                          for a,y in ((0,3.e-21),(90,2.e-21),(180,1.e-21))],
+                 gas_mt=[[1,2,0,8000,2.,1.e-20]])
+        s['gas_lines'][:2] = s['gas_lines'][1::-1]
+        up,down = dcs.audit(s)
+        self.assertEqual(up['line'],2)
+        self.assertEqual(up['mt_checked'],1)
+        self.assertIsNone(up['longitudinal_m2'][0][1])
+        for sign,r in [(-1,up),(1,down)]:
+            # Piecewise-uniform cosine intervals have mean cos = 1/8.
+            expected = 8*np.pi*1.e-21*(1-.125*np.sqrt(1+sign*800000*h*c/(2*e)))
+            self.assertAlmostEqual(r['longitudinal_m2'][1][1]/expected,1.)
+        with self.assertRaises(ValueError):
+            dcs.pack(dict(s,gas_lines=s['gas_lines']+[s['gas_lines'][1]]))
+
+    def test_local_refinement(self):
+        import dcs
+        mu = np.array([-1.,0.,1.])
+        xx,yy = dcs.refine(mu,np.array([[1.,1.,9.],[2.,2.,2.]]))
+        self.assertEqual((xx<0).sum(),1)
+        self.assertGreater((xx>0).sum(),1)
+        # Exact integral for y=1+8*max(mu,0).
+        before = dcs.moments(mu,np.array([1.,1.,9.]))
+        after = dcs.moments(xx,yy[0])
+        self.assertAlmostEqual(after[0],12*np.pi)
+        self.assertLess(abs(after[1]-20*np.pi/3),abs(before[1]-20*np.pi/3)/50)
+        self.assertAlmostEqual(dcs.moments(xx,yy[1])[1],8*np.pi)
+
     def test_amr_capacity(self):
         import cr_device
         a = cr_device.reserve(settings(),100,600,6)

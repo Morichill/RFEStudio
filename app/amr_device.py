@@ -392,12 +392,49 @@ __kernel void amr_small_sort(__global double2 *v,int n){
 // either lies within one old cell or is tiled by finer old cells.
 __kernel void amr_levels(__global const double *old,__global const double *previous,
         __global const double *box,__global const double *src,__global double *dst,
-        int nx,int ny,int levels){
+        int nx,int ny,int nz,int levels,int n0,int n1,int n2,int n3){
     int t=get_global_id(0),i=t/levels,l=t%levels;
     int4 b=convert_int4(vload4(0,box+5*i));
     int first=(int)old[(b.z*ny+b.y)*nx+b.x];
     if(previous[5*first+3]>=b.w){
-        dst[t]=src[first*levels+l];
+        int4 parent=convert_int4(vload4(0,previous+5*first));
+        if(!n0 || parent.w==b.w){dst[t]=src[first*levels+l];return;}
+        // One owner per species writes all of its levels, including the ground state.
+        int n=l==0?n0:l==n0?n1:l==n0+n1?n2:l==n0+n1+n2?n3:0;
+        if(!n)return;
+        int base=first*levels+l,w=parent.w;
+        double total=0.;
+        for(int k=0;k<n;k++)total+=src[base+k];
+        int3 size=(int3)(nx,ny,nz),stride=(int3)(1,nx,nx*ny);
+        int center=(parent.z*ny+parent.y)*nx+parent.x;
+        int3 a=(int3)(base),d=(int3)(base);
+        double3 left=(double3)(1.),right=(double3)(1.);
+        for(int h=0;h<3;h++){
+            if(parent[h]<w||parent[h]+2*w>size[h])continue;
+            int lo=(int)old[center-w*stride[h]],hi=(int)old[center+w*stride[h]];
+            if(previous[5*lo+3]!=w||previous[5*hi+3]!=w)continue;
+            double x=0.,y=0.;
+            for(int k=0;k<n;k++){x+=src[lo*levels+l+k];y+=src[hi*levels+l+k];}
+            if(x>0.&&y>0.){
+                a[h]=lo*levels+l;d[h]=hi*levels+l;left[h]=total/x;right[h]=total/y;
+            }
+        }
+        double3 shift=(convert_double3(b.xyz-parent.xyz)+.5*(b.w-w))/w,ground=(double3)(0.);
+        double alpha=1.;
+        for(int k=n-1;k>=0;k--){
+            double3 slope=ground;
+            if(k){
+                for(int h=0;h<3;h++){
+                    double u=src[base+k]-src[a[h]+k]*left[h],v=src[d[h]+k]*right[h]-src[base+k];
+                    slope[h]=u*v>0.?copysign(fmin(fabs(u),fabs(v)),u):0.;
+                }
+                ground-=slope;
+            }
+            double bound=.5*(fabs(slope.x)+fabs(slope.y)+fabs(slope.z));
+            if(bound>0.)alpha=fmin(alpha,src[base+k]/bound);
+            dst[t+k]=dot(slope,shift);
+        }
+        for(int k=0;k<n;k++)dst[t+k]=src[base+k]+alpha*dst[t+k];
         return;
     }
     double sum=0.;
@@ -498,8 +535,9 @@ class DeviceMap:
         src,dst = 'cr_population','cr_amr'
         if getattr(f,'amr_ready',None) is not c:
             c.upload(c.static[src],old,'amr_levels')
+        counts = [len(ids) for ids in f.indices] if f.p.s.get('gas_amr_linear') else []
         launch(c,'amr_levels',new.size,self.old,P(c.static['amr_prev']),P(c.static['amr_cells']),
-               P(c.static[src]),P(c.static[dst]),*map(I,g.ids.shape[:0:-1]),I(n))
+               P(c.static[src]),P(c.static[dst]),*map(I,g.ids.shape[::-1]),I(n),*map(I,(counts+[0]*4)[:4]))
         c.read(c.static[dst],0,new,'amr_levels')
         if (not np.isfinite(new).all() or (new<0).any() or
                 not np.allclose(volume@old,g.volume@new,rtol=1.e-10,atol=0.)):
