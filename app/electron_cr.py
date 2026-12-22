@@ -294,8 +294,9 @@ def advance(f,mom,extra,dt):
                     h = dt*step/ticks
                     error,energy_error = meta[2:4]
                     rejected = int(meta[1].sum())
-                    f.cr_retries += rejected
-                    f.cr_causes += meta[5:12].sum(1).astype(np.int64)
+                    if rejected:
+                        mask = meta[1]>0
+                        f.record_retries(idx[mask],meta[1,mask],meta[5:12,mask])
                     if mid:
                         f.cr_mid += len(idx)+rejected
                     f.cr_gpu += (len(idx)+rejected)*(3 if estimate else 1)
@@ -341,12 +342,12 @@ def advance(f,mom,extra,dt):
                 f.cr_error_floor += int((excessive&~retry).sum())
                 f.cr_error = max(f.cr_error,float(error[~retry].max(initial=0.)))
                 if retry.any():
-                    f.cr_causes[0] += (retry&over).sum()
-                    f.cr_causes[1] += (retry&excessive).sum()
+                    rejected = np.zeros((7,int(retry.sum())),np.int64)
+                    rejected[0],rejected[1] = over[retry],excessive[retry]
                     if etol:
                         bounds = np.array([etol,*limits,*([etol]*(4-len(limits)))])
-                        f.cr_causes[2:] += (causes[:,retry]>bounds[:,None]).sum(1)
-                f.cr_retries += int(retry.sum())
+                        rejected[2:] = causes[:,retry]>bounds[:,None]
+                    f.record_retries(idx[retry],np.ones(rejected.shape[1],np.int64),rejected)
                 f.cr_floor += int((over&~retry).sum())
                 ok = ~retry
                 cells = idx[ok]

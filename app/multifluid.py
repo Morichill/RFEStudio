@@ -150,6 +150,25 @@ def layout(s):
     return levels,edges
 
 
+def transition_intervals(s):
+    """Absolute matching windows as conservative bounds, not standard deviations."""
+    from dcs import windows
+    from scipy.constants import e
+    bounds = windows(s)
+    common = s.get('gas_level_uncertainty',0.)
+    unit = 100*h*c/e
+    result = []
+    for line,(gas,lo,hi,*_) in enumerate(s.get('gas_lines',[]),1):
+        a,b = bounds.get((gas,lo),common),bounds.get((gas,hi),common)
+        gap = (hi-lo)*unit
+        width = (a+b)*unit
+        result.append(dict(gas=gas,line=line,lower_cm1=lo,upper_cm1=hi,
+                           lower_bound_cm1=a,upper_bound_cm1=b,energy_eV=gap,
+                           error_bound_eV=width,min_eV=max(0.,gap-width),max_eV=gap+width,
+                           unresolved=bool(hi-lo<=a+b)))
+    return result
+
+
 def transverse(box,ids,src,j,neighbor,axis,total):
     """Project a coarse neighbour's fraction onto the fine cell's normal."""
     parent = box[j]
@@ -168,11 +187,23 @@ def transverse(box,ids,src,j,neighbor,axis,total):
         if point[d]>=ids.shape[2-d]:
             return None
         sibling = ids[tuple(point[::-1])]
-        norm = src[sibling].sum()
-        if box[sibling,3]!=width or norm<=0:
+        if box[sibling,3]==width:
+            norm = src[sibling].sum()
+            if norm<=0:
+                return None
+            value = src[sibling,1:]*(total/norm)
+        elif box[sibling,3]<width:
+            # Average fractions, not densities, over the complete virtual sibling.
+            block = ids[tuple(slice(x,x+width) for x in point[::-1])]
+            leaves,volumes = np.unique(block,return_counts=True)
+            norms = src[leaves].sum(1)
+            if np.any(norms<=0) or block.size!=width**3:
+                return None
+            value = volumes@(src[leaves,1:]*(total/norms[:,None]))/block.size
+        else:
             return None
         side = 1 if point[d]>parent[d] else -1
-        diff -= shift[d]*side*(src[sibling,1:]*(total/norm)-src[j,1:])
+        diff -= shift[d]*side*(value-src[j,1:])
     return diff/shift[axis]
 
 
@@ -320,6 +351,7 @@ class Fluids:
         self.starved = 0.
         self.events = np.zeros((len(self.edges),3))
         self.cr_causes = np.zeros(7,np.int64)
+        self.cr_map = np.zeros((self.p.grid.parents,8),np.int64) if self.p.s.get('gas_cr_map') else None
         self.cr_limited = self.cr_retries = self.cr_floor = self.cr_gpu = 0
         self.cr_work = self.cr_error = 0.
         self.cr_error_floor = 0
@@ -617,6 +649,25 @@ class Fluids:
                     unresolved_J=self.unresolved,radiation_J=self.radiation,
                     capture_binding_J=self.binding,free_bound_J=self.continuum)
 
+    def record_retries(self,idx,retries,causes):
+        # A leaf never crosses a base cell. Retain the original location across remeshing.
+        self.cr_causes += causes.sum(1).astype(np.int64)
+        self.cr_retries += int(retries.sum())
+        if self.cr_map is not None:
+            rows = self.p.grid.parent[idx]
+            np.add.at(self.cr_map,rows,np.column_stack((retries,causes.T)).astype(np.int64))
+
+    def retry_map(self):
+        if self.cr_map is None:
+            return None
+        grid = self.p.grid
+        if not np.array_equal(self.cr_map.sum(0),np.r_[self.cr_retries,self.cr_causes]):
+            raise ArithmeticError('Карта дробления CR расходится со счётчиками.')
+        return dict(shape_zyx=list(map(int,grid.shape)),spacing_m=list(map(float,grid.spacing)),
+                    columns=['retries','reservoir','population','energy']+
+                            ['gas_'+str(j+1) for j in range(len(self.q))],
+                    counts=self.cr_map[:,:4+len(self.q)].tolist())
+
     def summary(self):
         g = self.p.grid
         components = []
@@ -628,7 +679,8 @@ class Fluids:
                 fields=np.column_stack((n,v,p/(n*k),p)).tolist()))
         causes = dict(reservoir=int(self.cr_causes[0]),population=int(self.cr_causes[1]),
                       energy=int(self.cr_causes[2]),gas_energy=self.cr_causes[3:3+len(self.q)].tolist())
-        return dict(self.budget(),cr_retry_causes=causes,cr_retries=self.cr_retries,cr_min_fraction=self.cr_min,
+        return dict(self.budget(),cr_retry_map=self.retry_map(),transition_intervals=transition_intervals(self.p.s),
+                    cr_retry_causes=causes,cr_retries=self.cr_retries,cr_min_fraction=self.cr_min,
                     cr_error_floor=self.cr_error_floor,cr_error=self.cr_error,cr_drift_J=self.cr_work,
                     cr_population_syncs=self.cr_syncs,cr_amr_transfers=self.cr_amr,cr_amr_reuse=self.cr_reuse,
                     cr_energy_usage=self.cr_energy_usage if self.p.s.get("gas_energy_tols") else None,cr_energy_error=self.cr_energy_error,cr_energy_floor=self.cr_energy_floor,cr_mid_trials=self.cr_mid,cr_queued=self.cr_queued,cr_floor=self.cr_floor,cr_substeps=self.cr_steps,cr_gpu_systems=self.cr_gpu,

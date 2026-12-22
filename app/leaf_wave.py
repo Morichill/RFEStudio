@@ -303,6 +303,7 @@ class LeafWave:
                     removed_J=self.removed,error=error,wave_loss_J=self.wave_loss,steps=self.steps,
                     pair_events=p.stats.tolist() if p else [0]*8,charge_states=p.histogram if p else [0]*4,
                     pic_target_J=self.target_J,pic_unused_J=self.unused_J,
+                    dcs_experiment=getattr(p,"dcs_experiment",None),
                     dcs_report=getattr(p,"dcs_report",[]),pic_count=p.count if p else 0,ion_count=p.ion_count if p else 0,
                     ion_J=p.ki if p else 0.,events=p.events.tolist() if p else [0]*5,
                     gauss_before=p.before if p else 0.,gauss_after=p.after if p else 0.,

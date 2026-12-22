@@ -6,7 +6,7 @@ import neutral_gas
 import dcs
 
 
-def ion_products(incoming,target,mass,threshold,direction,opal,draw):
+def ion_products(incoming,target,mass,threshold,direction,opal,draw,second=None):
     """Three products in the lab. M is shared by neutral and ion in this model."""
     ratio = m_e/(mass+2*m_e)
     offset = incoming-2*target
@@ -20,10 +20,13 @@ def ion_products(incoming,target,mass,threshold,direction,opal,draw):
     if opal:
         sec = opal*np.tan(draw*np.arctan(sec/opal))
     a,b = np.sqrt(2*(excess-sec)/m_e),np.sqrt(2*sec/m_e)
-    scale = np.sqrt(excess/(excess+.5*m_e*(m_e/mass)*(a-b)**2))
-    axis = direction*scale[:,None]
-    return (center+a[:,None]*axis,center-b[:,None]*axis,
-            center-((m_e/mass)*(a-b))[:,None]*axis,sec*scale**2)
+    if second is None:
+        second = -direction
+    one,two = a[:,None]*direction,b[:,None]*second
+    pair = one+two
+    scale = np.sqrt(excess/(excess+.5*m_e*(m_e/mass)*(pair*pair).sum(1)))
+    return (center+one*scale[:,None],center+two*scale[:,None],
+            center-((m_e/mass)*scale)[:,None]*pair,sec*scale**2)
 
 
 def recoil_velocity(incoming,rotated,energy,loss,mass):
@@ -89,6 +92,7 @@ class Kinetic:
         self.xs,self.targets = neutral_gas.parameters(s)
         self.dcs = dcs.pack(s)
         self.dcs_report = dcs.audit(s)
+        self.dcs_experiment = dcs.experimental_convergence() if s.get('gas_dcs_experiment') else None
         self.line = s.get('cr_transition',0)
         self.gap = self.ratio_cr = 0.
         self.local = s.get('local_pairs',False) or s.get('z_max',1)>1
@@ -262,8 +266,10 @@ class Kinetic:
             self.ledger[2] += a[ids,15]@loss[birth]
             if ion_recoil:
                 target_v = drift[birth] if atoms else np.zeros((len(ids),3))
+                corr = self.s.get('gas_ion_cos',-1.)
+                partner = None if corr==-1. else angular(direction[birth],2*u(60)[birth]-1,2*np.pi*u(61)[birth],corr)
                 primary,secondary,ion_v,sec = ion_products(previous[birth],target_v,self.masses[kind[birth]],
-                                                          loss[birth],direction[birth],self.opal,u(6)[birth])
+                                                          loss[birth],direction[birth],self.opal,u(6)[birth],partner)
             self.ledger[6] += a[ids,15]@sec
             v = direction[birth]*np.sqrt(2*sec[:,None]/m_e)
             a[ids,3:6] = direction[birth]*np.sqrt(2*(available-sec)[:,None]/m_e)

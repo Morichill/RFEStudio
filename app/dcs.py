@@ -22,6 +22,30 @@ def moments(mu,y,exact=False):
     return np.array([area.sum(),mt])
 
 
+def experimental_convergence():
+    """NF3 measured interval only. Common holdouts for both coarsened meshes."""
+    from pathlib import Path
+    raw = np.loadtxt(Path(__file__).with_name('nf3-elastic.csv'),delimiter=',')
+    angle = raw[:,0]
+    x = np.cos(np.deg2rad(angle))
+    check = np.arange(1,len(x)-1,2)
+    rows = []
+    for E,y in zip((10,20,50,100),raw[:,1:].T*1.e-20):
+        integrals = []
+        errors = []
+        for stride in (4,2,1):
+            use = np.unique(np.r_[np.arange(0,len(x),stride),len(x)-1])[::-1]
+            integrals.append(moments(x[use],y[use],True))
+            if stride>1:
+                prediction = np.interp(x[check],x[use],y[use])
+                errors.append(float(np.sqrt(np.mean(((prediction-y[check])/y[check])**2))))
+        delta = np.abs(np.asarray(integrals[:2])/integrals[2]-1.)
+        rows.append(dict(energy_eV=E,partial_m2=np.asarray(integrals).tolist(),
+                         relative_to_fine=delta.tolist(),held_out_rms=errors))
+    return dict(target='NF3',doi='10.1088/0953-4075/29/22/022',table_doi='10.1063/1.5000687',
+                range_deg=[20,130],held_out_deg=angle[check].tolist(),dcs_uncertainty=.15,rows=rows)
+
+
 def angular_check(mu,y,exact=False):
     fine = moments(mu,y,exact)
     if len(mu)<3:

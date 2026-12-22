@@ -23,7 +23,81 @@ def mixed_mesh():
     return old,np.array(new),ids
 
 
+def split_sibling():
+    box,new,ids = mixed_mesh()
+    # Split the y sibling of the x=8 parent, keeping its full volume.
+    parts = [[8+x,2+y,z,1] for x,y,z in np.ndindex(2,2,2)]
+    old = np.vstack((np.delete(box,4,0),parts))
+    current = np.vstack((new[~np.all(new==box[4],axis=1)],parts))
+    for j,(x,y,z,w) in enumerate(old):
+        ids[z:z+w,y:y+w,x:x+w] = j
+    return old,current,ids
+
+
 class Control(unittest.TestCase):
+    def test_virtual_sibling(self):
+        from multifluid import prolong
+        box,new,ids = split_sibling()
+        xyz = box[:,:3]+.5*box[:,3:]
+        f = .1+xyz@np.array([.02,.04,.05])+.04*np.maximum(xyz[:,0]-10,0.)
+        src = np.column_stack((1-f,f))
+        src[-8:] *= np.arange(1,9)[:,None]
+        dst = src[ids[tuple(new[:,2::-1].T)]].copy()
+        prolong(box,ids,new,src,dst)
+        fine = (new[:,3]==1)&(new[:,1]<2)
+        np.testing.assert_allclose(dst[fine,1],f[2]+.02*(new[fine,0]-8.5))
+        np.testing.assert_allclose((new[:,3]**3)@dst,(box[:,3]**3)@src)
+
+    def test_transition_intervals(self):
+        from multifluid import transition_intervals
+        from scipy.constants import h,c,e
+        s = settings(gas_level_errors=[[1,0,.01],[1,8000,.03]],gas_level_uncertainty=.02)
+        a,b,d,_ = transition_intervals(s)
+        self.assertAlmostEqual(a['error_bound_eV']/(100*h*c/e),.04)
+        self.assertAlmostEqual(b['error_bound_eV']/(100*h*c/e),.03)
+        self.assertAlmostEqual(d['error_bound_eV']/(100*h*c/e),.04)
+        self.assertTrue(transition_intervals(settings(gas_level_uncertainty=4000))[0]['unresolved'])
+
+    def test_retry_map(self):
+        p,_ = ensemble([[2.e6,0,0],[-1.e6,0,0]],[1.,1.])
+        p.s.update(gas_cr_energy_tol=1.e-15,gas_eedf_cr=True,gas_cr_components=True,gas_cr_map=True)
+        f = p.fluids
+        f.restart()
+        f.progress = None
+        extra = {}
+        mom,_ = sample(p,(),extra)
+        advance(f,mom,extra,1.e-12)
+        counts = np.asarray(f.retry_map()['counts'])
+        self.assertEqual(counts[:,0].sum(),f.cr_retries)
+        self.assertEqual((counts[:,0]>0).sum(),1)
+        np.testing.assert_array_equal(counts[:,1:].sum(0),f.cr_causes[:counts.shape[1]-1])
+        f.restart()
+        self.assertFalse(f.cr_map.any())
+
+    def test_correlated_electrons(self):
+        from kinetic_pic import ion_products
+        from scipy.constants import atomic_mass,e
+        n = 4096
+        primary = np.tile([0.,0.,1.],(n,1))
+        z = 2*(np.arange(n)+.5)/n-1
+        direction = angular(primary,z,np.arange(n)*2.399963,-.6)
+        np.testing.assert_allclose(np.linalg.norm(direction,axis=1),1.)
+        self.assertAlmostEqual(direction[:,2].mean(),-.6,places=6)
+        incoming,target = 4.e6*primary,np.tile([200.,-50.,300.],(n,1))
+        M = np.full(n,4*atomic_mass)
+        a,b,v,_ = ion_products(incoming,target,M,12*e,primary,2*e,(z+1)/2,direction)
+        K = lambda x,m:.5*m*np.sum(x*x,axis=1)
+        np.testing.assert_allclose(K(a,m_e)+K(b,m_e)+K(v,M)+12*e,K(incoming,m_e)+K(target,M),rtol=2.e-14,atol=0.)
+        np.testing.assert_allclose(m_e*(a+b)+M[:,None]*v,m_e*incoming+M[:,None]*target,rtol=1.e-13,atol=1.e-38)
+
+    def test_nf3_measured_range(self):
+        from dcs import experimental_convergence
+        table = experimental_convergence()
+        self.assertEqual(table['held_out_deg'],[30,50,70,90,110])
+        for row in table['rows']:
+            self.assertLess(row['held_out_rms'][1],row['held_out_rms'][0])
+            self.assertTrue(np.all(np.array(row['partial_m2'])>0))
+
     def test_transverse_projection(self):
         from multifluid import prolong
         box,new,ids = mixed_mesh()

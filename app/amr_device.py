@@ -447,13 +447,21 @@ __kernel void amr_levels(__global const double *old,__global const double *previ
                                 int point=parent[d]^w;
                                 if(point>=size[d]){valid=0;break;}
                                 int sign=point>parent[d]?1:-1;
-                                int neighbor=(int)old[center+sign*w*stride[d]];
-                                if(previous[5*neighbor+3]!=w){valid=0;break;}
-                                int pos=neighbor*levels+l;
-                                den=0.;
-                                for(int j=0;j<n;j++)den+=src[pos+j];
-                                if(den<=0.){valid=0;break;}
-                                value-=dx[d]*sign*(src[pos+k]*(total/den)-src[base+k]);
+                                int origin=center+sign*w*stride[d],neighbor=(int)old[origin];
+                                if(previous[5*neighbor+3]>w){valid=0;break;}
+                                // One read on conforming stencils. Integrate the virtual sibling otherwise.
+                                int span=previous[5*neighbor+3]==w?1:w;
+                                double sibling=0.;
+                                for(int iz=0;iz<span;iz++)for(int iy=0;iy<span;iy++)
+                                    for(int ix=0;ix<span;ix++){
+                                        int cell=(int)old[origin+ix+nx*(iy+ny*iz)];
+                                        int pos=cell*levels+l;
+                                        den=0.;
+                                        for(int j=0;j<n;j++)den+=src[pos+j];
+                                        if(den<=0.){valid=0;continue;}
+                                        sibling+=src[pos+k]*(total/den);
+                                    }
+                                value-=dx[d]*sign*(sibling/(span*span*span)-src[base+k]);
                             }
                             diff[r]=valid?value/fabs(dx[h]):NAN;
                         }

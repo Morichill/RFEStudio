@@ -341,7 +341,7 @@ inline double3 sample_atom(__global const double *cfg,__global const double *poo
 }
 __kernel void pic_push(__global double *D,__global double *A,__global const double *G,
     __global const double *field,__global double *cfg,int n,uint tick,uint seed,double dt,
-    __global const double *xs,__global double *stats,__global double *flux,__global double *bath,int moving,double phase_g,int dcs_off,int finite_mass,int ion_recoil){
+    __global const double *xs,__global double *stats,__global double *flux,__global double *bath,int moving,double phase_g,int dcs_off,int finite_mass,int ion_recoil,double corr){
     int ng=max(1,(int)cfg[56]);
     int id=get_global_id(0);
     __global double *root=D+16*id;
@@ -471,12 +471,21 @@ __kernel void pic_push(__global double *D,__global double *A,__global const doub
                             if(ion_recoil){
                                 double3 center=offset*(ME/(M+2.*ME));
                                 double a1=sqrt(2*(available-sec)/ME),a2=sqrt(2*sec/ME);
-                                double delta=a1-a2;
-                                double scale=sqrt(available/(available+.5*ME*(ME/M)*delta*delta));
-                                double3 axis=scale*dir;
-                                vstore3(center+a1*axis,1,p);
-                                v=a2*axis-center;
-                                ion_v=drift+center-(ME/M)*delta*axis;
+                                double3 other=-dir;
+                                if(corr!=-1.){
+                                    double z2=2.*luck(ix,tick,60,seed)-1.,az=2.*PI*luck(ix,tick,61,seed);
+                                    double t=(1.-corr*corr)/(1.+corr*z2);
+                                    double cosine=corr==0.?z2:clamp((1.+corr*corr-t*t)/(2.*corr),-1.,1.);
+                                    double3 axis=normalize(dir);
+                                    double3 ref=fabs(axis.z)>.9?(double3)(1,0,0):(double3)(0,0,1);
+                                    double3 tangent=normalize(cross(axis,ref));
+                                    other=cosine*axis+sqrt(1.-cosine*cosine)*(cos(az)*tangent+sin(az)*cross(axis,tangent));
+                                }
+                                double3 pair=a1*dir+a2*other;
+                                double scale=sqrt(available/(available+.5*ME*(ME/M)*dot(pair,pair)));
+                                vstore3(center+(a1*scale)*dir,1,p);
+                                v=-(a2*scale)*other-center;
+                                ion_v=drift+center-(ME/M)*scale*pair;
                                 sec*=scale*scale;
                             }else{
                                 v=dir*sqrt(2*sec/ME);
@@ -962,7 +971,7 @@ def advance(wave,card,cloud,h,groups,external):
             launch(card,'pic_group',len(p.data),D,H,G)
             launch(card,'pic_pairs_step',g.n,D,H,G,L,xs,A,X,U(p.tick),U(p.seed),d(h),fd,I(nt),bath)
         launch(card,'pic_push',p.n,D,A,G,a,L,I(p.n),U(p.tick),U(p.seed),d(h),xs,X,F,bath,I(p.moving),d(p.s.get('gas_scatter_g',0.)),
-               I(len(p.xs)-7*len(p.edges)-p.dcs.size if p.dcs.size else -1),I(bool(p.s.get('gas_finite_mass'))),I(bool(p.s.get('gas_ion_recoil'))))
+               I(len(p.xs)-7*len(p.edges)-p.dcs.size if p.dcs.size else -1),I(bool(p.s.get('gas_finite_mass'))),I(bool(p.s.get('gas_ion_recoil'))),d(p.s.get('gas_ion_cos',-1.)))
         launch(card,'pic_bin',len(p.data),D,A,G,I(0),L,X)
         if fv:
             launch(card,'pic_reconstruct',g.n,G,normal,a,F,A,I(1),stride,I(0))

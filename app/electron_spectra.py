@@ -41,7 +41,7 @@ def validate(s):
         raise ValueError('Для отдачи по скоростям реакций включите раздельную отдачу.')
     tol = s.get('gas_cr_tol',0.)
     etol = s.get('gas_cr_energy_tol',0.)
-    for flag in ('gas_cr_components','gas_amr_linear'):
+    for flag in ('gas_cr_components','gas_amr_linear','gas_cr_map'):
         if type(s.get(flag,False))!=bool or s.get(flag) and not s.get('gas_eedf_cr'):
             raise ValueError('Для компонентного контроля и линейного переноса включите связь ФРЭЭ с CR.')
     if s.get('gas_cr_components') and not etol:

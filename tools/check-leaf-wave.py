@@ -90,7 +90,7 @@ def coupled(adapter,kinetic=False,closure=False):
     if kinetic==6:
         cfg['series']['neutral_gases'][1][3] = 3.
         cfg['series'].update(gas_auto=True,gas_memory_ns=.1,gas_local=True,
-            gas_ion_recoil=True,gas_dcs_exact=True,gas_finite_mass=True,gas_energy_tols=[.0008,.0012] if closure else [],
+            gas_ion_cos=-.6,gas_cr_map=closure,gas_ion_recoil=True,gas_dcs_exact=True,gas_finite_mass=True,gas_energy_tols=[.0008,.0012] if closure else [],
             gas_cr_components=closure,gas_amr_linear=closure,gas_dcs_refine=True,
             gas_cr_energy_tol=.001 if closure else 0.,gas_cr_rate_recoil=closure,gas_cr_tolerances=[[1,8000,.0007]] if closure else [],
             gas_cr_mid=closure,gas_cr_species=closure,gas_cr_levels=closure,
@@ -157,6 +157,10 @@ def coupled(adapter,kinetic=False,closure=False):
             if closure:
                 print('CR systems, retries, floor, limited',b['cr_gpu_systems'],b['cr_retries'],b['cr_floor'],b['cr_limited'])
                 np.testing.assert_allclose(a['cr_energy_usage'],b['cr_energy_usage'],rtol=1.e-6)
+                assert a['cr_retry_map']==b['cr_retry_map']
+                counts = np.asarray(b['cr_retry_map']['counts'])
+                print('CR map',counts.shape,int(counts[:,0].sum()),int(counts[:,0].max()),np.count_nonzero(counts[:,0]))
+                assert counts[:,0].sum()==b['cr_retries']
                 print('Retry causes',b['cr_retry_causes'])
                 assert a['cr_retry_causes']==b['cr_retry_causes']
                 print('Energy tolerance usage',b['cr_energy_usage'])
@@ -376,8 +380,8 @@ def level_convergence():
 def check_prolongation(card):
     from types import SimpleNamespace
     from amr_device import DeviceMap,P
-    from tests.test_cr_control import mixed_mesh
-    old,new,ids = mixed_mesh()
+    from tests.test_cr_control import split_sibling
+    old,new,ids = split_sibling()
     for name,box in [('amr_prev',old),('amr_cells',new)]:
         card.upload(card.static[name],np.column_stack((box,np.zeros(len(box)))),name)
     card.upload(card.static['amr_ids'],ids.astype(float),'amr_ids')
@@ -393,11 +397,11 @@ def check_prolongation(card):
     np.testing.assert_allclose(result[:,2:],2*result[:,:2])
     np.testing.assert_allclose(result[:,:2].sum(1),1.)
     xyz = old[:,:3]+.5*old[:,3:]
-    q[:,6] = .1+xyz@np.array([.02,.04,.05])+.04*np.maximum(xyz[:,0]-9,0.)
+    q[:,6] = .1+xyz@np.array([.02,.04,.05])+.04*np.maximum(xyz[:,0]-10,0.)
     q[:,5] = 1.-q[:,6]
     state.q,state.amr_ready = [q,q*2],None
     result = mesh.levels(state,old[:,3]**3)
-    fine = new[:,3]==1
+    fine = (new[:,3]==1)&(new[:,1]<2)
     np.testing.assert_allclose(result[fine,1],q[2,6]+.02*(new[fine,0]-8.5))
     print('GPU linear AMR across coarse/fine faces, two gases OK')
 
@@ -405,8 +409,8 @@ def check_prolongation(card):
 def benchmark(adapter):
     from particle_gpu import GPU
     card = GPU(adapter,125,extended=True,spatial=True,angular=True,pic=dict(pic_pairs=128,pic_xs=56,kinetic_stats=120,cr_queue=44,electron_fields=120,
-        cr_inputs=144,cr_matrix=144,cr_rhs=264,cr_population=768,cr_weights=16,cr_compact=144,
-        cr_amr=768,amr_prev=400,amr_cells=960,amr_ids=1536))
+        cr_inputs=144,cr_matrix=144,cr_rhs=264,cr_population=1024,cr_weights=16,cr_compact=144,
+        cr_amr=1024,amr_prev=680,amr_cells=1280,amr_ids=1536))
     try:
         check_prolongation(card)
         check_controller(card)

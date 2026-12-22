@@ -15,6 +15,12 @@ def validate(s,cfg):
         raise ValueError('Проверьте формат таблиц нейтралов.')
     from electron_spectra import validate as validate_electrons
     validate_electrons(s)
+    if type(s.get('gas_dcs_experiment',False))!=bool or s.get('gas_dcs_experiment') and not s.get('mcc'):
+        raise ValueError('Для контрольной таблицы NF₃ включите MCC.')
+    corr = s.get('gas_ion_cos',-1.)
+    if type(corr) not in (int,float) or corr!=-1 and (not s.get('gas_ion_recoil') or
+            not (corr==0 or 1.e-6<=abs(corr)<=.99)):
+        raise ValueError('Для корреляции включите отдачу при ионизации. Допустимы −1, 0 или 0,000001 ≤ |g| ≤ 0,99.')
     if type(s.get('gas_ion_recoil',False))!=bool or s.get('gas_ion_recoil') and not s.get('gas_finite_mass'):
         raise ValueError('Для отдачи при ионизации включите конечную массу атома.')
     if type(s.get('gas_finite_mass',False))!=bool or s.get('gas_finite_mass') and not (s.get('gas_feedback') and s.get('mcc')):
