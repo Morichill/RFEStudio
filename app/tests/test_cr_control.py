@@ -77,6 +77,35 @@ class Control(unittest.TestCase):
         with self.assertRaises(ValueError):
             correlation_table(dict(gas_ion_recoil=True,gas_corr_table=table[::-1]))
 
+    def test_correlation_by_gas(self):
+        from neutral_gas import correlation_tables,pack_correlations,ion_correlation
+        s = dict(neutral_gases=[[],[],[]],gas_ion_recoil=True,
+                 gas_corr_table=[[5,-.4],[15,.4]],
+                 gas_corr_gases=[[1,5,0],[2,5,-.9],[1,15,.8],[2,15,-.5]])
+        tables = correlation_tables(s)
+        np.testing.assert_allclose(ion_correlation(tables,np.array([0,2,1,1]),np.array([10,10,10,20]),-1),
+                                   [.4,0.,-.7,-.5])
+        np.testing.assert_array_equal(pack_correlations(tables)[:4],[0,2,4,6])
+        with self.assertRaises(ValueError):
+            correlation_tables(dict(s,gas_corr_gases=[[4,5,0],[4,15,.8]]))
+
+    def test_spectral_covariance(self):
+        from multifluid import propagated_covariance
+        from line_transfer import UNIT
+        from redistribution import Spectrum
+        s = dict(gas_lines=[[1,0,8000]],gas_widths=[3.],gas_gamma=[.1],gas_cov_spectrum=True)
+        s['gas_cov_matrix'] = dict(levels=[[1,0],[1,8000]],matrix=[[9,3],[3,4]])
+        spec = Spectrum(s,[(0,0,1,8000*UNIT)],covariance=propagated_covariance(s))
+        np.testing.assert_allclose(spec.centroid_sigma,[np.sqrt(7.)])
+        np.testing.assert_allclose(spec.widths,[[4.,.1]])
+        np.testing.assert_allclose(spec.bands[:,1].sum(),1.)
+        from scipy.special import voigt_profile
+        np.testing.assert_allclose(spec.opacity_scale(None)/voigt_profile(0.,4.,.1),
+                                   1./voigt_profile(0.,3.,.1))
+        s['gas_cov_matrix']['matrix'] = [[9,9],[9,9]]
+        spec = Spectrum(s,[(0,0,1,8000*UNIT)],covariance=propagated_covariance(s))
+        np.testing.assert_allclose(spec.widths,[[3.,.1]])
+
     def test_energy_dependent_angles(self):
         rng = np.random.default_rng(42)
         g = np.repeat([-.8,0.,.6],20000)

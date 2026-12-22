@@ -32,8 +32,9 @@ def shape(x,ratio,mix):
 def constants(spec,settings,masses):
     n = len(spec.centres)
     extra = settings.get('gas_widths') or [0.]*n
+    centroid = settings.get('_centroid_sigma_cm',np.zeros(n))
     broad = settings.get('gas_broadening') or [[0.,0.]]*n
-    return np.array([[j,extra[i]**2,(x/c)**2*k/masses[j],spec.widths[i][1],
+    return np.array([[j,extra[i]**2+centroid[i]**2,(x/c)**2*k/masses[j],spec.widths[i][1],
                       broad[i][0]/(2*np.pi*100*c),broad[i][1]/1.e22,spec.scale[i]]
                      for i,(j,x) in enumerate(zip(spec.species,spec.centres))],float)
 
@@ -59,7 +60,7 @@ def gas_fields(f):
     return np.column_stack(result)
 
 
-def evaluate(spec,fields,device_extreme=None):
+def components(spec,fields,device_extreme=None):
     j,base,thermal,natural,impact,stark,scale = spec.params.T
     col = 1+2*j.astype(int)
     sigma = np.sqrt(base+thermal*fields[:,col])
@@ -68,6 +69,11 @@ def evaluate(spec,fields,device_extreme=None):
     if device_extreme is not None:
         electric = device_extreme[None,:]
     gamma = natural+coll+electric
+    return sigma,gamma,coll,electric,scale
+
+
+def evaluate(spec,fields,device_extreme=None):
+    sigma,gamma,coll,electric,scale = components(spec,fields,device_extreme)
     bounds = np.column_stack((sigma.min(0),sigma.max(0),gamma.min(0),gamma.max(0),
                               coll.max(0),electric.max(0)))
     return scale/np.hypot(sigma,gamma),gamma/(sigma+gamma),bounds

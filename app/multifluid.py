@@ -391,7 +391,7 @@ class Fluids:
         self.spectrum = None
         if p.s.get('gas_widths') or p.s.get('gas_auto'):
             from redistribution import Spectrum
-            self.spectrum = Spectrum(p.s,self.edges,p.masses)
+            self.spectrum = Spectrum(p.s,self.edges,p.masses,self.line_covariance)
             start = np.cumsum([len(self.q)+1]+[q.shape[1] for q in self.q])
             self.spectrum.offsets = np.array([start[j] for j in self.spectrum.species],float)
         self.restart()

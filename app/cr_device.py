@@ -292,6 +292,8 @@ def reserve(s,leaves,pairs,levels):
     buffers = dict(cr_inputs=8*n*(levels+4),cr_matrix=8*n*levels*(levels+1),cr_rhs=8*n*(3*levels+2*lines+3))
     buffers.update(cr_population=8*leaves*levels,cr_amr=8*leaves*levels,cr_weights=8*levels,
                    cr_compact=8*n*(2*lines+4))
+    if s.get('gas_amr_wls'):
+        buffers['cr_wls'] = 24*leaves*levels
     if s.get('gas_cr_species'):
         buffers['cr_activity'] = 8*leaves*len(s['neutral_gases'])
     buffers['cr_queue'] = 4*(2+3*leaves+(pairs if s.get('gas_cr_mid') else 0))

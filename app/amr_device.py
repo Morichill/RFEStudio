@@ -9,7 +9,7 @@ from particle_gpu import P,I
 from kinetic_gpu import launch
 
 NAMES = ('amr_expand','amr_neighbours','amr_input','amr_lift','amr_relax','amr_defect','amr_fluid','amr_species','amr_divergence','amr_summary','amr_snapshot','amr_rays','amr_absorb','amr_small_sort','amr_graph','amr_metric','amr_clear','amr_norm','amr_wave','amr_score','amr_sort','amr_mark','amr_offsets',
-         'amr_paint','amr_links','amr_levels','amr_move')
+         'amr_paint','amr_links','amr_wls','amr_levels','amr_move')
 KERNELS = r"""
 __kernel void amr_expand(__global const double *input,__global double *out,
         __global const int *active,double nx,double ny,double factor,double stride){
@@ -390,9 +390,74 @@ __kernel void amr_small_sort(__global double2 *v,int n){
 
 // Conservative transfer of per-volume level densities. An octree leaf
 // either lies within one old cell or is tiled by finer old cells.
+// Only parents that were refined need a slope. One owner per gas writes
+// all limited level gradients before the gather kernel runs.
+__kernel void amr_wls(__global const double *old,__global const double *next,
+        __global const double *previous,__global const double *box,
+        __global const double *src,__global double *gradient,
+        int nx,int ny,int nz,int levels,int n0,int n1,int n2,int n3){
+    int t=get_global_id(0),i=t/levels,l=t%levels;
+    int n=l==0?n0:l==n0?n1:l==n0+n1?n2:l==n0+n1+n2?n3:0;
+    if(!n)return;
+    int4 parent=convert_int4(vload4(0,previous+5*i));
+    int3 size=(int3)(nx,ny,nz),stride=(int3)(1,nx,nx*ny);
+    int center=(parent.z*ny+parent.y)*nx+parent.x;
+    int w=parent.w,base=t;
+    if(box[5*(int)next[center]+3]>=w)return;
+    double total=0.;
+    for(int k=0;k<n;k++)total+=src[base+k];
+    double3 row0=0.,row1=0.,row2=0.,inv0=0.,inv1=0.,inv2=0.,ground=0.;
+    double alpha=1.;
+    for(int start=1;start<n;start+=8){
+        double3 rhs[8];
+        int count=min(8,n-start);
+        for(int k=0;k<count;k++)rhs[k]=0.;
+        for(int h=0;h<3;h++)for(int r=0;r<2;r++){
+            int pos=parent[h]+(r?w:-1);
+            if(pos<0||pos>=size[h])continue;
+            int origin=center+(r?w:-1)*stride[h];
+            int candidate=(int)old[origin];
+            int span=previous[5*candidate+3]>=w?1:w;
+            double area=span==1?w*w:1.;
+            for(int u=0;u<span;u++)for(int v=0;v<span;v++){
+                int id=(int)old[origin+u*stride[(h+1)%3]+v*stride[(h+2)%3]];
+                int4 neighbor=convert_int4(vload4(0,previous+5*id));
+                int offset=id*levels+l;
+                double den=0.;
+                for(int k=0;k<n;k++)den+=src[offset+k];
+                if(den<=0.)continue;
+                double3 dx=(convert_double3(neighbor.xyz-parent.xyz)+.5*(neighbor.w-w))/w;
+                double3 weight=dx*(area/dot(dx,dx));
+                if(start==1){
+                    row0+=dx.x*weight;row1+=dx.y*weight;row2+=dx.z*weight;
+                }
+                double factor=total/den;
+                for(int k=0;k<count;k++)
+                    rhs[k]+=(src[offset+start+k]*factor-src[base+start+k])*weight;
+            }
+        }
+        if(start==1){
+            double3 col0=cross(row1,row2),col1=cross(row2,row0),col2=cross(row0,row1);
+            double det=dot(row0,col0);
+            if(det>1.e-12){inv0=col0/det;inv1=col1/det;inv2=col2/det;}
+        }
+        for(int k=0;k<count;k++){
+            double3 slope=rhs[k].x*inv0+rhs[k].y*inv1+rhs[k].z*inv2;
+            double bound=.5*(fabs(slope.x)+fabs(slope.y)+fabs(slope.z));
+            if(bound>0.)alpha=fmin(alpha,src[base+start+k]/bound);
+            ground-=slope;
+            vstore3(slope,base+start+k,gradient);
+        }
+    }
+    double bound=.5*(fabs(ground.x)+fabs(ground.y)+fabs(ground.z));
+    if(bound>0.)alpha=fmin(alpha,src[base]/bound);
+    vstore3(alpha*ground,base,gradient);
+    for(int k=1;k<n;k++)vstore3(alpha*vload3(base+k,gradient),base+k,gradient);
+}
+
 __kernel void amr_levels(__global const double *old,__global const double *previous,
         __global const double *box,__global const double *src,__global double *dst,
-        int nx,int ny,int nz,int levels,int n0,int n1,int n2,int n3){
+        __global const double *gradient,int nx,int ny,int nz,int levels,int n0,int n1,int n2,int n3){
     int t=get_global_id(0),i=t/levels,l=t%levels;
     int4 b=convert_int4(vload4(0,box+5*i));
     int first=(int)old[(b.z*ny+b.y)*nx+b.x];
@@ -400,6 +465,11 @@ __kernel void amr_levels(__global const double *old,__global const double *previ
         int4 parent=convert_int4(vload4(0,previous+5*first));
         int weighted=n0<0; n0=abs(n0);
         if(!n0 || parent.w==b.w){dst[t]=src[first*levels+l];return;}
+        if(weighted){
+            double3 shift=(convert_double3(b.xyz-parent.xyz)+.5*(b.w-parent.w))/parent.w;
+            dst[t]=src[first*levels+l]+dot(vload3(first*levels+l,gradient),shift);
+            return;
+        }
         // One owner per species writes all of its levels, including the ground state.
         int n=l==0?n0:l==n0?n1:l==n0+n1?n2:l==n0+n1+n2?n3:0;
         if(!n)return;
@@ -408,59 +478,6 @@ __kernel void amr_levels(__global const double *old,__global const double *previ
         for(int k=0;k<n;k++)total+=src[base+k];
         int3 size=(int3)(nx,ny,nz),stride=(int3)(1,nx,nx*ny);
         int center=(parent.z*ny+parent.y)*nx+parent.x;
-        if(weighted){
-            // Batch eight right-hand sides. The normal matrix belongs to the
-            // occupied stencil of this species, and is factored only once.
-            double3 shift=(convert_double3(b.xyz-parent.xyz)+.5*(b.w-w))/w;
-            double3 row0=0.,row1=0.,row2=0.,inv0=0.,inv1=0.,inv2=0.,ground=0.;
-            double alpha=1.;
-            for(int start=1;start<n;start+=8){
-                double3 rhs[8];
-                int count=min(8,n-start);
-                for(int k=0;k<count;k++)rhs[k]=0.;
-                for(int h=0;h<3;h++)for(int r=0;r<2;r++){
-                    int pos=parent[h]+(r?w:-1);
-                    if(pos<0||pos>=size[h])continue;
-                    int origin=center+(r?w:-1)*stride[h];
-                    int candidate=(int)old[origin];
-                    int span=previous[5*candidate+3]>=w?1:w;
-                    double area=span==1?w*w:1.;
-                    for(int u=0;u<span;u++)for(int v=0;v<span;v++){
-                        int id=(int)old[origin+u*stride[(h+1)%3]+v*stride[(h+2)%3]];
-                        int4 neighbor=convert_int4(vload4(0,previous+5*id));
-                        int offset=id*levels+l;
-                        double den=0.;
-                        for(int k=0;k<n;k++)den+=src[offset+k];
-                        if(den<=0.)continue;
-                        double3 dx=(convert_double3(neighbor.xyz-parent.xyz)+.5*(neighbor.w-w))/w;
-                        double3 weight=dx*(area/dot(dx,dx));
-                        if(start==1){
-                            row0+=dx.x*weight;row1+=dx.y*weight;row2+=dx.z*weight;
-                        }
-                        double factor=total/den;
-                        for(int k=0;k<count;k++)
-                            rhs[k]+=(src[offset+start+k]*factor-src[base+start+k])*weight;
-                    }
-                }
-                if(start==1){
-                    double3 col0=cross(row1,row2),col1=cross(row2,row0),col2=cross(row0,row1);
-                    double det=dot(row0,col0);
-                    if(det>1.e-12){inv0=col0/det;inv1=col1/det;inv2=col2/det;}
-                }
-                for(int k=0;k<count;k++){
-                    double3 slope=rhs[k].x*inv0+rhs[k].y*inv1+rhs[k].z*inv2;
-                    double bound=.5*(fabs(slope.x)+fabs(slope.y)+fabs(slope.z));
-                    if(bound>0.)alpha=fmin(alpha,src[base+start+k]/bound);
-                    ground-=slope;
-                    dst[t+start+k]=dot(slope,shift);
-                }
-            }
-            double bound=.5*(fabs(ground.x)+fabs(ground.y)+fabs(ground.z));
-            if(bound>0.)alpha=fmin(alpha,src[base]/bound);
-            dst[t]=src[base]+alpha*dot(ground,shift);
-            for(int k=1;k<n;k++)dst[t+k]=src[base+k]+alpha*dst[t+k];
-            return;
-        }
         // A nonconforming face is integrated tile by tile only on the fine side.
         int side[6];
         double scale[6];
@@ -648,10 +665,17 @@ class DeviceMap:
         if getattr(f,'amr_ready',None) is not c:
             c.upload(c.static[src],old,'amr_levels')
         counts = [len(ids) for ids in f.indices] if f.p.s.get('gas_amr_linear') else []
+        gradient = P(c.static[dst])
         if counts and f.p.s.get('gas_amr_wls'):
+            if 3*old.nbytes>c.static_sizes['cr_wls']:
+                raise ValueError('Превышен резерв градиентов AMR.')
+            gradient = P(c.static['cr_wls'])
+            launch(c,'amr_wls',old.size,self.old,P(c.static['amr_ids']),P(c.static['amr_prev']),
+                   P(c.static['amr_cells']),P(c.static[src]),gradient,*map(I,g.ids.shape[::-1]),
+                   I(n),*map(I,(counts+[0]*4)[:4]))
             counts[0] *= -1
         launch(c,'amr_levels',new.size,self.old,P(c.static['amr_prev']),P(c.static['amr_cells']),
-               P(c.static[src]),P(c.static[dst]),*map(I,g.ids.shape[::-1]),I(n),*map(I,(counts+[0]*4)[:4]))
+               P(c.static[src]),P(c.static[dst]),gradient,*map(I,g.ids.shape[::-1]),I(n),*map(I,(counts+[0]*4)[:4]))
         c.read(c.static[dst],0,new,'amr_levels')
         if (not np.isfinite(new).all() or (new<0).any() or
                 not np.allclose(volume@old,g.volume@new,rtol=1.e-10,atol=0.)):

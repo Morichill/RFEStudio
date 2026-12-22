@@ -14,6 +14,8 @@ def widths(s,edges,masses):
     L = len(edges)
     sigma = np.array(s.get('gas_widths') or [0.]*L,dtype=float)
     gamma = np.array(s.get('gas_gamma') or [0.]*L,dtype=float)
+    extra = np.asarray(s.get('_centroid_sigma_cm',np.zeros(L)))
+    sigma = np.hypot(sigma,extra)
     if s.get('gas_auto'):
         from scipy.constants import k
         decay = {}
@@ -27,6 +29,8 @@ def widths(s,edges,masses):
             gamma[i] += (decay.get(l,0.)+decay[u])/(4*np.pi*c*100)
             if not 0<4*np.hypot(sigma[i],gamma[i])<gap/UNIT:
                 raise ValueError('Недопустимая температура или ширина спектрального окна.')
+    if extra.any() and any(not 0<4*np.hypot(a,b)<edge[3]/UNIT for a,b,edge in zip(sigma,gamma,edges)):
+        raise ValueError('Ковариация уровней задаёт слишком широкое спектральное окно.')
     return dict(s,gas_widths=sigma.tolist(),gas_gamma=gamma.tolist())
 
 

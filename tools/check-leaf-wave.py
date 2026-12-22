@@ -90,7 +90,7 @@ def coupled(adapter,kinetic=False,closure=False):
     if kinetic==6:
         cfg['series']['neutral_gases'][1][3] = 3.
         cfg['series'].update(gas_auto=True,gas_memory_ns=.1,gas_local=True,
-            gas_corr_table=[[5.,-.8],[20.,-.3],[50.,.25]],gas_leaf_rates=closure,gas_amr_wls=closure,gas_ion_cos=-.6,gas_cr_map=closure,gas_ion_recoil=True,gas_dcs_exact=True,gas_finite_mass=True,gas_energy_tols=[.0008,.0012] if closure else [],
+            gas_corr_gases=[[1,5.,-.8],[1,20.,-.3],[1,50.,.25],[2,5.,.15],[2,50.,.45]],gas_leaf_rates=closure,gas_amr_wls=closure,gas_ion_cos=-.6,gas_cr_map=closure,gas_ion_recoil=True,gas_dcs_exact=True,gas_finite_mass=True,gas_energy_tols=[.0008,.0012] if closure else [],
             gas_cr_components=closure,gas_amr_linear=closure,gas_dcs_refine=True,
             gas_cr_energy_tol=.001 if closure else 0.,gas_cr_rate_recoil=closure,gas_cr_tolerances=[[1,8000,.0007]] if closure else [],
             gas_cr_mid=closure,gas_cr_species=closure,gas_cr_levels=closure,
@@ -385,9 +385,13 @@ def check_prolongation(card):
     old,new,ids = split_sibling()
     for name,box in [('amr_prev',old),('amr_cells',new)]:
         card.upload(card.static[name],np.column_stack((box,np.zeros(len(box)))),name)
-    card.upload(card.static['amr_ids'],ids.astype(float),'amr_ids')
+    card.upload(card.static['amr_next'],ids.astype(float),'amr_next')
+    new_ids = np.empty_like(ids)
+    for i,(x,y,z,w) in enumerate(new):
+        new_ids[z:z+w,y:y+w,x:x+w] = i
+    card.upload(card.static['amr_ids'],new_ids.astype(float),'amr_ids')
     grid = SimpleNamespace(n=len(new),ids=ids,volume=new[:,3]**3)
-    mesh = DeviceMap(grid,card,P(card.static['amr_ids']))
+    mesh = DeviceMap(grid,card,P(card.static['amr_next']))
     q = np.zeros((len(old),7))
     q[:,6] = .1+.04*(old[:,0]+.5*old[:,3])
     q[:,5] = 1.-q[:,6]
@@ -429,7 +433,7 @@ def benchmark(adapter):
     from particle_gpu import GPU
     card = GPU(adapter,125,extended=True,spatial=True,angular=True,pic=dict(pic_pairs=128,pic_xs=56,kinetic_stats=120,cr_queue=44,electron_fields=120,
         cr_inputs=144,cr_matrix=144,cr_rhs=264,cr_population=4096,cr_weights=16,cr_compact=144,
-        cr_amr=4096,amr_prev=680,amr_cells=1280,amr_ids=1536))
+        cr_amr=4096,cr_wls=12288,amr_prev=680,amr_cells=1280,amr_ids=1536,amr_next=1536))
     try:
         check_prolongation(card)
         check_controller(card)

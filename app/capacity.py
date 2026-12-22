@@ -88,6 +88,8 @@ def estimate(kind,d,nbytes=0):
                             leaves = angular_limit(spatial, voxels)
                             series = controls.get('series',{})
                             covariance = series.get('gas_cov_matrix')
+                            if series.get('gas_cov_spectrum') and series.get('gas_local'):
+                                ram += 128*leaves*len(series.get('gas_lines',[]))
                             if covariance:
                                 levels = len(covariance['levels'])
                                 lines = len(series.get('gas_lines',[]))

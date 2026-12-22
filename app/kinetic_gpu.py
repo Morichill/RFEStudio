@@ -341,7 +341,7 @@ inline double3 sample_atom(__global const double *cfg,__global const double *poo
 }
 __kernel void pic_push(__global double *D,__global double *A,__global const double *G,
     __global const double *field,__global double *cfg,int n,uint tick,uint seed,double dt,
-    __global const double *xs,__global double *stats,__global double *flux,__global double *bath,int moving,double phase_g,int dcs_off,int finite_mass,int ion_recoil,double constant_corr,__global const double *corr_table,int corr_n){
+    __global const double *xs,__global double *stats,__global double *flux,__global double *bath,int moving,double phase_g,int dcs_off,int finite_mass,int ion_recoil,double constant_corr,__global const double *corr_table,int corr_header){
     int ng=max(1,(int)cfg[56]);
     int id=get_global_id(0);
     __global double *root=D+16*id;
@@ -473,15 +473,18 @@ __kernel void pic_push(__global double *D,__global double *A,__global const doub
                                 double a1=sqrt(2*(available-sec)/ME),a2=sqrt(2*sec/ME);
                                 double3 other=-dir;
                                 double corr=constant_corr;
-                                if(corr_n){
-                                    int lo=0,hi=corr_n-1;
+                                int lo=corr_header?(int)corr_table[kind]:0;
+                                int end=corr_header?(int)corr_table[kind+1]:0;
+                                if(lo<end){
+                                    int hi=end-1;
+                                    __global const double *curve=corr_table+corr_header;
                                     double energy=en/QE;
                                     while(hi-lo>1){
                                         int m=(lo+hi)/2;
-                                        if(energy<corr_table[2*m])hi=m;else lo=m;
+                                        if(energy<curve[2*m])hi=m;else lo=m;
                                     }
-                                    double a=corr_table[2*lo],b=corr_table[2*hi];
-                                    corr=mix(corr_table[2*lo+1],corr_table[2*hi+1],
+                                    double a=curve[2*lo],b=curve[2*hi];
+                                    corr=mix(curve[2*lo+1],curve[2*hi+1],
                                              clamp((energy-a)/(b-a),0.,1.));
                                 }
                                 if(corr!=-1.){
@@ -922,7 +925,7 @@ def advance(wave,card,cloud,h,groups,external):
         mesh = card.resident('poisson',wave.faces,wave.faces.pack)
     G = geometry(p)
     xs = card.resident('pic_xs',p.xs,lambda:p.xs)
-    table = p.corr_table
+    table = p.corr_pack
     corr_buffer = card.resident('pic_corr',table,lambda:table) if len(table) else xs
     X,H,F = (P(card.static[k]) for k in ('pic_stats','pic_bins','pic_flux'))
     stats = np.zeros((g.n,33))
@@ -985,7 +988,7 @@ def advance(wave,card,cloud,h,groups,external):
             launch(card,'pic_group',len(p.data),D,H,G)
             launch(card,'pic_pairs_step',g.n,D,H,G,L,xs,A,X,U(p.tick),U(p.seed),d(h),fd,I(nt),bath)
         launch(card,'pic_push',p.n,D,A,G,a,L,I(p.n),U(p.tick),U(p.seed),d(h),xs,X,F,bath,I(p.moving),d(p.s.get('gas_scatter_g',0.)),
-               I(len(p.xs)-7*len(p.edges)-p.dcs.size if p.dcs.size else -1),I(bool(p.s.get('gas_finite_mass'))),I(bool(p.s.get('gas_ion_recoil'))),d(p.s.get('gas_ion_cos',-1.)),corr_buffer,I(len(table)))
+               I(len(p.xs)-7*len(p.edges)-p.dcs.size if p.dcs.size else -1),I(bool(p.s.get('gas_finite_mass'))),I(bool(p.s.get('gas_ion_recoil'))),d(p.s.get('gas_ion_cos',-1.)),corr_buffer,I(len(p.corr_tables)+1 if len(table) else 0))
         launch(card,'pic_bin',len(p.data),D,A,G,I(0),L,X)
         if fv:
             launch(card,'pic_reconstruct',g.n,G,normal,a,F,A,I(1),stride,I(0))

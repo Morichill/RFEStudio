@@ -24,6 +24,41 @@ def correlation_table(s):
     return np.ascontiguousarray(table)
 
 
+def correlation_tables(s):
+    """Select a gas-specific table, falling back to the shared curve."""
+    shared = correlation_table(s)
+    gases = len(s.get('neutral_gases',[]))
+    tables = [shared]*max(1,gases)
+    overrides = s.get('gas_corr_gases',[])
+    if not isinstance(overrides,list):
+        raise ValueError('Ожидаются строки с номером газа, энергией и средним косинусом.')
+    groups = {}
+    for gas,energy,cosine in overrides:
+        if type(gas) not in (int,float) or not 1<=gas<=gases or int(gas)!=gas:
+            raise ValueError('Проверьте номер газа в таблице угловой корреляции.')
+        groups.setdefault(int(gas)-1,[]).append([energy,cosine])
+    for gas,rows in groups.items():
+        tables[gas] = correlation_table(dict(gas_corr_table=rows,gas_ion_recoil=s.get('gas_ion_recoil')))
+    return tables
+
+
+def pack_correlations(tables):
+    if not any(len(table) for table in tables):
+        return np.empty(0)
+    # Offsets are measured in pairs from the first row after the header.
+    offsets = np.cumsum([0]+[len(table) for table in tables])
+    return np.concatenate([offsets]+[table.ravel() for table in tables])
+
+
+def ion_correlation(tables,kinds,energy,default):
+    result = np.full(len(kinds),default,dtype=float)
+    for gas,table in enumerate(tables):
+        if len(table):
+            use = kinds==gas
+            result[use] = np.interp(energy[use],table[:,0],table[:,1])
+    return result
+
+
 def validate(s,cfg):
     rows = s.get('neutral_gases',[])
     tables = s.get('neutral_tables',[])
@@ -39,10 +74,14 @@ def validate(s,cfg):
     for flag,dependency in [('gas_amr_wls','gas_amr_linear'),('gas_leaf_rates','gas_eedf_cr')]:
         if type(s.get(flag,False))!=bool or s.get(flag) and not s.get(dependency):
             raise ValueError(f'{flag} требует {dependency}')
-    correlation_table(s)
+    correlation_tables(s)
+    covariance = None
     if s.get('gas_cov_matrix'):
         from multifluid import propagated_covariance
-        propagated_covariance(s)
+        covariance = propagated_covariance(s)
+    if (type(s.get('gas_cov_spectrum',False))!=bool or s.get('gas_cov_spectrum') and
+        (not covariance or not covariance['lines'] or not (s.get('gas_widths') or s.get('gas_auto')))):
+        raise ValueError('Для спектра с ковариацией задайте профиль линии и матрицу для обоих её уровней.')
     seen = set()
     for index,u,v,cov in s.get('gas_line_cov',[]):
         if (not np.isfinite([index,u,v,cov]).all() or index!=int(index) or not 1<=index<=len(s.get('gas_lines',[]))

@@ -104,11 +104,17 @@ __kernel void gas_spectrum(__global const double *ids,__global const double *box
 
 
 class Spectrum:
-    def __init__(self,s,edges,masses=None):
+    def __init__(self,s,edges,masses=None,covariance=None):
         from line_transfer import widths
-        original = s
-        s = widths(s,edges,masses)
+        self.centroid_sigma = np.zeros(len(edges))
+        if s.get('gas_cov_spectrum'):
+            from scipy.constants import e
+            for i,line in enumerate(covariance['lines']):
+                self.centroid_sigma[line-1] = np.sqrt(max(0.,covariance['matrix_eV2'][i][i]))*e/UNIT
+        original = dict(s,_centroid_sigma_cm=self.centroid_sigma)
+        s = widths(original,edges,masses)
         self.widths = np.column_stack((s['gas_widths'],s['gas_gamma'])).tolist()
+        self.laboratory_widths = np.asarray(self.widths)
         self.angle = s.get('gas_angle',0.)
         self.directions = 6 if self.angle else 1
         self.centres = np.array([row[3] for row in edges])/UNIT
@@ -168,7 +174,7 @@ class Spectrum:
                     line_nodes=self.counts.tolist(),line_node_changes=self.line_resizes.tolist(),
                     line_limit_steps=self.line_limited.tolist(),
                     spectrum=np.column_stack((self.bands[:,0],self.escaped))[active].tolist(),
-                    nodes=self.nodes,widths_cm=self.widths,memory_remaps=self.remaps,
+                    nodes=self.nodes,widths_cm=self.widths,centroid_sigma_cm=self.centroid_sigma.tolist(),memory_remaps=self.remaps,
                     node_changes=self.resizes,node_limit_steps=self.limited,
                     isolation=[dict(line=i+1,max_ratio=self.max_ratio[i],violations=int(self.violations[i]))
                                for i in self.isolation],
@@ -178,6 +184,18 @@ class Spectrum:
                     memory_steps=self.memory_steps,local_widths_cm=[] if self.bounds is None else self.bounds.tolist(),
                     directional_escape=self.angular.tolist() if self.doppler or self.local or self.prd else [],
                     coherent_photons=self.coherent.tolist())
+
+    def opacity_scale(self,fields):
+        """Conserve integrated opacity when a Gaussian centroid shift is averaged."""
+        from scipy.special import voigt_profile
+        if self.local:
+            sigma,gamma,*_ = local_lines.components(self,fields)
+        else:
+            sigma,gamma = self.laboratory_widths.T
+        variance = self.centroid_sigma**2
+        base = np.sqrt(np.maximum(0.,sigma*sigma-variance))
+        ratio = voigt_profile(0.,sigma,gamma)/voigt_profile(0.,base,gamma)
+        return np.where(variance>0,ratio,1.)
 
     def solve(self,g,source,opacity,card,progress,velocity=None,upper=None,dt=0.,fields=None):
         L = len(self.centres)
@@ -203,6 +221,8 @@ class Spectrum:
             self.params[:,6] = self.scale
             self.widths = np.column_stack((sigma,gamma)).tolist()
             self.grid_ready = True
+        if self.centroid_sigma.any():
+            opacity = opacity*self.opacity_scale(fields)
         if self.adaptive:
             spectral_window.adjust(self,g,card,fields,velocity)
         output = np.zeros(3*g.n*L+L*L+L+6+6*L+len(self.bands))
