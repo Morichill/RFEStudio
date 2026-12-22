@@ -341,7 +341,7 @@ inline double3 sample_atom(__global const double *cfg,__global const double *poo
 }
 __kernel void pic_push(__global double *D,__global double *A,__global const double *G,
     __global const double *field,__global double *cfg,int n,uint tick,uint seed,double dt,
-    __global const double *xs,__global double *stats,__global double *flux,__global double *bath,int moving,double phase_g,int dcs_off,int finite_mass){
+    __global const double *xs,__global double *stats,__global double *flux,__global double *bath,int moving,double phase_g,int dcs_off,int finite_mass,int ion_recoil){
     int ng=max(1,(int)cfg[56]);
     int id=get_global_id(0);
     __global double *root=D+16*id;
@@ -377,6 +377,11 @@ __kernel void pic_push(__global double *D,__global double *A,__global const doub
                     double3 dv=moving?v-sample_atom(cfg,pool,j,ix,tick,seed,40):v;
                     double rel=length(dv);
                     double4 w=channels(cfg,xs,pool,j,moving?.5*ME*rel*rel:en,V,finite_mass)*(moving?rel:1.);
+                    if(ion_recoil&&w.x>0.){
+                        double3 u=v-dv,offset=dv-u;
+                        double available=.5*ME*(dot(dv,dv)+dot(u,u)-ME/(cfg[22+j]+2*ME)*dot(offset,offset));
+                        if(available<=QE*xs[(int)cfg[60+8*j]+10])w.x=0.;
+                    }
                     rates[j]=w;total+=w.x+w.y+w.z+w.w;
                 }
                 if(luck(ix,tick,1,seed)<-expm1(-dt*total*(moving?1.:speed))){
@@ -455,12 +460,29 @@ __kernel void pic_push(__global double *D,__global double *A,__global const doub
                             __global double *kid=root+16*n*(31-clz(bit));
                             if(cfg[56])cfg[92+id+n*(31-clz(bit))]=kind;
                             accumulate(pool+12+kind,1.);
-                            double available=en-QE*xsec[10],sec=.5*available;
+                            double available=en-QE*xsec[10];
+                            double M=cfg[22+kind];
+                            double3 offset=initial_v-2.*drift;
+                            if(ion_recoil)available+=.5*ME*(dot(drift,drift)-ME/(M+2*ME)*dot(offset,offset));
+                            double sec=.5*available;
                             if(cfg[28])sec=cfg[28]*tan(luck(ix,tick,6,seed)*atan(sec/cfg[28]));
                             accumulate(stats+33*i+17,QE*xsec[10]*p[15]);
+                            double3 ion_v=(double3)(0.);
+                            if(ion_recoil){
+                                double3 center=offset*(ME/(M+2.*ME));
+                                double a1=sqrt(2*(available-sec)/ME),a2=sqrt(2*sec/ME);
+                                double delta=a1-a2;
+                                double scale=sqrt(available/(available+.5*ME*(ME/M)*delta*delta));
+                                double3 axis=scale*dir;
+                                vstore3(center+a1*axis,1,p);
+                                v=a2*axis-center;
+                                ion_v=drift+center-(ME/M)*delta*axis;
+                                sec*=scale*scale;
+                            }else{
+                                v=dir*sqrt(2*sec/ME);
+                                vstore3(dir*sqrt(2*(available-sec)/ME),1,p);
+                            }
                             accumulate(stats+33*i+21,sec*p[15]);
-                            v=dir*sqrt(2*sec/ME);
-                            vstore3(dir*sqrt(2*(available-sec)/ME),1,p);
                             vstore3(vload3(0,p),0,kid);
                             vstore3(vload3(0,p),0,kid+8);
                             vstore3(drift-v,1,kid);
@@ -470,8 +492,8 @@ __kernel void pic_push(__global double *D,__global double *A,__global const doub
                                 double r1=sqrt(1-z1*z1),mw=cfg[22+kind]*p[15];
                                 double3 mean=vload3(0,out+6);
                                 double3 vi=mean+sqrt(fmax(0.,out[9]-dot(mean,mean)))*(double3)(r1*cos(angle),r1*sin(angle),z1);
-                                if(moving)vi=drift;
-                                vstore3(vi,1,kid+8);
+                                if(moving||ion_recoil)vi=drift;
+                                vstore3(ion_recoil?ion_v:vi,1,kid+8);
                                 recoil(out,-mw*vi,-.5*mw*dot(vi,vi));
                                 initial_v+=v-drift;born=1;
                             }
@@ -498,7 +520,7 @@ __kernel void pic_push(__global double *D,__global double *A,__global const doub
                         vstore3((1.-b)*(initial_v-drift)+factor*vload3(1,p),1,p);
                     }
                     if(moving&&(born||choice>=ion))vstore3(vload3(1,p)+drift,1,p);
-                    if(cfg[59]<0){
+                    if(cfg[59]<0&&!(born&&ion_recoil)){
                         double3 dp=ME*p[15]*(initial_v-vload3(1,p));
                         double heat=finite_mass&&channel?dot(dp,dp)/(2.*cfg[22+kind]*p[15]):0.;
                         recoil(out,dp,heat+dot(dp,drift)+.5*ME*p[15]*born*dot(drift,drift));
@@ -940,7 +962,7 @@ def advance(wave,card,cloud,h,groups,external):
             launch(card,'pic_group',len(p.data),D,H,G)
             launch(card,'pic_pairs_step',g.n,D,H,G,L,xs,A,X,U(p.tick),U(p.seed),d(h),fd,I(nt),bath)
         launch(card,'pic_push',p.n,D,A,G,a,L,I(p.n),U(p.tick),U(p.seed),d(h),xs,X,F,bath,I(p.moving),d(p.s.get('gas_scatter_g',0.)),
-               I(len(p.xs)-7*len(p.edges)-p.dcs.size if p.dcs.size else -1),I(bool(p.s.get('gas_finite_mass'))))
+               I(len(p.xs)-7*len(p.edges)-p.dcs.size if p.dcs.size else -1),I(bool(p.s.get('gas_finite_mass'))),I(bool(p.s.get('gas_ion_recoil'))))
         launch(card,'pic_bin',len(p.data),D,A,G,I(0),L,X)
         if fv:
             launch(card,'pic_reconstruct',g.n,G,normal,a,F,A,I(1),stride,I(0))

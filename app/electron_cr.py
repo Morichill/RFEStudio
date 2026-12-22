@@ -74,7 +74,7 @@ def update_velocities(f,mom,scale,targets,active):
         p.data[live,3:6] = v+(scale[cell,None]-1.)*(v-mom[cell,1:4])
 
 
-def double_step(pop,pairs,rates,levels=False,refresh=None,weights=None,budget=None):
+def double_step(pop,pairs,rates,levels=False,refresh=None,weights=None,budget=None,causes=None):
     full,direct = solve(pop,pairs,rates)
     mid,first = solve(pop,pairs,.5*rates)
     revised = refresh(first,mid) if refresh else rates
@@ -95,12 +95,16 @@ def double_step(pop,pairs,rates,levels=False,refresh=None,weights=None,budget=No
     delta = first+second-direct
     changes = (delta[:,:,0]-delta[:,:,1])*gaps
     maximum = np.abs(changes.sum(1))
+    if causes is not None:
+        causes[0] = maximum/available
     if groups:
         if len(groups)>1:
             ratio = maximum/available/groups[1]
         for gas in np.unique(groups[0]):
             part = np.abs(changes[:,groups[0]==gas].sum(1))
             maximum = np.maximum(maximum,part)
+            if causes is not None:
+                causes[1+gas] = part/available
             if len(groups)>1:
                 ratio = np.maximum(ratio,part/available/groups[2][gas])
         if len(groups)>1:
@@ -291,6 +295,7 @@ def advance(f,mom,extra,dt):
                     error,energy_error = meta[2:4]
                     rejected = int(meta[1].sum())
                     f.cr_retries += rejected
+                    f.cr_causes += meta[5:12].sum(1).astype(np.int64)
                     if mid:
                         f.cr_mid += len(idx)+rejected
                     f.cr_gpu += (len(idx)+rejected)*(3 if estimate else 1)
@@ -304,8 +309,9 @@ def advance(f,mom,extra,dt):
                             def refresh(first,mid_pop):
                                 return midpoint_cpu(p,idx,state,h,first,gaps,thermal[idx]/volume[idx],order,
                                                     (mid_pop,mom) if selective else None)
+                        causes = np.zeros((5,len(idx))) if etol else None
                         trial = double_step(pop,pairs,rates,levels,refresh,weights,
-                                            (gaps,thermal[idx]/volume[idx],*groups) if etol else None)
+                                            (gaps,thermal[idx]/volume[idx],*groups) if etol else None,causes)
                         after,avg,events,error = trial[:4]
                         if etol:
                             energy_error = trial[4]
@@ -334,6 +340,12 @@ def advance(f,mom,extra,dt):
                 f.cr_energy_error = max(f.cr_energy_error,float(energy_error[~retry].max(initial=0.)))
                 f.cr_error_floor += int((excessive&~retry).sum())
                 f.cr_error = max(f.cr_error,float(error[~retry].max(initial=0.)))
+                if retry.any():
+                    f.cr_causes[0] += (retry&over).sum()
+                    f.cr_causes[1] += (retry&excessive).sum()
+                    if etol:
+                        bounds = np.array([etol,*limits,*([etol]*(4-len(limits)))])
+                        f.cr_causes[2:] += (causes[:,retry]>bounds[:,None]).sum(1)
                 f.cr_retries += int(retry.sum())
                 f.cr_floor += int((over&~retry).sum())
                 ok = ~retry

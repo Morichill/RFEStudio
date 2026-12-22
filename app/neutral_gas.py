@@ -15,6 +15,8 @@ def validate(s,cfg):
         raise ValueError('Проверьте формат таблиц нейтралов.')
     from electron_spectra import validate as validate_electrons
     validate_electrons(s)
+    if type(s.get('gas_ion_recoil',False))!=bool or s.get('gas_ion_recoil') and not s.get('gas_finite_mass'):
+        raise ValueError('Для отдачи при ионизации включите конечную массу атома.')
     if type(s.get('gas_finite_mass',False))!=bool or s.get('gas_finite_mass') and not (s.get('gas_feedback') and s.get('mcc')):
         raise ValueError('Для конечной массы необходимы MCC и обратная связь с газом.')
     if not rows and (s.get('gas_velocity') or s.get('gas_lines') or s.get('gas_feedback') or s.get('gas_opacity') or s.get('gas_motion') or s.get('gas_widths') or s.get('gas_gamma') or s.get('gas_cascade') or s.get('gas_doppler') or s.get('gas_prd') or s.get('gas_auto') or s.get('gas_angle') or s.get('gas_continuum') or s.get('gas_photo') or s.get('gas_local') or s.get('gas_memory_ns') or s.get('gas_broadening') or s.get('gas_stark') or s.get('gas_te_K') or s.get('gas_adaptive') or s.get('gas_photo_edges')):
@@ -152,6 +154,13 @@ def sample(p,idx,cell,energy,speed,h,rand,active,atoms=None,transition=None):
                     scale = 1./(p.grid.volume[cell]*np.maximum(energy,1.e-60))
                     up += (relative>delta)*p.bath[cell,20+l]*forward*scale
                     down += p.bath[cell,20+u]*reverse*scale
+        if p.s.get('gas_ion_recoil'):
+            mass = p.masses[j]
+            target = atoms[j] if atoms else 0.
+            delta = p.data[idx,3:6]-2*target
+            target2 = (target*target).sum(1) if atoms else 0.
+            excess = energy-xs[10]*e+.5*m_e*(target2-m_e/(mass+2*m_e)*(delta*delta).sum(1))
+            ion = np.where(excess>0.,ion,0.)
         ground = p.bath[cell,20+p.fluids.indices[j][0]]/p.grid.volume[cell] if p.feedback and p.edges else n
         factor = speed if atoms else 1.
         rates.append((ion*ground*factor,up*factor,down*factor,el*n*factor,gap,xs[10]*e))

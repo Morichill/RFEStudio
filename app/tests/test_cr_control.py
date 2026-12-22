@@ -24,6 +24,84 @@ def mixed_mesh():
 
 
 class Control(unittest.TestCase):
+    def test_transverse_projection(self):
+        from multifluid import prolong
+        box,new,ids = mixed_mesh()
+        # At x=9 the coarse neighbour is offset by (+1,+1) in y,z.
+        # The right derivative is steeper. Only the projected left slope is .02.
+        xyz = box[:,:3]+.5*box[:,3:]
+        f = .1+xyz@np.array([.02,.04,.05])+.04*np.maximum(xyz[:,0]-9,0.)
+        src = np.column_stack((1-f,f))
+        dst = src[ids[tuple(new[:,2::-1].T)]].copy()
+        prolong(box,ids,new,src,dst)
+        fine = new[:,3]==1
+        np.testing.assert_allclose(dst[fine,1],f[2]+.02*(new[fine,0]-8.5))
+        np.testing.assert_allclose((new[:,3]**3)@dst,(box[:,3]**3)@src)
+
+    def test_linear_inverse(self):
+        import dcs
+        s = dict(mcc=True,elastic_m2=4*np.pi*1.e-21,gas_dcs_exact=True,gas_dcs_refine=True,
+                 gas_dcs=[[1,4,E,a,y*1.e-21] for E in (2.,4.) for a,y in
+                          ((0,2 if E==2 else 0),(180,0 if E==2 else 6))])
+        data = dcs.pack(s)
+        for u in (0.,1.e-8,.1,.25,.5,.75,.99):
+            self.assertAlmostEqual(dcs.cosine(data,3,2.,u),2*np.sqrt(u)-1)
+            self.assertAlmostEqual(dcs.cosine(data,3,4.,u),1-2*np.sqrt(1-u))
+            self.assertAlmostEqual(dcs.cosine(data,3,3.,u),2*u-1)
+        report = dcs.audit(s)[0]
+        self.assertEqual(report['angular_nodes'],2)
+        self.assertEqual(report['cdf_error'],0.)
+        self.assertAlmostEqual(report['transport'][0][1]/(4*np.pi*1.e-21),2/3)
+
+    def test_individual_windows(self):
+        import dcs
+        s = settings(gas_level_uncertainty=.1,gas_level_errors=[[1,8000,.02],[1,0,0.]])
+        self.assertEqual(dcs.resolve(s,1,2,0.,8000.01),1)
+        self.assertEqual(dcs.resolve(s,2,2,0.,8000.07),3)
+        for low,high in ((.01,8000.),(0.,8000.03)):
+            with self.assertRaises(ValueError):
+                dcs.resolve(s,1,2,low,high)
+        with self.assertRaises(ValueError):
+            dcs.pack(dict(s,gas_level_errors=[[1,8000,.01]]*2))
+
+    def test_ion_products(self):
+        from kinetic_pic import ion_products
+        from scipy.constants import e,atomic_mass
+        incoming = np.array([[4.e6,1.e6,0.],[3.e6,0.,0.]])
+        target = np.array([[200.,-300.,50.],[0.,0.,0.]])
+        mass = np.array([4.,40.])*atomic_mass
+        loss = np.array([10.,14.])*e
+        direction = np.array([[0.,0.,1.],[0.,1.,0.]])
+        for opal in (0.,2*e):
+            u,v,w,sec = ion_products(incoming,target,mass,loss,direction,opal,np.array([.32,.66]))
+            np.testing.assert_allclose(m_e*(u+v)+mass[:,None]*w,m_e*incoming+mass[:,None]*target,atol=1.e-38,rtol=1.e-13)
+            norm = lambda x:(x*x).sum(1)
+            np.testing.assert_allclose(.5*m_e*(norm(u)+norm(v))+.5*mass*norm(w)+loss,
+                                       .5*m_e*norm(incoming)+.5*mass*norm(target),rtol=1.e-13,atol=0.)
+            self.assertTrue(np.all(sec>0.))
+        with self.assertRaises(ArithmeticError):
+            ion_products(incoming,target,mass,loss*100,direction,0.,None)
+
+    def test_ion_feedback(self):
+        from tests.test_feedback import collide,case
+        for moving in (False,True):
+            s = dict(case(),ions=True,gas_feedback=True,gas_finite_mass=True,gas_ion_recoil=True,gas_motion=moving)
+            for row in s['neutral_gases']:
+                row[2]=1.e-16
+            p,f = collide(s)
+            self.assertGreater(p.events[2],0)
+
+    def test_retry_causes(self):
+        p,_ = ensemble([[2.e6,0,0],[-1.e6,0,0]],[1.,1.])
+        p.s.update(gas_cr_energy_tol=.5,gas_eedf_cr=True,gas_cr_components=True,gas_energy_tols=[1.e-15,.5])
+        extra = {}
+        mom,_ = sample(p,(),extra)
+        p.fluids.progress = None
+        advance(p.fluids,mom,extra,1.e-12)
+        self.assertGreater(p.fluids.cr_retries,0)
+        self.assertEqual(p.fluids.cr_causes[3],p.fluids.cr_retries)
+        self.assertEqual(p.fluids.cr_causes[4],0)
+
     def test_mixed_amr(self):
         from multifluid import prolong
         old,new,ids = mixed_mesh()

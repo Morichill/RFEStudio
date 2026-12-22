@@ -417,7 +417,7 @@ __kernel void amr_levels(__global const double *old,__global const double *previ
                 if(parent[h]==0||parent[h]+w==size[h])continue;
                 int id=(int)old[center+(r?w:-1)*stride[h]];
                 int width=(int)previous[5*id+3];
-                if(width>w){side[m]=-2;continue;}
+                if(width>w){side[m]=-2-id;continue;}
                 if(width<w){side[m]=-1;continue;}
                 double sum=0.;
                 for(int k=0;k<n;k++)sum+=src[id*levels+l+k];
@@ -434,6 +434,29 @@ __kernel void amr_levels(__global const double *old,__global const double *previ
                     for(int r=0;r<2;r++){
                         int m=2*h+r;
                         if(side[m]>=0)diff[r]=src[side[m]+k]*scale[m]-src[base+k];
+                        if(side[m]<=-2){
+                            int id=-2-side[m];
+                            int4 coarse=convert_int4(vload4(0,previous+5*id));
+                            double3 dx=(convert_double3(coarse.xyz-parent.xyz)+.5*(coarse.w-w))/w;
+                            double den=0.;
+                            for(int j=0;j<n;j++)den+=src[id*levels+l+j];
+                            double value=den>0.?src[id*levels+l+k]*(total/den)-src[base+k]:0.;
+                            int valid=den>0.;
+                            for(int d=0;d<3;d++){
+                                if(d==h||dx[d]==0.)continue;
+                                int point=parent[d]^w;
+                                if(point>=size[d]){valid=0;break;}
+                                int sign=point>parent[d]?1:-1;
+                                int neighbor=(int)old[center+sign*w*stride[d]];
+                                if(previous[5*neighbor+3]!=w){valid=0;break;}
+                                int pos=neighbor*levels+l;
+                                den=0.;
+                                for(int j=0;j<n;j++)den+=src[pos+j];
+                                if(den<=0.){valid=0;break;}
+                                value-=dx[d]*sign*(src[pos+k]*(total/den)-src[base+k]);
+                            }
+                            diff[r]=valid?value/fabs(dx[h]):NAN;
+                        }
                         if(side[m]==-1){
                             int start=center+(r?w:-1)*stride[h];
                             double sum=0.,distance=0.;
@@ -451,8 +474,8 @@ __kernel void amr_levels(__global const double *old,__global const double *previ
                         }
                     }
                     double u=-diff[0],v=diff[1];
-                    if(side[2*h]==-2)u=v;
-                    if(side[2*h+1]==-2)v=u;
+                    if(isnan(u))u=v;
+                    if(isnan(v))v=u;
                     slope[h]=u*v>0.?copysign(fmin(fabs(u),fabs(v)),u):0.;
                 }
                 ground-=slope;

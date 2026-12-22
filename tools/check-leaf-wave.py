@@ -90,7 +90,7 @@ def coupled(adapter,kinetic=False,closure=False):
     if kinetic==6:
         cfg['series']['neutral_gases'][1][3] = 3.
         cfg['series'].update(gas_auto=True,gas_memory_ns=.1,gas_local=True,
-            gas_finite_mass=True,gas_energy_tols=[.0008,.0012] if closure else [],
+            gas_ion_recoil=True,gas_dcs_exact=True,gas_finite_mass=True,gas_energy_tols=[.0008,.0012] if closure else [],
             gas_cr_components=closure,gas_amr_linear=closure,gas_dcs_refine=True,
             gas_cr_energy_tol=.001 if closure else 0.,gas_cr_rate_recoil=closure,gas_cr_tolerances=[[1,8000,.0007]] if closure else [],
             gas_cr_mid=closure,gas_cr_species=closure,gas_cr_levels=closure,
@@ -157,6 +157,8 @@ def coupled(adapter,kinetic=False,closure=False):
             if closure:
                 print('CR systems, retries, floor, limited',b['cr_gpu_systems'],b['cr_retries'],b['cr_floor'],b['cr_limited'])
                 np.testing.assert_allclose(a['cr_energy_usage'],b['cr_energy_usage'],rtol=1.e-6)
+                print('Retry causes',b['cr_retry_causes'])
+                assert a['cr_retry_causes']==b['cr_retry_causes']
                 print('Energy tolerance usage',b['cr_energy_usage'])
                 print('GPU level transfers, reuse, energy error',b['cr_amr_transfers'],b['cr_amr_reuse'],b['cr_energy_error'])
                 assert b['cr_amr_transfers']>=b['cr_amr_reuse']>0
@@ -345,6 +347,7 @@ def check_controller(card):
     np.testing.assert_allclose(meta[4],meta[3]/.01,atol=1.e-13)
     cr_device.finish(f)
     np.testing.assert_allclose(q[active,6],events[:,0,0],atol=1.e-13)
+    np.testing.assert_array_equal(meta[8],meta[1])
     print('GPU component tolerance and event ledger OK',meta[4])
 
 
@@ -389,6 +392,13 @@ def check_prolongation(card):
     np.testing.assert_allclose(result[:,1],.1+.04*(new[:,0]+.5*new[:,3]))
     np.testing.assert_allclose(result[:,2:],2*result[:,:2])
     np.testing.assert_allclose(result[:,:2].sum(1),1.)
+    xyz = old[:,:3]+.5*old[:,3:]
+    q[:,6] = .1+xyz@np.array([.02,.04,.05])+.04*np.maximum(xyz[:,0]-9,0.)
+    q[:,5] = 1.-q[:,6]
+    state.q,state.amr_ready = [q,q*2],None
+    result = mesh.levels(state,old[:,3]**3)
+    fine = new[:,3]==1
+    np.testing.assert_allclose(result[fine,1],q[2,6]+.02*(new[fine,0]-8.5))
     print('GPU linear AMR across coarse/fine faces, two gases OK')
 
 

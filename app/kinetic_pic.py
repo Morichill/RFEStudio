@@ -6,6 +6,26 @@ import neutral_gas
 import dcs
 
 
+def ion_products(incoming,target,mass,threshold,direction,opal,draw):
+    """Three products in the lab. M is shared by neutral and ion in this model."""
+    ratio = m_e/(mass+2*m_e)
+    offset = incoming-2*target
+    center = target+ratio[:,None]*offset
+    relative = incoming-target
+    excess = .5*m_e*((relative*relative).sum(1)+(target*target).sum(1)
+                     -ratio*(offset*offset).sum(1))-threshold
+    if np.any(excess<=0.):
+        raise ArithmeticError('Недостаточная энергия ионизации в системе центра масс.')
+    sec = .5*excess
+    if opal:
+        sec = opal*np.tan(draw*np.arctan(sec/opal))
+    a,b = np.sqrt(2*(excess-sec)/m_e),np.sqrt(2*sec/m_e)
+    scale = np.sqrt(excess/(excess+.5*m_e*(m_e/mass)*(a-b)**2))
+    axis = direction*scale[:,None]
+    return (center+a[:,None]*axis,center-b[:,None]*axis,
+            center-((m_e/mass)*(a-b))[:,None]*axis,sec*scale**2)
+
+
 def recoil_velocity(incoming,rotated,energy,loss,mass):
     """Target frame. rotated already has the fixed-target outgoing speed."""
     b = 1./(1.+m_e/mass)
@@ -216,6 +236,7 @@ class Kinetic:
             signed = np.where(excited,loss,np.where(down,-loss,0.))
             a[idx[use],3:6] = recoil_velocity(incoming,a[idx[use],3:6],energy[use],signed[use],self.masses[kind[use]])
         self.events[0] += scatter.sum()
+        ion_recoil = self.s.get('gas_ion_recoil',False)
         if birth.any():
             # One work item per family on GPU. Match its order even for simultaneous events.
             dest = np.full(len(idx),-1)
@@ -239,6 +260,10 @@ class Kinetic:
             if self.opal:
                 sec = self.opal*np.tan(u(6)[birth]*np.arctan(sec/self.opal))
             self.ledger[2] += a[ids,15]@loss[birth]
+            if ion_recoil:
+                target_v = drift[birth] if atoms else np.zeros((len(ids),3))
+                primary,secondary,ion_v,sec = ion_products(previous[birth],target_v,self.masses[kind[birth]],
+                                                          loss[birth],direction[birth],self.opal,u(6)[birth])
             self.ledger[6] += a[ids,15]@sec
             v = direction[birth]*np.sqrt(2*sec[:,None]/m_e)
             a[ids,3:6] = direction[birth]*np.sqrt(2*(available-sec)[:,None]/m_e)
@@ -249,6 +274,10 @@ class Kinetic:
             a[child,:3] = a[child,8:11] = a[ids,:3]
             a[child,3:6] = -v
             a[child,11:14] = 0.
+            if ion_recoil:
+                a[ids,3:6] = primary-target_v
+                a[child,3:6] = secondary
+                a[child,11:14] = ion_v
             a[child,7] = a[child,15] = a[ids,15]
             a[child,6] = a[child,14] = 1.
             self.events[2] += len(ids)
@@ -263,11 +292,14 @@ class Kinetic:
                     mean = pool[rows,6:9]
                     thermal = np.sqrt(np.maximum(0.,pool[rows,9]-(mean*mean).sum(axis=1)))
                     vi = drift[birth][mask] if atoms else mean+thermal[:,None]*axis[mask]
-                    a[child[mask],11:14] = vi
+                    if ion_recoil:
+                        vi = target_v[mask]
+                    else:
+                        a[child[mask],11:14] = vi
                     mass = self.masses[j]*a[child[mask],7]
                     np.add.at(pool[:,3:6],rows,-mass[:,None]*vi)
                     np.add.at(pool[:,10],rows,-.5*mass*(vi*vi).sum(axis=1))
-                if atoms:
+                if atoms and not ion_recoil:
                     a[child,3:6] += drift[birth]
                 previous[birth] -= a[child,3:6]
         if atoms:
@@ -276,6 +308,8 @@ class Kinetic:
         if self.feedback:
             for j in range(len(self.targets)):
                 mask = (kind==j)&(birth|scatter|excited|down)
+                if ion_recoil:
+                    mask &= ~birth
                 momentum = (previous[mask]-a[idx[mask],3:6])*m_e*a[idx[mask],15,None]
                 np.add.at(self.fluids.pool(j)[:,3:6],cell[mask],momentum)
                 if finite:

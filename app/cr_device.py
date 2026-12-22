@@ -109,6 +109,7 @@ __kernel void cr_matrix(__global double *work,__global double *rows,
     __global const double *rates=stats+(cell+1)*pitch-4*lines;
     xs+=off;
     int step=start<0?(int)args[2]:queue[2+cells+cell],retries=0;
+    uint causes=0;
     for(;;){
         double dtv=args[1]*step,err=0.,need=0.,whole=0.,energy_err=0.;
         double balance[4]={0.,0.,0.,0.};
@@ -195,6 +196,15 @@ __kernel void cr_matrix(__global double *work,__global double *rows,
             energy_err/=args[3];
         }
         if(step>1&&((eta>0.&&need>eta*args[3])||(tol>0.&&err>tol)||(individual?usage>1.:energy_err>etol))){
+            // Seven base-eight counters, at most five halvings per cell.
+            if(eta>0.&&need>eta*args[3])causes+=1u;
+            if(tol>0.&&err>tol)causes+=8u;
+            if(etol>0.&&fabs(need-whole)/args[3]>etol)causes+=64u;
+            if(components&&etol>0.){
+                double4 bounds=(double4)(t0,t1,t2,t3);
+                for(int k=0;k<4;k++)
+                    if(fabs(balance[k])/args[3]>(individual?bounds[k]:etol))causes+=1u<<(9+3*k);
+            }
             step/=2;retries++;continue;
         }
         if(start>=0){
@@ -221,8 +231,8 @@ __kernel void cr_matrix(__global double *work,__global double *rows,
                 hazards[base+1]=avg[(int)xs[7*j+2]]*(tick*step*factor);
             }
             out+=2*lines;
-            // Ticks are in 1..32. Pack the two integers exactly to keep a fixed stride.
-            out[0]=step+64*retries;out[1]=usage;out[2]=err;out[3]=energy_err;
+            // Keep the fixed stride. All fields together occupy 30 bits.
+            out[0]=step+64*retries+512.*causes;out[1]=usage;out[2]=err;out[3]=energy_err;
             return;
         }
         events[2*lines]=step;events[2*lines+1]=retries;events[2*lines+2]=err;
@@ -401,10 +411,14 @@ def solve(p,pop,idx,tick,step,energy,eta,tol,start=-1,levels=False,mid=False,tim
     if resident:
         card.read(buffer('cr_compact'),0,out,'cr_matrix')
         encoded,usage,err,energy_err = out[:,2*L:].T
-        retries,ticks = np.divmod(encoded,64.)
+        counters,packed = np.divmod(encoded,512.)
+        retries,ticks = np.divmod(packed,64.)
         if not np.all((ticks>=1)&(ticks<=32)&(retries<=5)):
             raise ArithmeticError('Недопустимый шаг в очереди CR на GPU.')
-        meta = np.stack((ticks,retries,err,energy_err,usage))
+        counts = (counters.astype(np.uint32)[None,:] >> np.arange(0,21,3,dtype=np.uint32)[:,None]) & 7
+        if np.any(counts>retries):
+            raise ArithmeticError('Повреждены счётчики причин дробления CR.')
+        meta = np.vstack((ticks,retries,err,energy_err,usage,counts))
         return None,None,out[:,:2*L].reshape(len(idx),L,2),meta
     card.read(rhs,0,out,'cr_matrix')
     return out[:,:n],out[:,n:2*n],out[:,3*n:-3].reshape(len(pop),L,2),out[:,-3:].T

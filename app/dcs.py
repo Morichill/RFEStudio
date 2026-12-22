@@ -14,18 +14,20 @@ def slot(s,g,t,line):
     return int(16+2*(line-1)+t-2)
 
 
-def moments(mu,y):
-    # The sampler is uniform in cosine within each probability interval.
+def moments(mu,y,exact=False):
     area = np.pi*(y[1:]+y[:-1])*np.diff(mu)
-    return np.array([area.sum(),area@(1.-.5*(mu[1:]+mu[:-1]))])
+    mt = area@(1.-.5*(mu[1:]+mu[:-1]))
+    if exact:
+        mt -= np.pi/6*(np.diff(y)@np.diff(mu)**2)
+    return np.array([area.sum(),mt])
 
 
-def angular_check(mu,y):
-    fine = moments(mu,y)
+def angular_check(mu,y,exact=False):
+    fine = moments(mu,y,exact)
     if len(mu)<3:
         return (*fine,None,None,None,None)
     keep = np.unique(np.r_[np.arange(0,len(mu),2),len(mu)-1])
-    coarse = moments(mu[keep],y[keep])
+    coarse = moments(mu[keep],y[keep],exact)
     change = np.abs(fine-coarse)/np.maximum(fine,1.e-300)
     order = [None,None]
     if (len(mu)-1)%4==0:
@@ -33,19 +35,37 @@ def angular_check(mu,y):
         regular = any(np.allclose(np.diff(x),x[1]-x[0],rtol=1.e-7,atol=1.e-13)
                       for x in (mu,np.arccos(mu)))
         if regular:
-            rough = moments(mu[::4],y[::4])
+            rough = moments(mu[::4],y[::4],exact)
             for i,(a,b) in enumerate(zip(rough-coarse,coarse-fine)):
                 if a*b>0 and min(abs(a),abs(b))>1.e-12*fine[i]:
                     order[i] = float(np.log2(abs(a/b)))
     return (*fine,*change,*order)
 
 
-def resolve(s,g,t,lower,upper):
+def windows(s):
+    rows = s.get('gas_level_errors',[])
+    if not isinstance(rows,list) or len(rows)>512:
+        raise ValueError('Ожидается до 512 погрешностей уровней.')
+    out = {}
+    if rows:
+        known = {(r[0],x) for r in s.get('gas_lines',[]) for x in r[1:3]}
+        for row in rows:
+            if (not isinstance(row,list) or len(row)!=3 or any(type(x) not in (float,int) for x in row)
+                    or tuple(row[:2]) not in known or tuple(row[:2]) in out or not 0<=row[2]<=1.e9):
+                raise ValueError('Проверьте газ, модельный уровень и его погрешность в см⁻¹. Повторы запрещены.')
+            out[tuple(row[:2])] = row[2]
+    return out
+
+
+def resolve(s,g,t,lower,upper,errors=None):
+    if errors is None:
+        errors = windows(s)
     tol = s.get('gas_level_uncertainty',0.)
     if not 0<=lower<upper or not np.isfinite(upper):
         raise ValueError('Ожидаются два конечных возрастающих уровня в см⁻¹.')
     matches = [i for i,row in enumerate(s.get('gas_lines',[]),1)
-               if row[0]==g and abs(row[1]-lower)<=tol and abs(row[2]-upper)<=tol]
+               if row[0]==g and abs(row[1]-lower)<=errors.get((g,row[1]),tol)
+               and abs(row[2]-upper)<=errors.get((g,row[2]),tol)]
     if t not in (2,3) or len(matches)!=1:
         raise ValueError('Укажите единственный переход этого газа по уровням в см⁻¹ для канала 2 или 3.')
     return matches[0]
@@ -71,7 +91,9 @@ def refine(mu,values):
 
 
 def pack(s,integrals=None,grids=None):
-    if type(s.get('gas_dcs_refine',False))!=bool:
+    exact = s.get('gas_dcs_exact',False)
+    errors = windows(s)
+    if type(exact)!=bool or type(s.get('gas_dcs_refine',False))!=bool:
         raise ValueError('Проверьте переключатель уточнения ДС.')
     tol = s.get('gas_level_uncertainty',0.)
     if type(tol) not in (int,float) or not 0<=tol<=1.e9:
@@ -91,7 +113,7 @@ def pack(s,integrals=None,grids=None):
                 and t in (1,2,3,4) and 0<E<=1.e9 and 0<=a<=180 and 0<=y<=1):
             raise ValueError('Проверьте газ, канал 1…4, энергию в эВ, угол в градусах и сечение в м²/ср.')
         if len(row)==7:
-            line = resolve(s,g,t,*row[5:])
+            line = resolve(s,g,t,*row[5:],errors)
         groups.setdefault(slot(s,g,t,line),{}).setdefault(E,[]).append((a,y))
     data = [0.]*(16+2*len(s.get('gas_lines',[])))
     for key,table in groups.items():
@@ -109,7 +131,7 @@ def pack(s,integrals=None,grids=None):
                 raise ValueError('Угловая сетка должна совпадать для всех энергий канала.')
             y = np.array([v for a,v in sorted(points,reverse=True)])
             values.append(y)
-        if s.get('gas_dcs_refine'):
+        if s.get('gas_dcs_refine') and not exact:
             mu,values = refine(mu,np.asarray(values))
         if grids is not None:
             y = np.asarray(values)
@@ -118,18 +140,20 @@ def pack(s,integrals=None,grids=None):
             if np.any(norm<=0):
                 raise ValueError('Нулевой интеграл ДС.')
             residual = (.25*np.abs(np.diff(y,axis=1))*w/norm[:,None]).max(1)
-            grids[key] = (original,len(mu),residual)
-        data.extend([len(mu),len(table),*mu])
+            grids[key] = (original,len(mu),np.zeros_like(residual) if exact else residual)
+        data.extend([-len(mu) if exact else len(mu),len(table),*mu])
         for energy,y in zip(sorted(table),values):
             cdf = np.cumsum((y[1:]+y[:-1])*np.diff(mu))
             if not cdf[-1]>0:
                 raise ValueError('Нулевой интеграл ДС.')
             if integrals is not None:
-                check = angular_check(mu,y)
+                check = angular_check(mu,y,exact)
                 if len(mu)!=original:
                     check = (*check[:4],None,None)
                 integrals.setdefault(key,[]).append((energy,*check))
             data.extend([energy,0.,*(cdf/cdf[-1])])
+            if exact:
+                data.extend(y/cdf[-1])
     return np.array(data,dtype=float)
 
 
@@ -146,39 +170,54 @@ def cosine(data,key,E,u):
     if not off:
         return None
     n,m = map(int,data[off:off+2])
+    exact = n<0
+    n = abs(n)
+    stride = 1+n*(2 if exact else 1)
     mu = data[off+2:off+2+n]
-    rows = data[off+2+n:off+2+n+m*(n+1)].reshape(m,n+1)
+    rows = data[off+2+n:off+2+n+m*stride].reshape(m,stride)
     if E<rows[0,0] or E>rows[-1,0]:
         return None
     j = max(1,np.searchsorted(rows[:,0],E))
     a,b = rows[j-1:j+1]
     t = (E-a[0])/(b[0]-a[0])
-    c = a[1:]+t*(b[1:]-a[1:])
+    c = (1-t)*a[1:n+1]+t*b[1:n+1]
+    u = min(max(u,0.),np.nextafter(1.,0.))
     i = np.searchsorted(c,u,side='right')
-    return np.clip(mu[i-1]+(mu[i]-mu[i-1])*(u-c[i-1])/(c[i]-c[i-1]),-1.,1.)
+    q = (u-c[i-1])/(c[i]-c[i-1])
+    if exact and q>0:
+        l,r = (1-t)*a[n+i:n+i+2]+t*b[n+i:n+i+2]
+        q *= (l+r)/(l+np.sqrt((1-q)*l*l+q*r*r))
+    return np.clip(mu[i-1]+(mu[i]-mu[i-1])*q,-1.,1.)
 
 
 KERNELS = r"""
 inline double dcs_mu(__global const double *d,int key,double E,double u){
     int off=(int)d[key];
     if(!off)return 2.;
-    int n=(int)d[off],m=(int)d[off+1];
+    int exact=d[off]<0.,n=(int)fabs(d[off]),m=(int)d[off+1];
+    int stride=1+n*(1+exact);
     __global const double *mu=d+off+2,*rows=mu+n;
-    if(E<rows[0]||E>rows[(m-1)*(n+1)])return 2.;
+    if(E<rows[0]||E>rows[(m-1)*stride])return 2.;
     int l=0,h=m-1;
     while(h-l>1){
         int j=(l+h)/2;
-        if(E>rows[j*(n+1)])l=j;else h=j;
+        if(E>rows[j*stride])l=j;else h=j;
     }
-    __global const double *a=rows+l*(n+1),*b=a+n+1;
+    __global const double *a=rows+l*stride,*b=a+stride;
     double t=(E-a[0])/(b[0]-a[0]);
+    u=clamp(u,0.,0x1.fffffffffffffp-1);
     l=0;h=n-1;
     while(h-l>1){
         int j=(l+h)/2;
         if(u>=mix(a[j+1],b[j+1],t))l=j;else h=j;
     }
     double v=mix(a[l+1],b[l+1],t),w=mix(a[h+1],b[h+1],t);
-    return mix(mu[l],mu[h],(u-v)/(w-v));
+    double q=clamp((u-v)/(w-v),0.,1.);
+    if(exact&&q>0.){
+        double x=mix(a[n+1+l],b[n+1+l],t),y=mix(a[n+1+h],b[n+1+h],t);
+        q*=(x+y)/(x+sqrt((1.-q)*x*x+q*y*y));
+    }
+    return mix(mu[l],mu[h],q);
 }
 """
 
@@ -193,6 +232,7 @@ def audit(s):
     tables = {}
     grids = {}
     pack(s,tables,grids)
+    errors = windows(s)
     refs = s.get('gas_mt',[])
     if not isinstance(refs,list) or len(refs)>16384:
         raise ValueError('Для транспортных сечений укажите до 16384 строк.')
@@ -202,7 +242,7 @@ def audit(s):
             raise ValueError('Эталон σmt — газ, канал, переход, эВ и м².')
         if len(row)==6:
             g,t,lower,upper,E,sigma = row
-            line = resolve(s,g,t,lower,upper)
+            line = resolve(s,g,t,lower,upper,errors)
         else:
             g,t,line,E,sigma = row
         key = slot(s,g,t,line)
@@ -274,7 +314,7 @@ def audit(s):
             longitudinal = [[float(x),float(y) if z>0 else None]
                             for x,y,z in zip(energy,sigma_p,outgoing)]
         residual = grids[key][2]
-        result.append(dict(cdf_error=float(residual.max()),cdf_energy_eV=float(energy[residual.argmax()]),
+        result.append(dict(exact_sampling=s.get('gas_dcs_exact',False),cdf_error=float(residual.max()),cdf_energy_eV=float(energy[residual.argmax()]),
                            cdf_above=int((residual>1.e-3).sum()),finite_mass=finite,input_nodes=grids[key][0],angular_nodes=grids[key][1],
                            longitudinal_m2=longitudinal,
                            levels_cm1=list(s['gas_lines'][line-1][1:3]) if line else None,

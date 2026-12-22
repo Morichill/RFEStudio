@@ -150,6 +150,32 @@ def layout(s):
     return levels,edges
 
 
+def transverse(box,ids,src,j,neighbor,axis,total):
+    """Project a coarse neighbour's fraction onto the fine cell's normal."""
+    parent = box[j]
+    width = parent[3]
+    coarse = box[neighbor]
+    norm = src[neighbor].sum()
+    if norm<=0:
+        return None
+    diff = src[neighbor,1:]*(total/norm)-src[j,1:]
+    shift = (coarse[:3]-parent[:3]+.5*(coarse[3]-width))/width
+    for d in range(3):
+        if d==axis or shift[d]==0:
+            continue
+        point = parent[:3].copy()
+        point[d] ^= width
+        if point[d]>=ids.shape[2-d]:
+            return None
+        sibling = ids[tuple(point[::-1])]
+        norm = src[sibling].sum()
+        if box[sibling,3]!=width or norm<=0:
+            return None
+        side = 1 if point[d]>parent[d] else -1
+        diff -= shift[d]*side*(src[sibling,1:]*(total/norm)-src[j,1:])
+    return diff/shift[axis]
+
+
 def prolong(box,ids,cells,src,dst,progress=None):
     """Minmod of excited fractions, with the ground state closing the sum."""
     for i,child in enumerate(cells):
@@ -175,8 +201,7 @@ def prolong(box,ids,cells,src,dst,progress=None):
                 tile = ids[tuple(face[::-1])]
                 first = tile[0,0]
                 if box[first,3]>w:
-                    # Use the aligned sibling instead of an off-axis coarse centre.
-                    sides.append(None)
+                    sides.append(transverse(box,ids,src,j,first,axis,total))
                     continue
                 if box[first,3]==w:
                     den = src[first].sum()
@@ -294,6 +319,7 @@ class Fluids:
         self.impulse = np.zeros((len(self.q),3))
         self.starved = 0.
         self.events = np.zeros((len(self.edges),3))
+        self.cr_causes = np.zeros(7,np.int64)
         self.cr_limited = self.cr_retries = self.cr_floor = self.cr_gpu = 0
         self.cr_work = self.cr_error = 0.
         self.cr_error_floor = 0
@@ -600,7 +626,9 @@ class Fluids:
             components.append(dict(gas=j+1,cr_recoil_J=self.cr_component_J[j],atoms=g.volume@n,mass_kg=g.volume@q[:,0],
                 levels_cm=[self.levels[i][1] for i in ids],populations=(g.volume@q[:,5:]).tolist(),
                 fields=np.column_stack((n,v,p/(n*k),p)).tolist()))
-        return dict(self.budget(),cr_retries=self.cr_retries,cr_min_fraction=self.cr_min,
+        causes = dict(reservoir=int(self.cr_causes[0]),population=int(self.cr_causes[1]),
+                      energy=int(self.cr_causes[2]),gas_energy=self.cr_causes[3:3+len(self.q)].tolist())
+        return dict(self.budget(),cr_retry_causes=causes,cr_retries=self.cr_retries,cr_min_fraction=self.cr_min,
                     cr_error_floor=self.cr_error_floor,cr_error=self.cr_error,cr_drift_J=self.cr_work,
                     cr_population_syncs=self.cr_syncs,cr_amr_transfers=self.cr_amr,cr_amr_reuse=self.cr_reuse,
                     cr_energy_usage=self.cr_energy_usage if self.p.s.get("gas_energy_tols") else None,cr_energy_error=self.cr_energy_error,cr_energy_floor=self.cr_energy_floor,cr_mid_trials=self.cr_mid,cr_queued=self.cr_queued,cr_floor=self.cr_floor,cr_substeps=self.cr_steps,cr_gpu_systems=self.cr_gpu,
