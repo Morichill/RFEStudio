@@ -87,6 +87,10 @@ def estimate(kind,d,nbytes=0):
                             from spatial import angular_limit
                             leaves = angular_limit(spatial, voxels)
                             series = controls.get('series',{})
+                            if series.get('gas_leaf_rates'):
+                                ram += (1024*leaves+256*(controls['side']*2**spatial['angular'].get('depth',1))**2)*series.get('shots',1)
+                                disk += 256*leaves*series.get('shots',1)
+                            ram += 1024*len(series.get('gas_partial_dcs',[]))*series.get('shots',1)
                             if series.get('gas_cr_map'):
                                 ram += 64*voxels+1024*voxels*series.get('shots',1)
                                 disk += 256*voxels*series.get('shots',1)

@@ -244,6 +244,9 @@ def advance(f,mom,extra,dt):
     estimate = bool(tol or etol)
     ticks = 32 if fraction or estimate else 1
     remaining = None if p.gpu else np.full(len(volume),ticks)
+    if p.s.get('gas_leaf_rates'):
+        f.leaf_trials = np.zeros((len(volume),2),dtype=np.int64)
+        f.leaf_boxes = p.grid.cells.copy()
     initial = ticks
     order = particle_order(p) if mid and not p.gpu else None
     from multifluid import level_weights
@@ -335,6 +338,10 @@ def advance(f,mom,extra,dt):
                 else:
                     energy_excess = energy_error>etol
                 retry = (over|excessive|energy_excess)&(step>1) if not p.gpu else np.zeros(len(idx),bool)
+                if p.s.get('gas_leaf_rates'):
+                    rejected_counts = meta[1].astype(np.int64) if p.gpu else retry.astype(np.int64)
+                    f.leaf_trials[idx,0] += rejected_counts
+                    f.leaf_trials[idx,1] += rejected_counts+~retry
                 if limits:
                     f.cr_energy_usage = max(f.cr_energy_usage,float(usage[~retry].max(initial=0.)))
                 f.cr_energy_floor += int((energy_excess&~retry).sum())

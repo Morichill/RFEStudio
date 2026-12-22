@@ -35,6 +35,29 @@ def split_sibling():
 
 
 class Control(unittest.TestCase):
+    def test_weighted_affine(self):
+        from multifluid import weighted_slopes
+        box,_,ids = split_sibling()
+        slope = np.array([.02,.04,.05])
+        value = .1+(box[:,:3]+.5*box[:,3:])@slope
+        src = np.column_stack((1-value,value))
+        np.testing.assert_allclose(weighted_slopes(box,ids,src,2),[box[2,3]*slope])
+
+    def test_partial_and_covariance(self):
+        from dcs import partial_measurements
+        from multifluid import transition_intervals
+        row, = partial_measurements([[10,60,1e-20],[10,120,1e-20]])
+        np.testing.assert_allclose(row[4:],2*np.pi*1e-20,atol=0.)
+        lines = transition_intervals(settings(gas_line_cov=[[1,.1,.1,.01]]))
+        self.assertAlmostEqual(lines[0]['sigma_eV'],0.,places=11)
+
+    def test_energy_dependent_angles(self):
+        rng = np.random.default_rng(42)
+        g = np.repeat([-.8,0.,.6],20000)
+        axis = np.tile([0.,0.,1.],(len(g),1))
+        v = angular(axis,rng.uniform(-1,1,len(g)),rng.uniform(0,2*np.pi,len(g)),g)
+        np.testing.assert_allclose(v[:,2].reshape(3,-1).mean(1),[-.8,0.,.6],atol=.015)
+
     def test_virtual_sibling(self):
         from multifluid import prolong
         box,new,ids = split_sibling()
@@ -60,7 +83,7 @@ class Control(unittest.TestCase):
 
     def test_retry_map(self):
         p,_ = ensemble([[2.e6,0,0],[-1.e6,0,0]],[1.,1.])
-        p.s.update(gas_cr_energy_tol=1.e-15,gas_eedf_cr=True,gas_cr_components=True,gas_cr_map=True)
+        p.s.update(gas_cr_energy_tol=1.e-15,gas_eedf_cr=True,gas_cr_components=True,gas_cr_map=True,gas_leaf_rates=True)
         f = p.fluids
         f.restart()
         f.progress = None
@@ -68,6 +91,8 @@ class Control(unittest.TestCase):
         mom,_ = sample(p,(),extra)
         advance(f,mom,extra,1.e-12)
         counts = np.asarray(f.retry_map()['counts'])
+        self.assertEqual(f.leaf_trials[:,0].sum(),f.cr_retries)
+        self.assertTrue(np.all(f.leaf_trials[:,1]>=f.leaf_trials[:,0]))
         self.assertEqual(counts[:,0].sum(),f.cr_retries)
         self.assertEqual((counts[:,0]>0).sum(),1)
         np.testing.assert_array_equal(counts[:,1:].sum(0),f.cr_causes[:counts.shape[1]-1])

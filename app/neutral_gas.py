@@ -17,6 +17,23 @@ def validate(s,cfg):
     validate_electrons(s)
     if type(s.get('gas_dcs_experiment',False))!=bool or s.get('gas_dcs_experiment') and not s.get('mcc'):
         raise ValueError('Для контрольной таблицы NF₃ включите MCC.')
+    for flag,dependency in [('gas_amr_wls','gas_amr_linear'),('gas_leaf_rates','gas_eedf_cr')]:
+        if type(s.get(flag,False))!=bool or s.get(flag) and not s.get(dependency):
+            raise ValueError(f'{flag} требует {dependency}')
+    curve = s.get('gas_corr_curve',[])
+    if curve and (len(curve)!=4 or not np.isfinite(curve).all() or not 0<=curve[0]<curve[2]
+                  or max(abs(curve[1]),abs(curve[3]))>.99 or not s.get('gas_ion_recoil')):
+        raise ValueError('Для g(E) нужны отдача и две возрастающие энергии, |g| ≤ 0,99.')
+    seen = set()
+    for index,u,v,cov in s.get('gas_line_cov',[]):
+        if (not np.isfinite([index,u,v,cov]).all() or index!=int(index) or not 1<=index<=len(s.get('gas_lines',[]))
+            or index in seen or min(u,v)<0 or abs(cov)>u*v):
+            raise ValueError('Проверьте номер перехода, стандартные ошибки и ковариацию.')
+        seen.add(index)
+    if s.get('gas_partial_dcs'):
+        if not s.get('mcc'):
+            raise ValueError('Для частичных сечений включите MCC.')
+        dcs.partial_measurements(s['gas_partial_dcs'])
     corr = s.get('gas_ion_cos',-1.)
     if type(corr) not in (int,float) or corr!=-1 and (not s.get('gas_ion_recoil') or
             not (corr==0 or 1.e-6<=abs(corr)<=.99)):

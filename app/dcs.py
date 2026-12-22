@@ -22,6 +22,22 @@ def moments(mu,y,exact=False):
     return np.array([area.sum(),mt])
 
 
+def partial_measurements(rows):
+    data = np.asarray(rows,dtype=float)
+    if (data.ndim!=2 or data.shape[1]!=3 or len(data)>20000 or not np.isfinite(data).all()
+        or np.any(data[:,0]<=0) or np.any((data[:,1]<0)|(data[:,1]>180)) or np.any(data[:,2]<0)):
+        raise ValueError('Нужны строки E (эВ), угол (°), ДС (м²/ср).')
+    data = data[np.lexsort((data[:,1],data[:,0]))]
+    result = []
+    for group in np.split(data,np.flatnonzero(np.diff(data[:,0]))+1):
+        angle = group[:,1]
+        if len(angle)<2 or np.any(np.diff(angle)<=0):
+            raise ValueError('Для каждой энергии нужны минимум два разных угла.')
+        integral = moments(np.cos(np.deg2rad(angle[::-1])),group[::-1,2],True)
+        result.append([group[0,0],angle[0],angle[-1],len(angle),*integral])
+    return result
+
+
 def experimental_convergence():
     """NF3 measured interval only. Common holdouts for both coarsened meshes."""
     from pathlib import Path

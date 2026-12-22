@@ -341,7 +341,7 @@ inline double3 sample_atom(__global const double *cfg,__global const double *poo
 }
 __kernel void pic_push(__global double *D,__global double *A,__global const double *G,
     __global const double *field,__global double *cfg,int n,uint tick,uint seed,double dt,
-    __global const double *xs,__global double *stats,__global double *flux,__global double *bath,int moving,double phase_g,int dcs_off,int finite_mass,int ion_recoil,double corr){
+    __global const double *xs,__global double *stats,__global double *flux,__global double *bath,int moving,double phase_g,int dcs_off,int finite_mass,int ion_recoil,double constant_corr,double e0,double g0,double e1,double g1){
     int ng=max(1,(int)cfg[56]);
     int id=get_global_id(0);
     __global double *root=D+16*id;
@@ -472,10 +472,11 @@ __kernel void pic_push(__global double *D,__global double *A,__global const doub
                                 double3 center=offset*(ME/(M+2.*ME));
                                 double a1=sqrt(2*(available-sec)/ME),a2=sqrt(2*sec/ME);
                                 double3 other=-dir;
+                                double corr=e1>e0?mix(g0,g1,clamp((en/QE-e0)/(e1-e0),0.,1.)):constant_corr;
                                 if(corr!=-1.){
                                     double z2=2.*luck(ix,tick,60,seed)-1.,az=2.*PI*luck(ix,tick,61,seed);
-                                    double t=(1.-corr*corr)/(1.+corr*z2);
-                                    double cosine=corr==0.?z2:clamp((1.+corr*corr-t*t)/(2.*corr),-1.,1.);
+                                    double t=1.+corr*z2;
+                                    double cosine=clamp((2.*z2+corr*(3.+z2*z2+corr*(2.*z2+corr*(z2*z2-1.))))/(2.*t*t),-1.,1.);
                                     double3 axis=normalize(dir);
                                     double3 ref=fabs(axis.z)>.9?(double3)(1,0,0):(double3)(0,0,1);
                                     double3 tangent=normalize(cross(axis,ref));
@@ -971,7 +972,7 @@ def advance(wave,card,cloud,h,groups,external):
             launch(card,'pic_group',len(p.data),D,H,G)
             launch(card,'pic_pairs_step',g.n,D,H,G,L,xs,A,X,U(p.tick),U(p.seed),d(h),fd,I(nt),bath)
         launch(card,'pic_push',p.n,D,A,G,a,L,I(p.n),U(p.tick),U(p.seed),d(h),xs,X,F,bath,I(p.moving),d(p.s.get('gas_scatter_g',0.)),
-               I(len(p.xs)-7*len(p.edges)-p.dcs.size if p.dcs.size else -1),I(bool(p.s.get('gas_finite_mass'))),I(bool(p.s.get('gas_ion_recoil'))),d(p.s.get('gas_ion_cos',-1.)))
+               I(len(p.xs)-7*len(p.edges)-p.dcs.size if p.dcs.size else -1),I(bool(p.s.get('gas_finite_mass'))),I(bool(p.s.get('gas_ion_recoil'))),d(p.s.get('gas_ion_cos',-1.)),*map(d,p.s.get('gas_corr_curve') or [0.]*4))
         launch(card,'pic_bin',len(p.data),D,A,G,I(0),L,X)
         if fv:
             launch(card,'pic_reconstruct',g.n,G,normal,a,F,A,I(1),stride,I(0))

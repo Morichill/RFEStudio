@@ -44,7 +44,7 @@ def angular(v,z,phi,g):
     ref[np.abs(axis[:,2])>.9] = [1.,0.,0.]
     a = np.cross(axis,ref)
     a /= np.linalg.norm(a,axis=1)[:,None]
-    mu = np.clip((1+g*g-((1-g*g)/(1+g*z))**2)/(2*g),-1.,1.) if g else z
+    mu = np.clip((2*z+g*(3+z*z+g*(2*z+g*(z*z-1))))/(2*(1+g*z)**2),-1.,1.)
     tangent = np.cos(phi)[:,None]*a+np.sin(phi)[:,None]*np.cross(axis,a)
     return mu[:,None]*axis+np.sqrt(1-mu**2)[:,None]*tangent
 
@@ -92,6 +92,7 @@ class Kinetic:
         self.xs,self.targets = neutral_gas.parameters(s)
         self.dcs = dcs.pack(s)
         self.dcs_report = dcs.audit(s)
+        self.partial_dcs = dcs.partial_measurements(s["gas_partial_dcs"]) if s.get("gas_partial_dcs") else []
         self.dcs_experiment = dcs.experimental_convergence() if s.get('gas_dcs_experiment') else None
         self.line = s.get('cr_transition',0)
         self.gap = self.ratio_cr = 0.
@@ -267,7 +268,10 @@ class Kinetic:
             if ion_recoil:
                 target_v = drift[birth] if atoms else np.zeros((len(ids),3))
                 corr = self.s.get('gas_ion_cos',-1.)
-                partner = None if corr==-1. else angular(direction[birth],2*u(60)[birth]-1,2*np.pi*u(61)[birth],corr)
+                curve = self.s.get('gas_corr_curve')
+                if curve:
+                    corr = np.interp(energy[birth]/e,curve[::2],curve[1::2])
+                partner = None if not curve and corr==-1. else angular(direction[birth],2*u(60)[birth]-1,2*np.pi*u(61)[birth],corr)
                 primary,secondary,ion_v,sec = ion_products(previous[birth],target_v,self.masses[kind[birth]],
                                                           loss[birth],direction[birth],self.opal,u(6)[birth],partner)
             self.ledger[6] += a[ids,15]@sec

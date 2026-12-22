@@ -162,7 +162,11 @@ def transition_intervals(s):
         a,b = bounds.get((gas,lo),common),bounds.get((gas,hi),common)
         gap = (hi-lo)*unit
         width = (a+b)*unit
-        result.append(dict(gas=gas,line=line,lower_cm1=lo,upper_cm1=hi,
+        sigma = None
+        for index,u,v,cov in s.get('gas_line_cov',[]):
+            if line==index:
+                sigma = unit*np.sqrt(max(0.,u*u+v*v-2*cov))
+        result.append(dict(sigma_eV=sigma,gas=gas,line=line,lower_cm1=lo,upper_cm1=hi,
                            lower_bound_cm1=a,upper_bound_cm1=b,energy_eV=gap,
                            error_bound_eV=width,min_eV=max(0.,gap-width),max_eV=gap+width,
                            unresolved=bool(hi-lo<=a+b)))
@@ -207,7 +211,32 @@ def transverse(box,ids,src,j,neighbor,axis,total):
     return diff/shift[axis]
 
 
-def prolong(box,ids,cells,src,dst,progress=None):
+def weighted_slopes(box, ids, src, j):
+    parent = box[j]
+    width = parent[3]
+    samples, weights = [], []
+    for axis, size in enumerate(ids.shape[::-1]):
+        for offset in (-1, width):
+            index = parent[axis]+offset
+            if not 0 <= index < size:
+                continue
+            face = [slice(x,x+width) for x in parent[:3]]
+            face[axis] = index
+            neighbors, area = np.unique(ids[tuple(face[::-1])], return_counts=True)
+            samples.extend(neighbors)
+            weights.extend(area)
+    neighbors = box[samples]
+    delta = (neighbors[:,:3]-parent[:3]+.5*(neighbors[:,3:]-width))/width
+    totals = src[samples].sum(1)
+    valid = totals>0
+    delta = delta[valid]
+    weights = np.sqrt(np.asarray(weights)[valid]/np.sum(delta**2,axis=1))
+    diff = src[np.asarray(samples,dtype=int)[valid],1:]*(src[j].sum()/totals[valid,None])-src[j,1:]
+    gradient,_,rank,_ = np.linalg.lstsq(weights[:,None]*delta,weights[:,None]*diff,rcond=1e-10)
+    return gradient.T if rank==3 else np.zeros((src.shape[1]-1,3))
+
+
+def prolong(box,ids,cells,src,dst,progress=None,weighted=False):
     """Minmod of excited fractions, with the ground state closing the sum."""
     for i,child in enumerate(cells):
         if progress and i%1024==0:
@@ -221,7 +250,9 @@ def prolong(box,ids,cells,src,dst,progress=None):
         if total<=0:
             continue
         slopes = np.zeros((src.shape[1],3))
-        for axis,size in enumerate(ids.shape[::-1]):
+        if weighted:
+            slopes[1:] = weighted_slopes(box,ids,src,j)
+        for axis,size in enumerate(() if weighted else ids.shape[::-1]):
             if parent[axis]==0 or parent[axis]+w==size:
                 continue
             sides = []
@@ -350,6 +381,7 @@ class Fluids:
         self.impulse = np.zeros((len(self.q),3))
         self.starved = 0.
         self.events = np.zeros((len(self.edges),3))
+        self.leaf_trials = self.leaf_boxes = None
         self.cr_causes = np.zeros(7,np.int64)
         self.cr_map = np.zeros((self.p.grid.parents,8),np.int64) if self.p.s.get('gas_cr_map') else None
         self.cr_limited = self.cr_retries = self.cr_floor = self.cr_gpu = 0
@@ -377,7 +409,7 @@ class Fluids:
 
         if topology is not None and self.p.s.get('gas_amr_linear'):
             for old,new in zip(original,self.q):
-                prolong(*topology,self.p.grid.cells,old[:,5:],new[:,5:],getattr(self,'progress',None))
+                prolong(*topology,self.p.grid.cells,old[:,5:],new[:,5:],getattr(self,'progress',None),self.p.s.get('gas_amr_wls',False))
 
     def exchange(self,dt):
         # Local Maxwellian closure. Each pair conserves momentum and total energy.
@@ -679,7 +711,7 @@ class Fluids:
                 fields=np.column_stack((n,v,p/(n*k),p)).tolist()))
         causes = dict(reservoir=int(self.cr_causes[0]),population=int(self.cr_causes[1]),
                       energy=int(self.cr_causes[2]),gas_energy=self.cr_causes[3:3+len(self.q)].tolist())
-        return dict(self.budget(),cr_retry_map=self.retry_map(),transition_intervals=transition_intervals(self.p.s),
+        return dict(self.budget(),leaf_pitch_m=float(self.p.grid.spacing[0]/self.p.grid.factor) if self.leaf_trials is not None else None,leaf_trials=None if self.leaf_trials is None else np.column_stack((self.leaf_boxes,self.leaf_trials)).tolist(),cr_retry_map=self.retry_map(),transition_intervals=transition_intervals(self.p.s),
                     cr_retry_causes=causes,cr_retries=self.cr_retries,cr_min_fraction=self.cr_min,
                     cr_error_floor=self.cr_error_floor,cr_error=self.cr_error,cr_drift_J=self.cr_work,
                     cr_population_syncs=self.cr_syncs,cr_amr_transfers=self.cr_amr,cr_amr_reuse=self.cr_reuse,

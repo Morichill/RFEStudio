@@ -90,7 +90,7 @@ def coupled(adapter,kinetic=False,closure=False):
     if kinetic==6:
         cfg['series']['neutral_gases'][1][3] = 3.
         cfg['series'].update(gas_auto=True,gas_memory_ns=.1,gas_local=True,
-            gas_ion_cos=-.6,gas_cr_map=closure,gas_ion_recoil=True,gas_dcs_exact=True,gas_finite_mass=True,gas_energy_tols=[.0008,.0012] if closure else [],
+            gas_corr_curve=[5.,-.8,50.,.25],gas_leaf_rates=closure,gas_amr_wls=closure,gas_ion_cos=-.6,gas_cr_map=closure,gas_ion_recoil=True,gas_dcs_exact=True,gas_finite_mass=True,gas_energy_tols=[.0008,.0012] if closure else [],
             gas_cr_components=closure,gas_amr_linear=closure,gas_dcs_refine=True,
             gas_cr_energy_tol=.001 if closure else 0.,gas_cr_rate_recoil=closure,gas_cr_tolerances=[[1,8000,.0007]] if closure else [],
             gas_cr_mid=closure,gas_cr_species=closure,gas_cr_levels=closure,
@@ -157,6 +157,7 @@ def coupled(adapter,kinetic=False,closure=False):
             if closure:
                 print('CR systems, retries, floor, limited',b['cr_gpu_systems'],b['cr_retries'],b['cr_floor'],b['cr_limited'])
                 np.testing.assert_allclose(a['cr_energy_usage'],b['cr_energy_usage'],rtol=1.e-6)
+                assert a['leaf_trials']==b['leaf_trials']
                 assert a['cr_retry_map']==b['cr_retry_map']
                 counts = np.asarray(b['cr_retry_map']['counts'])
                 print('CR map',counts.shape,int(counts[:,0].sum()),int(counts[:,0].max()),np.count_nonzero(counts[:,0]))
@@ -403,6 +404,14 @@ def check_prolongation(card):
     result = mesh.levels(state,old[:,3]**3)
     fine = (new[:,3]==1)&(new[:,1]<2)
     np.testing.assert_allclose(result[fine,1],q[2,6]+.02*(new[fine,0]-8.5))
+    from multifluid import prolong
+    state.p.s['gas_amr_wls'] = True
+    state.amr_ready = None
+    expected = q[ids[tuple(new[:,2::-1].T)],5:].copy()
+    prolong(old,ids,new,q[:,5:],expected,weighted=True)
+    result = mesh.levels(state,old[:,3]**3)
+    np.testing.assert_allclose(result[:,:2],expected)
+    print('GPU weighted AMR and CPU agree')
     print('GPU linear AMR across coarse/fine faces, two gases OK')
 
 

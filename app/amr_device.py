@@ -398,6 +398,7 @@ __kernel void amr_levels(__global const double *old,__global const double *previ
     int first=(int)old[(b.z*ny+b.y)*nx+b.x];
     if(previous[5*first+3]>=b.w){
         int4 parent=convert_int4(vload4(0,previous+5*first));
+        int weighted=n0<0; n0=abs(n0);
         if(!n0 || parent.w==b.w){dst[t]=src[first*levels+l];return;}
         // One owner per species writes all of its levels, including the ground state.
         int n=l==0?n0:l==n0?n1:l==n0+n1?n2:l==n0+n1+n2?n3:0;
@@ -429,7 +430,28 @@ __kernel void amr_levels(__global const double *old,__global const double *previ
         for(int k=n-1;k>=0;k--){
             double3 slope=ground;
             if(k){
-                for(int h=0;h<3;h++){
+                if(weighted){
+                    double3 row0=0.,row1=0.,row2=0.,rhs=0.;
+                    for(int h=0;h<3;h++)for(int r=0;r<2;r++){
+                        int pos=parent[h]+(r?w:-1);
+                        if(pos<0||pos>=size[h])continue;
+                        int origin=center+(r?w:-1)*stride[h];
+                        for(int u=0;u<w;u++)for(int v=0;v<w;v++){
+                            int id=(int)old[origin+u*stride[(h+1)%3]+v*stride[(h+2)%3]];
+                            int4 neighbor=convert_int4(vload4(0,previous+5*id));
+                            double3 dx=(convert_double3(neighbor.xyz-parent.xyz)+.5*(neighbor.w-w))/w;
+                            int start=id*levels+l;
+                            double den=0.;
+                            for(int a=0;a<n;a++)den+=src[start+a];
+                            if(den<=0.)continue;
+                            double3 weighted_dx=dx/dot(dx,dx);
+                            row0+=dx.x*weighted_dx; row1+=dx.y*weighted_dx; row2+=dx.z*weighted_dx;
+                            rhs+=(src[start+k]*total/den-src[base+k])*weighted_dx;
+                        }
+                    }
+                    double det=dot(row0,cross(row1,row2));
+                    slope=det>1.e-12?(rhs.x*cross(row1,row2)+rhs.y*cross(row2,row0)+rhs.z*cross(row0,row1))/det:(double3)(0.);
+                }else for(int h=0;h<3;h++){
                     double diff[2]={0.,0.};
                     for(int r=0;r<2;r++){
                         int m=2*h+r;
@@ -594,6 +616,8 @@ class DeviceMap:
         if getattr(f,'amr_ready',None) is not c:
             c.upload(c.static[src],old,'amr_levels')
         counts = [len(ids) for ids in f.indices] if f.p.s.get('gas_amr_linear') else []
+        if counts and f.p.s.get('gas_amr_wls'):
+            counts[0] *= -1
         launch(c,'amr_levels',new.size,self.old,P(c.static['amr_prev']),P(c.static['amr_cells']),
                P(c.static[src]),P(c.static[dst]),*map(I,g.ids.shape[::-1]),I(n),*map(I,(counts+[0]*4)[:4]))
         c.read(c.static[dst],0,new,'amr_levels')
