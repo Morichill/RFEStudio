@@ -98,6 +98,8 @@ export function seriesInput(cfg,val,check){
  <small>Пустое поле применяет общий допуск. Суммарная ошибка всегда проверяется по общему допуску.</small>
  ${check('gas_amr_wls','Взвешенный МНК для линейной реконструкции AMR',s?.gas_amr_wls)}
  ${check('gas_leaf_rates','Доля отклонений по листьям · последний шаг CR',s?.gas_leaf_rates)}
+ <label>Таблица корреляции · E (эВ), средний косинус<textarea id="ap-gas_corr_table" placeholder="5 -0.8&#10;20 -0.3&#10;50 0.25">${esc((s?.gas_corr_table||[]).map(r=>r.join(' ')).join('\n'))}</textarea></label>
+ <label>Матрица ковариаций уровней · JSON<textarea id="ap-gas_cov_matrix" placeholder='{"levels":[[1,0],[1,8000]],"matrix":[[0.04,0.01],[0.01,0.01]]}'>${esc(s?.gas_cov_matrix?JSON.stringify(s.gas_cov_matrix):'')}</textarea></label>
  <label>Корреляция · E₀ g₀ E₁ g₁, энергии в эВ<input id="ap-gas_corr_curve" value="${esc((s?.gas_corr_curve||[]).join(' '))}"></label>
  <label>Ковариации · № перехода, u нижнего и верхнего уровней (см⁻¹), cov (см⁻²)<textarea id="ap-gas_line_cov">${esc((s?.gas_line_cov||[]).map(r=>r.join(' ')).join('\n'))}</textarea></label>
  <label>Частичные ДС · E (эВ), угол (°), ДС (м²/ср)<textarea id="ap-gas_partial_dcs">${esc((s?.gas_partial_dcs||[]).map(r=>r.join(' ')).join('\n'))}</textarea></label>
@@ -216,7 +218,7 @@ export function readSeries(c,read){
   if(![3,9].includes(v.length)||!v.map(Number).every(Number.isFinite))throw Error('Введите имя, массу, пропорцию и заряд иона.')
   return [name,...v.map(Number)]
  })
- for(const [name,width] of [['gas_velocity',3],['gas_lines',7],['gas_cascade',3],['gas_partial_dcs',3],['gas_line_cov',4]]){
+ for(const [name,width] of [['gas_velocity',3],['gas_lines',7],['gas_cascade',3],['gas_partial_dcs',3],['gas_line_cov',4],['gas_corr_table',2]]){
   const rows=$('ap-'+name).value.trim()
   if(rows)s[name]=rows.split(/\n+/).map(line=>{
    const values=line.trim().split(/\s+/).map(Number)
@@ -284,6 +286,11 @@ export function readSeries(c,read){
   if(row.length!==3||!row.every(Number.isFinite)||row[2]<0)throw Error('Для погрешности укажите газ, уровень и полуширину окна в см⁻¹.')
   return row
  })
+ const matrix=$('ap-gas_cov_matrix').value.trim()
+ if(matrix){
+  try{s.gas_cov_matrix=JSON.parse(matrix)}
+  catch{throw Error('Проверьте JSON матрицы ковариаций.')}
+ }
  const curve=$('ap-gas_corr_curve').value.trim()
  if(curve)s.gas_corr_curve=curve.split(/\s+/).map(Number)
  s.gas_ion_cos=$('ap-gas_ion_cos').valueAsNumber
@@ -532,6 +539,7 @@ export function seriesSummary({series:s}){
  ${s.records.some(r=>r.maxwell?.neutrals?.electrons?.frames)?'<button id="ap-eedf-export" type="button">Электроны AMR CSV</button>':''}
  ${s.records.some(r=>r.maxwell?.neutrals?.photo_hist?.length)?'<button id="ap-photo-export" type="button">Фотоэлектроны CSV</button>':''}
  ${s.records.some(r=>r.maxwell?.neutrals?.redistribution?.spectrum)?'<button id="ap-spectrum-export" type="button">Спектр газа CSV</button>':''}
+ ${s.records.some(r=>r.maxwell?.neutrals?.transition_covariance?.lines.length)?'<button id="ap-cov-export" type="button">Ковариации переходов CSV</button>':''}
  ${s.records.some(r=>r.maxwell?.neutrals?.leaf_trials)?'<button id="ap-leaf-export" type="button">Карта листьев CR · 3D CSV</button>':''}
  ${s.records.some(r=>r.maxwell?.neutrals?.cr_retry_map)?'<button id="ap-cr-map-export" type="button">Дробление CR · 3D CSV</button>':''}
  ${s.records.some(r=>r.maxwell?.neutrals?.components)?'<button id="ap-gas-export" type="button">Нейтральные газы 3D CSV</button>':''}
@@ -650,6 +658,11 @@ export function seriesMaps({series:s,cloud:n}){
    sets.push([(s.records[i].timeline.length?'Серия':'Импульс '+(i+1))+' · '+name,unit,rows,col,['ix','iy','thickness_nm','R','T','A'],n.step_um])
   }
  })
+ if($('ap-cov-export'))$('ap-cov-export').onclick=()=>{
+  const covariance=s.records.find(r=>r.maxwell?.neutrals?.transition_covariance?.lines.length).maxwell.neutrals.transition_covariance
+  csv('transition-covariance',['line',...covariance.lines.map(n=>'line_'+n+'_eV2')],
+   covariance.matrix_eV2.map((row,i)=>[covariance.lines[i],...row]))
+ }
  s.records.forEach((r,i)=>{
   const leaves=r.maxwell?.neutrals?.leaf_trials
   if(!leaves?.length)return
