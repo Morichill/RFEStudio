@@ -5,6 +5,25 @@ import lxcat
 import dcs
 
 
+def correlation_table(s):
+    """E in target-frame eV. Accept the original flat two-point curve."""
+    data = s.get('gas_corr_table',[])
+    if data:
+        if s.get('gas_corr_curve'):
+            raise ValueError('Укажите только одну зависимость g(E).')
+    else:
+        curve = s.get('gas_corr_curve',[])
+        data = [curve[:2],curve[2:]] if curve else []
+    if not data:
+        return np.empty((0,2))
+    table = np.asarray(data,dtype=float)
+    if (table.ndim!=2 or table.shape[1]!=2 or not 2<=len(table)<=1024
+        or not np.isfinite(table).all() or table[0,0]<0 or np.any(np.diff(table[:,0])<=0)
+        or np.any(abs(table[:,1])>.99) or not s.get('gas_ion_recoil')):
+        raise ValueError('Для таблицы g(E) нужны отдача, 2–1024 возрастающих энергии и |g| ≤ 0,99.')
+    return np.ascontiguousarray(table)
+
+
 def validate(s,cfg):
     rows = s.get('neutral_gases',[])
     tables = s.get('neutral_tables',[])
@@ -20,10 +39,10 @@ def validate(s,cfg):
     for flag,dependency in [('gas_amr_wls','gas_amr_linear'),('gas_leaf_rates','gas_eedf_cr')]:
         if type(s.get(flag,False))!=bool or s.get(flag) and not s.get(dependency):
             raise ValueError(f'{flag} требует {dependency}')
-    curve = s.get('gas_corr_curve',[])
-    if curve and (len(curve)!=4 or not np.isfinite(curve).all() or not 0<=curve[0]<curve[2]
-                  or max(abs(curve[1]),abs(curve[3]))>.99 or not s.get('gas_ion_recoil')):
-        raise ValueError('Для g(E) нужны отдача и две возрастающие энергии, |g| ≤ 0,99.')
+    correlation_table(s)
+    if s.get('gas_cov_matrix'):
+        from multifluid import propagated_covariance
+        propagated_covariance(s)
     seen = set()
     for index,u,v,cov in s.get('gas_line_cov',[]):
         if (not np.isfinite([index,u,v,cov]).all() or index!=int(index) or not 1<=index<=len(s.get('gas_lines',[]))

@@ -87,6 +87,12 @@ def estimate(kind,d,nbytes=0):
                             from spatial import angular_limit
                             leaves = angular_limit(spatial, voxels)
                             series = controls.get('series',{})
+                            covariance = series.get('gas_cov_matrix')
+                            if covariance:
+                                levels = len(covariance['levels'])
+                                lines = len(series.get('gas_lines',[]))
+                                ram += 128*(levels**2+lines**2*series.get('shots',1))
+                                disk += 32*lines**2*series.get('shots',1)
                             if series.get('gas_leaf_rates'):
                                 ram += (1024*leaves+256*(controls['side']*2**spatial['angular'].get('depth',1))**2)*series.get('shots',1)
                                 disk += 256*leaves*series.get('shots',1)

@@ -51,6 +51,32 @@ class Control(unittest.TestCase):
         lines = transition_intervals(settings(gas_line_cov=[[1,.1,.1,.01]]))
         self.assertAlmostEqual(lines[0]['sigma_eV'],0.,places=11)
 
+    def test_covariance_matrix(self):
+        from scipy.constants import h,c,e
+        from multifluid import propagated_covariance,transition_intervals
+        s = settings(gas_lines=[[1,0,8000],[1,8000,12000],[1,0,12000]])
+        matrix = np.ones((3,3))*.75+np.diag([1.,4.,9.])
+        s['gas_cov_matrix'] = dict(levels=[[1,0],[1,8000],[1,12000]],matrix=matrix.tolist())
+        result = propagated_covariance(s)
+        unit = 100*h*c/e
+        np.testing.assert_allclose(np.asarray(result['matrix_eV2'])/unit**2,
+                                   [[5,-4,1],[-4,13,9],[1,9,10]])
+        self.assertAlmostEqual(transition_intervals(s,result)[1]['sigma_eV']/unit,np.sqrt(13))
+        s['gas_cov_matrix']['matrix'] = [[1,2,0],[2,1,0],[0,0,1]]
+        with self.assertRaises(ValueError):
+            propagated_covariance(s)
+
+    def test_correlation_table(self):
+        from neutral_gas import correlation_table
+        table = [[5,-.8],[20,-.3],[50,.25]]
+        s = dict(gas_ion_recoil=True,gas_corr_table=table)
+        x,y = correlation_table(s).T
+        np.testing.assert_allclose(np.interp([0,5,12.5,35,60],x,y),[-.8,-.8,-.55,-.025,.25])
+        np.testing.assert_array_equal(correlation_table(dict(gas_ion_recoil=True,gas_corr_curve=[5,-.8,50,.25])),
+                                      [table[0],table[-1]])
+        with self.assertRaises(ValueError):
+            correlation_table(dict(gas_ion_recoil=True,gas_corr_table=table[::-1]))
+
     def test_energy_dependent_angles(self):
         rng = np.random.default_rng(42)
         g = np.repeat([-.8,0.,.6],20000)

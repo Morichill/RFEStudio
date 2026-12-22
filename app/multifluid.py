@@ -150,13 +150,54 @@ def layout(s):
     return levels,edges
 
 
-def transition_intervals(s):
+def propagated_covariance(s):
+    """Propagate the labeled level matrix to transitions covered by it."""
+    from scipy.constants import e
+    spec = s.get('gas_cov_matrix')
+    if not spec:
+        return None
+    if not isinstance(spec,dict) or not isinstance(spec.get('levels'),list):
+        raise ValueError('Укажите уровни и матрицу ковариаций.')
+    labels = [tuple(row) for row in spec['levels']]
+    lines = s.get('gas_lines',[])
+    known = {(gas,x) for gas,lo,hi,*_ in lines for x in (lo,hi)}
+    index = {label:i for i,label in enumerate(labels)}
+    n = len(index)
+    matrix = np.asarray(spec.get('matrix'),dtype=float)
+    if (len(labels)!=n or not 1<=n<=512 or any(label not in known for label in labels)
+        or matrix.shape!=(n,n) or not np.isfinite(matrix).all()):
+        raise ValueError('Матрица должна соответствовать уникальным уровням выбранных переходов.')
+    scale = abs(matrix).max()
+    norm = matrix/scale if scale else matrix
+    if not np.allclose(norm,norm.T,rtol=0.,atol=1.e-12) or np.any(matrix.diagonal()<0):
+        raise ValueError('Матрица ковариаций должна быть симметричной с неотрицательной диагональю.')
+    norm = .5*(norm+norm.T)
+    if np.linalg.eigvalsh(norm)[0]<-1.e-10:
+        raise ValueError('Матрица ковариаций должна быть положительно полуопределённой.')
+    selected,lower,upper = [],[],[]
+    for i,(gas,lo,hi,*_) in enumerate(lines,1):
+        a,b = index.get((gas,lo)),index.get((gas,hi))
+        if a is not None and b is not None:
+            selected.append(i)
+            lower.append(a)
+            upper.append(b)
+    ll,uu = np.ix_(lower,lower),np.ix_(upper,upper)
+    lu,ul = np.ix_(lower,upper),np.ix_(upper,lower)
+    covariance = (norm[uu]+norm[ll]-norm[lu]-norm[ul])*((100*h*c/e)**2*scale)
+    return dict(lines=selected,matrix_eV2=covariance.tolist())
+
+
+def transition_intervals(s, covariance=None):
     """Absolute matching windows as conservative bounds, not standard deviations."""
     from dcs import windows
     from scipy.constants import e
     bounds = windows(s)
     common = s.get('gas_level_uncertainty',0.)
     unit = 100*h*c/e
+    sigma_matrix = {} if covariance is None else {
+        line: np.sqrt(max(0.,row[i]))
+        for i,(line,row) in enumerate(zip(covariance['lines'],covariance['matrix_eV2']))
+    }
     result = []
     for line,(gas,lo,hi,*_) in enumerate(s.get('gas_lines',[]),1):
         a,b = bounds.get((gas,lo),common),bounds.get((gas,hi),common)
@@ -166,7 +207,7 @@ def transition_intervals(s):
         for index,u,v,cov in s.get('gas_line_cov',[]):
             if line==index:
                 sigma = unit*np.sqrt(max(0.,u*u+v*v-2*cov))
-        result.append(dict(sigma_eV=sigma,gas=gas,line=line,lower_cm1=lo,upper_cm1=hi,
+        result.append(dict(sigma_eV=sigma_matrix.get(line,sigma),gas=gas,line=line,lower_cm1=lo,upper_cm1=hi,
                            lower_bound_cm1=a,upper_bound_cm1=b,energy_eV=gap,
                            error_bound_eV=width,min_eV=max(0.,gap-width),max_eV=gap+width,
                            unresolved=bool(hi-lo<=a+b)))
@@ -330,6 +371,7 @@ class Fluids:
         self.levels,self.edges = layout(p.s)
         self.indices = [np.array([i for i,(g,_) in enumerate(self.levels) if g==j],int)
                         for j in range(len(p.targets))]
+        self.line_covariance = propagated_covariance(p.s)
         self.energy = np.array([x*100*h*c for _,x in self.levels])
         self.q = []
         g = p.grid
@@ -711,7 +753,8 @@ class Fluids:
                 fields=np.column_stack((n,v,p/(n*k),p)).tolist()))
         causes = dict(reservoir=int(self.cr_causes[0]),population=int(self.cr_causes[1]),
                       energy=int(self.cr_causes[2]),gas_energy=self.cr_causes[3:3+len(self.q)].tolist())
-        return dict(self.budget(),leaf_pitch_m=float(self.p.grid.spacing[0]/self.p.grid.factor) if self.leaf_trials is not None else None,leaf_trials=None if self.leaf_trials is None else np.column_stack((self.leaf_boxes,self.leaf_trials)).tolist(),cr_retry_map=self.retry_map(),transition_intervals=transition_intervals(self.p.s),
+        return dict(self.budget(),leaf_pitch_m=float(self.p.grid.spacing[0]/self.p.grid.factor) if self.leaf_trials is not None else None,leaf_trials=None if self.leaf_trials is None else np.column_stack((self.leaf_boxes,self.leaf_trials)).tolist(),cr_retry_map=self.retry_map(),transition_intervals=transition_intervals(self.p.s,self.line_covariance),
+                    transition_covariance=self.line_covariance,
                     cr_retry_causes=causes,cr_retries=self.cr_retries,cr_min_fraction=self.cr_min,
                     cr_error_floor=self.cr_error_floor,cr_error=self.cr_error,cr_drift_J=self.cr_work,
                     cr_population_syncs=self.cr_syncs,cr_amr_transfers=self.cr_amr,cr_amr_reuse=self.cr_reuse,

@@ -85,6 +85,7 @@ def relax(wave,p,steps):
 class Kinetic:
     def __init__(self,g,ne,s):
         self.s = s
+        self.corr_table = neutral_gas.correlation_table(s)
         self.mass = s.get('ion_u',40.)*atomic_mass
         self.tick = self.error = self.crossings = self.before = self.after = 0
         self.events = np.zeros(5)
@@ -268,10 +269,10 @@ class Kinetic:
             if ion_recoil:
                 target_v = drift[birth] if atoms else np.zeros((len(ids),3))
                 corr = self.s.get('gas_ion_cos',-1.)
-                curve = self.s.get('gas_corr_curve')
-                if curve:
-                    corr = np.interp(energy[birth]/e,curve[::2],curve[1::2])
-                partner = None if not curve and corr==-1. else angular(direction[birth],2*u(60)[birth]-1,2*np.pi*u(61)[birth],corr)
+                table = self.corr_table
+                if len(table):
+                    corr = np.interp(energy[birth]/e,table[:,0],table[:,1])
+                partner = None if not len(table) and corr==-1. else angular(direction[birth],2*u(60)[birth]-1,2*np.pi*u(61)[birth],corr)
                 primary,secondary,ion_v,sec = ion_products(previous[birth],target_v,self.masses[kind[birth]],
                                                           loss[birth],direction[birth],self.opal,u(6)[birth],partner)
             self.ledger[6] += a[ids,15]@sec

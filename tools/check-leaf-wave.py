@@ -90,7 +90,7 @@ def coupled(adapter,kinetic=False,closure=False):
     if kinetic==6:
         cfg['series']['neutral_gases'][1][3] = 3.
         cfg['series'].update(gas_auto=True,gas_memory_ns=.1,gas_local=True,
-            gas_corr_curve=[5.,-.8,50.,.25],gas_leaf_rates=closure,gas_amr_wls=closure,gas_ion_cos=-.6,gas_cr_map=closure,gas_ion_recoil=True,gas_dcs_exact=True,gas_finite_mass=True,gas_energy_tols=[.0008,.0012] if closure else [],
+            gas_corr_table=[[5.,-.8],[20.,-.3],[50.,.25]],gas_leaf_rates=closure,gas_amr_wls=closure,gas_ion_cos=-.6,gas_cr_map=closure,gas_ion_recoil=True,gas_dcs_exact=True,gas_finite_mass=True,gas_energy_tols=[.0008,.0012] if closure else [],
             gas_cr_components=closure,gas_amr_linear=closure,gas_dcs_refine=True,
             gas_cr_energy_tol=.001 if closure else 0.,gas_cr_rate_recoil=closure,gas_cr_tolerances=[[1,8000,.0007]] if closure else [],
             gas_cr_mid=closure,gas_cr_species=closure,gas_cr_levels=closure,
@@ -411,15 +411,25 @@ def check_prolongation(card):
     prolong(old,ids,new,q[:,5:],expected,weighted=True)
     result = mesh.levels(state,old[:,3]**3)
     np.testing.assert_allclose(result[:,:2],expected)
-    print('GPU weighted AMR and CPU agree')
+    # Exercise multiple RHS batches and a species absent at one face.
+    fractions = np.column_stack([q[:,6]/20*(1+k/20) for k in range(10)])
+    src = np.column_stack((1-fractions.sum(1),fractions))
+    src[0] = 0.
+    state.q = [np.column_stack((q[:,:5],src))]
+    state.levels,state.indices,state.amr_ready = range(11),[list(range(11))],None
+    expected = src[ids[tuple(new[:,2::-1].T)]].copy()
+    prolong(old,ids,new,src,expected,weighted=True)
+    result = mesh.levels(state,old[:,3]**3)
+    np.testing.assert_allclose(result,expected,atol=1.e-14)
+    print('GPU weighted AMR and CPU agree, including 11 levels and empty neighbor')
     print('GPU linear AMR across coarse/fine faces, two gases OK')
 
 
 def benchmark(adapter):
     from particle_gpu import GPU
     card = GPU(adapter,125,extended=True,spatial=True,angular=True,pic=dict(pic_pairs=128,pic_xs=56,kinetic_stats=120,cr_queue=44,electron_fields=120,
-        cr_inputs=144,cr_matrix=144,cr_rhs=264,cr_population=1024,cr_weights=16,cr_compact=144,
-        cr_amr=1024,amr_prev=680,amr_cells=1280,amr_ids=1536))
+        cr_inputs=144,cr_matrix=144,cr_rhs=264,cr_population=4096,cr_weights=16,cr_compact=144,
+        cr_amr=4096,amr_prev=680,amr_cells=1280,amr_ids=1536))
     try:
         check_prolongation(card)
         check_controller(card)

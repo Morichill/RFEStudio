@@ -408,6 +408,59 @@ __kernel void amr_levels(__global const double *old,__global const double *previ
         for(int k=0;k<n;k++)total+=src[base+k];
         int3 size=(int3)(nx,ny,nz),stride=(int3)(1,nx,nx*ny);
         int center=(parent.z*ny+parent.y)*nx+parent.x;
+        if(weighted){
+            // Batch eight right-hand sides. The normal matrix belongs to the
+            // occupied stencil of this species, and is factored only once.
+            double3 shift=(convert_double3(b.xyz-parent.xyz)+.5*(b.w-w))/w;
+            double3 row0=0.,row1=0.,row2=0.,inv0=0.,inv1=0.,inv2=0.,ground=0.;
+            double alpha=1.;
+            for(int start=1;start<n;start+=8){
+                double3 rhs[8];
+                int count=min(8,n-start);
+                for(int k=0;k<count;k++)rhs[k]=0.;
+                for(int h=0;h<3;h++)for(int r=0;r<2;r++){
+                    int pos=parent[h]+(r?w:-1);
+                    if(pos<0||pos>=size[h])continue;
+                    int origin=center+(r?w:-1)*stride[h];
+                    int candidate=(int)old[origin];
+                    int span=previous[5*candidate+3]>=w?1:w;
+                    double area=span==1?w*w:1.;
+                    for(int u=0;u<span;u++)for(int v=0;v<span;v++){
+                        int id=(int)old[origin+u*stride[(h+1)%3]+v*stride[(h+2)%3]];
+                        int4 neighbor=convert_int4(vload4(0,previous+5*id));
+                        int offset=id*levels+l;
+                        double den=0.;
+                        for(int k=0;k<n;k++)den+=src[offset+k];
+                        if(den<=0.)continue;
+                        double3 dx=(convert_double3(neighbor.xyz-parent.xyz)+.5*(neighbor.w-w))/w;
+                        double3 weight=dx*(area/dot(dx,dx));
+                        if(start==1){
+                            row0+=dx.x*weight;row1+=dx.y*weight;row2+=dx.z*weight;
+                        }
+                        double factor=total/den;
+                        for(int k=0;k<count;k++)
+                            rhs[k]+=(src[offset+start+k]*factor-src[base+start+k])*weight;
+                    }
+                }
+                if(start==1){
+                    double3 col0=cross(row1,row2),col1=cross(row2,row0),col2=cross(row0,row1);
+                    double det=dot(row0,col0);
+                    if(det>1.e-12){inv0=col0/det;inv1=col1/det;inv2=col2/det;}
+                }
+                for(int k=0;k<count;k++){
+                    double3 slope=rhs[k].x*inv0+rhs[k].y*inv1+rhs[k].z*inv2;
+                    double bound=.5*(fabs(slope.x)+fabs(slope.y)+fabs(slope.z));
+                    if(bound>0.)alpha=fmin(alpha,src[base+start+k]/bound);
+                    ground-=slope;
+                    dst[t+start+k]=dot(slope,shift);
+                }
+            }
+            double bound=.5*(fabs(ground.x)+fabs(ground.y)+fabs(ground.z));
+            if(bound>0.)alpha=fmin(alpha,src[base]/bound);
+            dst[t]=src[base]+alpha*dot(ground,shift);
+            for(int k=1;k<n;k++)dst[t+k]=src[base+k]+alpha*dst[t+k];
+            return;
+        }
         // A nonconforming face is integrated tile by tile only on the fine side.
         int side[6];
         double scale[6];
@@ -430,28 +483,7 @@ __kernel void amr_levels(__global const double *old,__global const double *previ
         for(int k=n-1;k>=0;k--){
             double3 slope=ground;
             if(k){
-                if(weighted){
-                    double3 row0=0.,row1=0.,row2=0.,rhs=0.;
-                    for(int h=0;h<3;h++)for(int r=0;r<2;r++){
-                        int pos=parent[h]+(r?w:-1);
-                        if(pos<0||pos>=size[h])continue;
-                        int origin=center+(r?w:-1)*stride[h];
-                        for(int u=0;u<w;u++)for(int v=0;v<w;v++){
-                            int id=(int)old[origin+u*stride[(h+1)%3]+v*stride[(h+2)%3]];
-                            int4 neighbor=convert_int4(vload4(0,previous+5*id));
-                            double3 dx=(convert_double3(neighbor.xyz-parent.xyz)+.5*(neighbor.w-w))/w;
-                            int start=id*levels+l;
-                            double den=0.;
-                            for(int a=0;a<n;a++)den+=src[start+a];
-                            if(den<=0.)continue;
-                            double3 weighted_dx=dx/dot(dx,dx);
-                            row0+=dx.x*weighted_dx; row1+=dx.y*weighted_dx; row2+=dx.z*weighted_dx;
-                            rhs+=(src[start+k]*total/den-src[base+k])*weighted_dx;
-                        }
-                    }
-                    double det=dot(row0,cross(row1,row2));
-                    slope=det>1.e-12?(rhs.x*cross(row1,row2)+rhs.y*cross(row2,row0)+rhs.z*cross(row0,row1))/det:(double3)(0.);
-                }else for(int h=0;h<3;h++){
+                for(int h=0;h<3;h++){
                     double diff[2]={0.,0.};
                     for(int r=0;r<2;r++){
                         int m=2*h+r;

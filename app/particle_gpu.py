@@ -200,6 +200,8 @@ def pic_buffers(cfg):
         topology['pic_normal'] = leaves*6*(120 if s.get('pml') else 88)
         if s.get('pml'):
             topology['pic_sigma'] = leaves*24
+    if s.get('gas_corr_table') or s.get('gas_corr_curve'):
+        topology['pic_corr'] = 16*len(neutral_gas.correlation_table(s))
     return dict(**topology,pic_pairs=pairs*128,pic_rows=leaves*256,pic_args=(92+(pairs if s.get("neutral_gases") else 0))*8,pic_bath=8*multifluid.stride(s)*leaves,
                 pic_xs=neutral_gas.parameters(s)[0].nbytes,
                 pic_bins=8*(leaves+pairs),pic_stats=33*8*leaves,pic_flux=6*leaves*8,
