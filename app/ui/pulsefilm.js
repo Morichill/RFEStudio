@@ -96,6 +96,7 @@ export function seriesInput(cfg,val,check){
  ${check('gas_cr_components','Проверять ошибку энергии отдельно для каждого газа',s?.gas_cr_components)}
  <label>Допуски по газам · доли запаса в порядке смеси<input id="ap-gas_energy_tols" placeholder="0.0008 0.0012" value="${esc((s?.gas_energy_tols||[]).join(' '))}"></label>
  <small>Пустое поле применяет общий допуск. Суммарная ошибка всегда проверяется по общему допуску.</small>
+ ${check('gas_cr_map','Карта причин дробления шага CR · сумма по Z и 3D CSV',s?.gas_cr_map)}
  ${check('gas_amr_linear','Восстанавливать доли уровней линейно при дроблении AMR',s?.gas_amr_linear)}
  <label>Допуск ошибки населённостей CR · 0 без оценки<input id="ap-gas_cr_tol" type="number" min="0" max="1" step="any" value="${esc(s?.gas_cr_tol??0)}"></label>
  ${check('gas_cr_levels','Контролировать относительную ошибку каждого уровня',s?.gas_cr_levels)}
@@ -112,6 +113,8 @@ export function seriesInput(cfg,val,check){
  <label>Индивидуальные погрешности · газ, уровень и ± см⁻¹<textarea id="ap-gas_level_errors" rows="2" placeholder="1 8000 0.05">${esc((s?.gas_level_errors||[]).map(r=>r.join(' ')).join('\n'))}</textarea></label>
  ${check('gas_finite_mass','Конечная масса атома в MCC · углы в системе центра масс',s?.gas_finite_mass)}
  ${check('gas_ion_recoil','Отдача иона при ионизации двумя выходящими электронами',s?.gas_ion_recoil)}
+ <label>Средний косинус угла между электронами · −1 встречные, 0 изотропно<input id="ap-gas_ion_cos" type="number" step="any" min="-1" max="0.99" value="${esc(s?.gas_ion_cos??-1)}"></label>
+ ${check('gas_dcs_experiment','Проверить угловую сетку на измерениях NF₃ · 20–130°',s?.gas_dcs_experiment)}
  ${check('gas_dcs_exact','Точная выборка из линейных участков ДС без дробления',s?.gas_dcs_exact)}
  <small>При точной выборке уточнение сетки пропускается. Между узлами сечение линейно по cos θ.</small>
  ${check('gas_dcs_refine','Уточнять угловую сетку в интервалах с резким изменением ДС',s?.gas_dcs_refine)}
@@ -200,7 +203,7 @@ export function readSeries(c,read){
  const s=c.series=Object.fromEntries(opts.map(([key])=>[key,read('film-'+key)]))
  s.continue_plume=$('ap-continue').checked
  s.feedback=$('ap-feedback').checked
- for(const key of ['burst','backheat','recycle','separate','em','gpu_field','coherent','maxwell','leaf_wave','pic','wall_diffusion','ions','mcc','coulomb','local_pairs','pic_heat','gas_feedback','gas_motion','gas_doppler','gas_auto','gas_local','gas_adaptive','gas_local_te','gas_tensor','gas_rates','gas_eedf_cr','gas_cr_drift','gas_cr_species','gas_cr_rate_recoil','gas_dcs_strict','gas_finite_mass','gas_ion_recoil','gas_dcs_exact','gas_cr_components','gas_amr_linear','gas_dcs_refine','gas_cr_mid','gas_cr_levels','gas_cr_selective','gas_independent','closed_energy','dense_pairs','face_ampere','energy_projection','field_amr','wall_fitted'])s[key]=$('ap-'+key).checked
+ for(const key of ['burst','backheat','recycle','separate','em','gpu_field','coherent','maxwell','leaf_wave','pic','wall_diffusion','ions','mcc','coulomb','local_pairs','pic_heat','gas_feedback','gas_motion','gas_doppler','gas_auto','gas_local','gas_adaptive','gas_local_te','gas_tensor','gas_rates','gas_eedf_cr','gas_cr_drift','gas_cr_species','gas_cr_rate_recoil','gas_dcs_strict','gas_finite_mass','gas_ion_recoil','gas_cr_map','gas_dcs_experiment','gas_dcs_exact','gas_cr_components','gas_amr_linear','gas_dcs_refine','gas_cr_mid','gas_cr_levels','gas_cr_selective','gas_independent','closed_energy','dense_pairs','face_ampere','energy_projection','field_amr','wall_fitted'])s[key]=$('ap-'+key).checked
  const species=$('ap-species').value.trim()
  if(species)s.species=species.split(/\n+/).map(line=>{
   const [name,...v]=line.trim().split(/\s+/)
@@ -275,6 +278,11 @@ export function readSeries(c,read){
   if(row.length!==3||!row.every(Number.isFinite)||row[2]<0)throw Error('Для погрешности укажите газ, уровень и полуширину окна в см⁻¹.')
   return row
  })
+ s.gas_ion_cos=$('ap-gas_ion_cos').valueAsNumber
+ const corr=Math.abs(s.gas_ion_cos)
+ if(s.gas_ion_cos!==-1&&(!s.gas_ion_recoil||!(corr===0||corr>=1e-6&&corr<=.99)))throw Error('Для корреляции включите отдачу при ионизации. Допустимы −1, 0 или 0,000001 ≤ |g| ≤ 0,99.')
+ if(s.gas_cr_map&&!s.gas_eedf_cr)throw Error('Для карты дробления включите связь ФРЭЭ с CR.')
+ if(s.gas_dcs_experiment&&!s.mcc)throw Error('Для контрольной таблицы NF₃ включите MCC.')
  if(s.gas_ion_recoil&&!s.gas_finite_mass)throw Error('Для отдачи при ионизации включите конечную массу атома.')
  if(s.gas_finite_mass&&!(s.mcc&&s.gas_feedback))throw Error('Для конечной массы включите MCC и обратную связь газа.')
  if(s.gas_cr_components&&!s.gas_cr_energy_tol)throw Error('Для покомпонентного контроля задайте допуск энергии.')
@@ -417,6 +425,14 @@ export function seriesSummary({series:s}){
   const v=tensorMeans(f)
   return [i+1,f.step,...v.map(x=>x==null?'—':x.toPrecision(5))]
  })))+
+ (s.records.find(r=>r.maxwell?.neutrals?.transition_intervals?.length)?.maxwell.neutrals.transition_intervals
+  ?table(['Газ','Переход','Уровни, см⁻¹','Энергия, эВ','Граница ошибки, эВ','Мин., эВ','Макс., эВ','Интервалы уровней'],
+   s.records.find(r=>r.maxwell?.neutrals?.transition_intervals?.length).maxwell.neutrals.transition_intervals.map(d=>
+    [d.gas,d.line,d.lower_cm1+' → '+d.upper_cm1,...[d.energy_eV,d.error_bound_eV,d.min_eV,d.max_eV].map(x=>x.toPrecision(6)),d.unresolved?'перекрываются':'разделены'])):'')+
+ (s.records.some(r=>r.maxwell?.dcs_experiment)?'<p>NF₃ · упругое рассеяние 20–130°. Погрешность измерений ДС 15%. RMS по пяти исключённым углам. Изменения интегралов относительно шага 10°.</p>'+
+  table(['Энергия, эВ','Шаг, °','σ, м²','σmt, м²','Δσ, %','Δσmt, %','RMS, %'],
+   s.records.find(r=>r.maxwell?.dcs_experiment).maxwell.dcs_experiment.rows.flatMap(d=>d.partial_m2.map(([a,b],k)=>
+    [d.energy_eV,[40,20,10][k],a.toExponential(4),b.toExponential(4),...(k===2?['—','—','—']:[...d.relative_to_fine[k],d.held_out_rms[k]].map(x=>fmt(100*x)))]))):'')+
  (s.records.some(r=>r.maxwell?.dcs_report?.length)?table(
   ['Окно','Газ','Канал ДС','Переход','Режим','Проверено','Без эталона','Выше допуска','E макс. ошибки, эВ','∫ ДС, м²','Эталон, м²','Расхождение, %'],
   s.records.flatMap((r,i)=>(r.maxwell?.dcs_report||[]).map(d=>[i+1,d.gas,d.channel,d.line||'все',d.discrete===false?'только сверка':'MCC',d.checked,d.missing,d.mismatch,
@@ -506,6 +522,7 @@ export function seriesSummary({series:s}){
  ${s.records.some(r=>r.maxwell?.neutrals?.electrons?.frames)?'<button id="ap-eedf-export" type="button">Электроны AMR CSV</button>':''}
  ${s.records.some(r=>r.maxwell?.neutrals?.photo_hist?.length)?'<button id="ap-photo-export" type="button">Фотоэлектроны CSV</button>':''}
  ${s.records.some(r=>r.maxwell?.neutrals?.redistribution?.spectrum)?'<button id="ap-spectrum-export" type="button">Спектр газа CSV</button>':''}
+ ${s.records.some(r=>r.maxwell?.neutrals?.cr_retry_map)?'<button id="ap-cr-map-export" type="button">Дробление CR · 3D CSV</button>':''}
  ${s.records.some(r=>r.maxwell?.neutrals?.components)?'<button id="ap-gas-export" type="button">Нейтральные газы 3D CSV</button>':''}
  <button id="ap-path-export"  type="button">Траектории CSV</button>
  <p>Максимум поля взвеси в последнем расчёте ${fmt(s.records.at(-1).peak_field)} В/м. Столкновений пробных частиц ${s.records.at(-1).hits}.</p>`
@@ -622,6 +639,23 @@ export function seriesMaps({series:s,cloud:n}){
    sets.push([(s.records[i].timeline.length?'Серия':'Импульс '+(i+1))+' · '+name,unit,rows,col,['ix','iy','thickness_nm','R','T','A'],n.step_um])
   }
  })
+ const crMaps=s.records.map(r=>r.maxwell?.neutrals?.cr_retry_map)
+ crMaps.forEach((m,i)=>{
+  if(!m)return
+  const [,ny,nx]=m.shape_zyx
+  const rows=Array.from({length:nx*ny},(_,j)=>[j%nx,Math.floor(j/nx),...m.columns.map(()=>0)])
+  m.counts.forEach((v,j)=>v.forEach((x,k)=>rows[j%rows.length][k+2]+=x))
+  const labels=['все повторы','запас энергии','населённости','ошибка энергии']
+  m.columns.forEach((name,k)=>sets.push(['Окно '+(i+1)+' · CR · сумма по Z · '+(labels[k]||'газ '+(k-3)),
+   'повторов',rows,k+2,['ix','iy',...m.columns],m.spacing_m[0]*1e6]))
+ })
+ if($('ap-cr-map-export'))$('ap-cr-map-export').onclick=()=>csv('cr-retries-3d',
+  ['window','ix','iy','iz','dx_m','dy_m','dz_m',...crMaps.find(Boolean).columns],
+  crMaps.flatMap((m,i)=>{
+   if(!m)return []
+   const [,ny,nx]=m.shape_zyx
+   return m.counts.map((v,j)=>[i+1,j%nx,Math.floor(j/nx)%ny,Math.floor(j/(nx*ny)),...m.spacing_m,...v])
+  }))
  $('ap-series-export').onclick=()=>csv('series',[...header,'pulse_uJ','peak_field_V_m','contacts','energy_error','FDTD_R','FDTD_T','FDTD_A',...carry],
    s.rows.map((r,i)=>[...r,s.records[i].pulse_uJ,s.records[i].peak_field,s.records[i].hits,s.records[i].energy_error,
      ...['R','T','A'].map(k=>s.fdtd[i]?.[k]??''),...carry.map(k=>s.records[i][k])]))
