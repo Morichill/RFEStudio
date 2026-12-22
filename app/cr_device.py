@@ -99,7 +99,7 @@ __kernel void cr_matrix(__global double *work,__global double *rows,
         __global int *queue,int start,int cells,int levels,int gases,
         __global const double *D,__global const double *state,__global double *trial,double mass,
         __global double *population,__global const double *weights,__global double *compact,
-        __global const double *mom,__global double *vel,__global double *hazards,int resident,int selective,double tick,double etol,int components){
+        __global const double *mom,__global double *vel,__global double *hazards,int resident,int selective,double tick,double etol,int components,int individual,double t0,double t1,double t2,double t3){
     int i=get_global_id(0);
     __global double *a=work+i*n*(n+1),*b=rows+i*(3*n+2*lines+3);
     __global double *avg=b+n,*mid=b+2*n,*events=mid+n;
@@ -183,12 +183,18 @@ __kernel void cr_matrix(__global double *work,__global double *rows,
             need+=part;
             if(components)balance[(int)q[0]]+=part;
         }
+        double usage=0.;
         if(etol>0.){
             energy_err=fabs(need-whole);
+            if(individual){
+                double4 limits=(double4)(t0,t1,t2,t3);
+                usage=energy_err/args[3]/etol;
+                for(int k=0;k<4;k++)usage=fmax(usage,fabs(balance[k])/args[3]/limits[k]);
+            }
             if(components)for(int k=0;k<4;k++)energy_err=fmax(energy_err,fabs(balance[k]));
             energy_err/=args[3];
         }
-        if(step>1&&((eta>0.&&need>eta*args[3])||(tol>0.&&err>tol)||energy_err>etol)){
+        if(step>1&&((eta>0.&&need>eta*args[3])||(tol>0.&&err>tol)||(individual?usage>1.:energy_err>etol))){
             step/=2;retries++;continue;
         }
         if(start>=0){
@@ -215,7 +221,8 @@ __kernel void cr_matrix(__global double *work,__global double *rows,
                 hazards[base+1]=avg[(int)xs[7*j+2]]*(tick*step*factor);
             }
             out+=2*lines;
-            out[0]=step;out[1]=retries;out[2]=err;out[3]=energy_err;
+            // Ticks are in 1..32. Pack the two integers exactly to keep a fixed stride.
+            out[0]=step+64*retries;out[1]=usage;out[2]=err;out[3]=energy_err;
             return;
         }
         events[2*lines]=step;events[2*lines+1]=retries;events[2*lines+2]=err;
@@ -375,6 +382,7 @@ def solve(p,pop,idx,tick,step,energy,eta,tol,start=-1,levels=False,mid=False,tim
     xs = card.resident('pic_xs',p.xs,lambda:p.xs)
     src = P(card.static['cr_inputs'])
     card.upload(src,rows,'cr_matrix')
+    limits = p.s.get('gas_energy_tols',[]) if resident else []
     width = (2*L+4) if resident else 3*n+2*L+3
     if resident and 8*len(idx)*width>card.static_sizes['cr_compact']:
         raise ValueError('Превышен резерв результатов CR.')
@@ -388,10 +396,16 @@ def solve(p,pop,idx,tick,step,energy,eta,tol,start=-1,levels=False,mid=False,tim
            P(card.static['cr_state']) if mid else src,P(card.static['cr_rates']) if mid else src,ct.c_double(m_e),
            buffer('cr_population'),buffer('cr_weights'),buffer('cr_compact'),buffer('electron_fields'),
            buffer('cr_trial') if selective else src,buffer('cr_hazards') if selective else src,
-           I(resident),I(selective),ct.c_double(time_tick),ct.c_double(etol),I(bool(getattr(p,'s',{}).get('gas_cr_components'))))
+           I(resident),I(selective),ct.c_double(time_tick),ct.c_double(etol),I(bool(getattr(p,'s',{}).get('gas_cr_components'))),
+           I(bool(limits)),*map(ct.c_double,(limits+[1.]*4)[:4]))
     if resident:
         card.read(buffer('cr_compact'),0,out,'cr_matrix')
-        return None,None,out[:,:2*L].reshape(len(idx),L,2),out[:,-4:].T
+        encoded,usage,err,energy_err = out[:,2*L:].T
+        retries,ticks = np.divmod(encoded,64.)
+        if not np.all((ticks>=1)&(ticks<=32)&(retries<=5)):
+            raise ArithmeticError('Недопустимый шаг в очереди CR на GPU.')
+        meta = np.stack((ticks,retries,err,energy_err,usage))
+        return None,None,out[:,:2*L].reshape(len(idx),L,2),meta
     card.read(rhs,0,out,'cr_matrix')
     return out[:,:n],out[:,n:2*n],out[:,3*n:-3].reshape(len(pop),L,2),out[:,-3:].T
 

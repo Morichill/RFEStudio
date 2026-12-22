@@ -165,20 +165,40 @@ def prolong(box,ids,cells,src,dst,progress=None):
             continue
         slopes = np.zeros((src.shape[1],3))
         for axis,size in enumerate(ids.shape[::-1]):
-            point = parent[:3].copy()
-            if point[axis]<w or point[axis]+2*w>size:
+            if parent[axis]==0 or parent[axis]+w==size:
                 continue
-            point[axis] -= w
-            a = ids[tuple(point[::-1])]
-            point[axis] += 2*w
-            b = ids[tuple(point[::-1])]
-            if box[a,3]!=w or box[b,3]!=w:
+            sides = []
+            for sign in (-1,1):
+                # Integrate over the contact face. Each finest pixel has equal area.
+                face = [slice(x,x+w) for x in parent[:3]]
+                face[axis] = parent[axis]+(w if sign>0 else -1)
+                tile = ids[tuple(face[::-1])]
+                first = tile[0,0]
+                if box[first,3]>w:
+                    # Use the aligned sibling instead of an off-axis coarse centre.
+                    sides.append(None)
+                    continue
+                if box[first,3]==w:
+                    den = src[first].sum()
+                    if den<=0:
+                        break
+                    sides.append(sign*(src[first,1:]*(total/den)-src[j,1:]))
+                    continue
+                neighbors,areas = np.unique(tile,return_counts=True)
+                widths = box[neighbors,3]
+                sums = src[neighbors].sum(1)
+                if np.any(sums<=0):
+                    break
+                values = src[neighbors,1:]*(total/sums[:,None])
+                distance = areas@(.5*(1.+widths/w))
+                sides.append(sign*(areas@(values-src[j,1:]))/distance)
+            if len(sides)<2 or all(v is None for v in sides):
                 continue
-            left,right = src[a].sum(),src[b].sum()
-            if min(left,right)<=0:
-                continue
-            u = src[j,1:]-src[a,1:]*(total/left)
-            v = src[b,1:]*(total/right)-src[j,1:]
+            u,v = sides
+            if u is None:
+                u = v
+            if v is None:
+                v = u
             slopes[1:,axis] = np.where(u*v>0,np.sign(u)*np.minimum(abs(u),abs(v)),0.)
         slopes[0] = -slopes[1:].sum(0)
         bound = .5*np.abs(slopes).sum(1)
@@ -280,7 +300,7 @@ class Fluids:
         self.cr_steps = self.cr_mid = self.cr_queued = 0
         self.cr_syncs = self.cr_amr = self.cr_reuse = 0
         self.amr_ready = None
-        self.cr_energy_error = 0.
+        self.cr_energy_usage = self.cr_energy_error = 0.
         self.cr_energy_floor = 0
         self.cr_component_J = np.zeros(len(self.q))
         self.cr_min = 1.
@@ -583,7 +603,7 @@ class Fluids:
         return dict(self.budget(),cr_retries=self.cr_retries,cr_min_fraction=self.cr_min,
                     cr_error_floor=self.cr_error_floor,cr_error=self.cr_error,cr_drift_J=self.cr_work,
                     cr_population_syncs=self.cr_syncs,cr_amr_transfers=self.cr_amr,cr_amr_reuse=self.cr_reuse,
-                    cr_energy_error=self.cr_energy_error,cr_energy_floor=self.cr_energy_floor,cr_mid_trials=self.cr_mid,cr_queued=self.cr_queued,cr_floor=self.cr_floor,cr_substeps=self.cr_steps,cr_gpu_systems=self.cr_gpu,
+                    cr_energy_usage=self.cr_energy_usage if self.p.s.get("gas_energy_tols") else None,cr_energy_error=self.cr_energy_error,cr_energy_floor=self.cr_energy_floor,cr_mid_trials=self.cr_mid,cr_queued=self.cr_queued,cr_floor=self.cr_floor,cr_substeps=self.cr_steps,cr_gpu_systems=self.cr_gpu,
                     cr_limited=self.cr_limited,eedf_cr=bool(self.p.s.get('gas_eedf_cr')),electrons=self.electron_diag.summary(self.p),continuum_heat_J=self.continuum_heat.tolist(),
                     photo_edges_eV=self.photo_edges.tolist(),
                     photo_hist=self.photo_hist.tolist() if self.photo_edges.size else [],

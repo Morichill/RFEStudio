@@ -48,6 +48,11 @@ def validate(s):
         raise ValueError('Для покомпонентного контроля задайте допуск энергии.')
     if type(etol) not in (int,float) or not 0<=etol<=1 or etol and not s.get('gas_eedf_cr'):
         raise ValueError('Для контроля энергии включите связь ФРЭЭ с CR и задайте допуск 0…1.')
+    limits = s.get('gas_energy_tols',[])
+    if (not isinstance(limits,list) or limits and (not s.get('gas_cr_components') or
+            len(limits)!=len(s.get('neutral_gases',[])) or len(limits)>4 or
+            any(type(x) not in (int,float) or not 1.e-300<=x<=1 for x in limits))):
+        raise ValueError('Включите покомпонентный контроль и укажите один положительный допуск до 1 на газ.')
     drift = s.get('gas_cr_drift',False)
     for option in ('gas_cr_levels','gas_cr_mid','gas_cr_species'):
         if type(s.get(option,False))!=bool or s.get(option) and not (drift if option=='gas_cr_species' else tol or (option=='gas_cr_mid' and etol)):

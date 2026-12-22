@@ -407,16 +407,21 @@ __kernel void amr_levels(__global const double *old,__global const double *previ
         for(int k=0;k<n;k++)total+=src[base+k];
         int3 size=(int3)(nx,ny,nz),stride=(int3)(1,nx,nx*ny);
         int center=(parent.z*ny+parent.y)*nx+parent.x;
-        int3 a=(int3)(base),d=(int3)(base);
-        double3 left=(double3)(1.),right=(double3)(1.);
+        // A nonconforming face is integrated tile by tile only on the fine side.
+        int side[6];
+        double scale[6];
         for(int h=0;h<3;h++){
-            if(parent[h]<w||parent[h]+2*w>size[h])continue;
-            int lo=(int)old[center-w*stride[h]],hi=(int)old[center+w*stride[h]];
-            if(previous[5*lo+3]!=w||previous[5*hi+3]!=w)continue;
-            double x=0.,y=0.;
-            for(int k=0;k<n;k++){x+=src[lo*levels+l+k];y+=src[hi*levels+l+k];}
-            if(x>0.&&y>0.){
-                a[h]=lo*levels+l;d[h]=hi*levels+l;left[h]=total/x;right[h]=total/y;
+            for(int r=0;r<2;r++){
+                int m=2*h+r;
+                side[m]=base;scale[m]=1.;
+                if(parent[h]==0||parent[h]+w==size[h])continue;
+                int id=(int)old[center+(r?w:-1)*stride[h]];
+                int width=(int)previous[5*id+3];
+                if(width>w){side[m]=-2;continue;}
+                if(width<w){side[m]=-1;continue;}
+                double sum=0.;
+                for(int k=0;k<n;k++)sum+=src[id*levels+l+k];
+                if(sum>0.){side[m]=id*levels+l;scale[m]=total/sum;}
             }
         }
         double3 shift=(convert_double3(b.xyz-parent.xyz)+.5*(b.w-w))/w,ground=(double3)(0.);
@@ -425,7 +430,29 @@ __kernel void amr_levels(__global const double *old,__global const double *previ
             double3 slope=ground;
             if(k){
                 for(int h=0;h<3;h++){
-                    double u=src[base+k]-src[a[h]+k]*left[h],v=src[d[h]+k]*right[h]-src[base+k];
+                    double diff[2]={0.,0.};
+                    for(int r=0;r<2;r++){
+                        int m=2*h+r;
+                        if(side[m]>=0)diff[r]=src[side[m]+k]*scale[m]-src[base+k];
+                        if(side[m]==-1){
+                            int start=center+(r?w:-1)*stride[h];
+                            double sum=0.,distance=0.;
+                            int empty=0;
+                            for(int y=0;y<w;y++)for(int x=0;x<w;x++){
+                                int id=(int)old[start+x*stride[(h+1)%3]+y*stride[(h+2)%3]];
+                                int offset=id*levels+l;
+                                double den=0.;
+                                for(int j=0;j<n;j++)den+=src[offset+j];
+                                if(den<=0.){empty=1;continue;}
+                                sum+=src[offset+k]*(total/den)-src[base+k];
+                                distance+=.5*(1.+previous[5*id+3]/w);
+                            }
+                            if(!empty)diff[r]=sum/distance;
+                        }
+                    }
+                    double u=-diff[0],v=diff[1];
+                    if(side[2*h]==-2)u=v;
+                    if(side[2*h+1]==-2)v=u;
                     slope[h]=u*v>0.?copysign(fmin(fabs(u),fabs(v)),u):0.;
                 }
                 ground-=slope;

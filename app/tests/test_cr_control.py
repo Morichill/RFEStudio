@@ -8,7 +8,92 @@ from kinetic_pic import angular
 from tests.test_anisotropy import ensemble,settings,validate
 
 
+def mixed_mesh():
+    # A coarse parent at x=4 borders four fine faces at x=8.
+    old = np.array([[0,0,0,4],[4,0,0,4]]+[[8+2*x,2*y,2*z,2] for x,y,z in np.ndindex(2,2,2)])
+    ids = np.empty((4,4,12),int)
+    new = []
+    for i,(x,y,z,w) in enumerate(old):
+        ids[z:z+w,y:y+w,x:x+w] = i
+        if i not in (1,2):
+            new.append([x,y,z,w])
+        else:
+            d = w//2
+            new.extend([[x+d*a,y+d*b,z+d*c,d] for a,b,c in np.ndindex(2,2,2)])
+    return old,np.array(new),ids
+
+
 class Control(unittest.TestCase):
+    def test_mixed_amr(self):
+        from multifluid import prolong
+        old,new,ids = mixed_mesh()
+        f = .1+.04*(old[:,0]+.5*old[:,3])
+        src = np.column_stack((1-f,f))
+        dst = src[ids[tuple(new[:,2::-1].T)]].copy()
+        prolong(old,ids,new,src,dst)
+        np.testing.assert_allclose(dst[:,1],.1+.04*(new[:,0]+.5*new[:,3]))
+        np.testing.assert_allclose((new[:,3]**3)@dst,(old[:,3]**3)@src)
+        # Tangential variation cancels when all fine contacts are included.
+        src[2:6,1] += [-.1,.1,-.1,.1]
+        src[:,0] = 1.-src[:,1]
+        prolong(old,ids,new,src,dst)
+        np.testing.assert_allclose(dst[1:9,1],.1+.04*(new[1:9,0]+1))
+
+    def test_individual_energy(self):
+        pop = np.array([[1.,0.,0.,1.]])
+        rates = np.array([[[1.,0.],[0.,1.]]])
+        spec = (np.ones(2),np.ones(1),np.array([0,1]),.1,[.02,.08])
+        result = double_step(pop,[(0,1),(2,3)],rates,budget=spec)
+        self.assertAlmostEqual(result[4][0],1/18)
+        self.assertAlmostEqual(result[5][0],1/(18*.02))
+        from electron_spectra import validate
+        for bad in ([.3],[0.,.1],[True,.1],[.1,float('nan')]):
+            with self.assertRaises(ValueError):
+                validate(settings(gas_energy_tols=bad,gas_cr_components=True,gas_cr_energy_tol=.1,gas_eedf_cr=True))
+
+    def test_level_uncertainty(self):
+        import dcs
+        s = settings(gas_level_uncertainty=.05)
+        self.assertEqual(dcs.resolve(s,1,2,.02,8000.04),1)
+        with self.assertRaises(ValueError):
+            dcs.resolve(s,1,2,0.,8000.1)
+        with self.assertRaises(ValueError):
+            dcs.resolve(dict(s,gas_level_uncertainty=2000.),1,2,0.,10000.)
+
+    def test_cdf_residual(self):
+        import dcs
+        # y = 1 + mu, exact CDF (1+mu)^2 / 4.
+        s = dict(mcc=True,elastic_m2=4*np.pi*1.e-21,gas_dcs=[
+            [1,4,E,a,y] for E in (2.,3.) for a,y in ((0,2.e-21),(180,0.))])
+        self.assertAlmostEqual(dcs.audit(s)[0]['cdf_error'],.25)
+        s['gas_dcs_refine'] = True
+        report = dcs.audit(s)[0]
+        self.assertAlmostEqual(report['cdf_error'],.25/64)
+        self.assertEqual(report['cdf_above'],2)
+        x = dcs.cosine(dcs.pack(s),3,2.,.5/64)
+        self.assertAlmostEqual(abs((1+x)**2/4-.5/64),report['cdf_error'])
+
+    def test_two_body_energy(self):
+        from kinetic_pic import recoil_velocity
+        mass = np.full(3,10*m_e)
+        incoming = np.tile([1.e6,0.,0.],(3,1))
+        E = .5*m_e*(incoming**2).sum(1)
+        loss = E*np.array([0.,.33,-.33])
+        rotated = np.array([[-1.,0.,0.],[0.,1.,0.],[0.,0.,1.]])*np.sqrt(2*(E-loss)/m_e)[:,None]
+        v = recoil_velocity(incoming,rotated,E,loss,mass)
+        kick = m_e*(incoming-v)
+        self.assertAlmostEqual(v[0,0]/1.e6,-9/11)
+        np.testing.assert_allclose(.5*m_e*(v*v).sum(1)+(kick*kick).sum(1)/(2*mass)+loss,E,rtol=1.e-14,atol=0.)
+
+    def test_recoil_bath(self):
+        from tests.test_feedback import collide,case
+        s = dict(case(),ions=True,gas_feedback=True,gas_finite_mass=True)
+        for row in s['neutral_gases']:
+            row[1:3] = [1.e-15,0.]
+        p,f = collide(s)
+        self.assertGreater(p.events[0],0)
+        self.assertGreater(f.exchange_J,0.)
+
     def test_error_order(self):
         def error(h):
             after,avg,events,err = double_step(np.array([[1.,0.]]),[(0,1)],np.array([[[h,0.]]]))

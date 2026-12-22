@@ -6,6 +6,13 @@ import neutral_gas
 import dcs
 
 
+def recoil_velocity(incoming,rotated,energy,loss,mass):
+    """Target frame. rotated already has the fixed-target outgoing speed."""
+    b = 1./(1.+m_e/mass)
+    factor = np.sqrt(np.maximum(0.,b*(b*energy-loss))/np.maximum(energy-loss,1.e-300))
+    return (1.-b[:,None])*incoming+factor[:,None]*rotated
+
+
 def angular(v,z,phi,g):
     """Henyey–Greenstein polar cosine about incoming gas-frame velocity."""
     axis = v/np.linalg.norm(v,axis=1)[:,None]
@@ -202,6 +209,12 @@ class Kinetic:
             inelastic = (excited|down)&mask
             a[idx[inelastic],3:6] = np.linalg.norm(a[idx[inelastic],3:6],axis=1)[:,None]*direction[inelastic]
         a[idx[scatter],3:6] = speed[scatter,None]*direction[scatter]
+        finite = self.s.get('gas_finite_mass',False)
+        if finite:
+            use = scatter|excited|down
+            incoming = previous[use]-drift[use] if atoms else previous[use]
+            signed = np.where(excited,loss,np.where(down,-loss,0.))
+            a[idx[use],3:6] = recoil_velocity(incoming,a[idx[use],3:6],energy[use],signed[use],self.masses[kind[use]])
         self.events[0] += scatter.sum()
         if birth.any():
             # One work item per family on GPU. Match its order even for simultaneous events.
@@ -265,6 +278,10 @@ class Kinetic:
                 mask = (kind==j)&(birth|scatter|excited|down)
                 momentum = (previous[mask]-a[idx[mask],3:6])*m_e*a[idx[mask],15,None]
                 np.add.at(self.fluids.pool(j)[:,3:6],cell[mask],momentum)
+                if finite:
+                    kick = ~birth[mask]
+                    heat = (momentum[kick]**2).sum(1)/(2*self.masses[j]*a[idx[mask][kick],15])
+                    np.add.at(self.fluids.pool(j)[:,10],cell[mask][kick],heat)
                 if atoms:
                     work = (momentum*drift[mask]).sum(axis=1)
                     work += .5*m_e*a[idx[mask],15]*birth[mask]*(drift[mask]**2).sum(axis=1)

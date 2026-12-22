@@ -90,6 +90,7 @@ def coupled(adapter,kinetic=False,closure=False):
     if kinetic==6:
         cfg['series']['neutral_gases'][1][3] = 3.
         cfg['series'].update(gas_auto=True,gas_memory_ns=.1,gas_local=True,
+            gas_finite_mass=True,gas_energy_tols=[.0008,.0012] if closure else [],
             gas_cr_components=closure,gas_amr_linear=closure,gas_dcs_refine=True,
             gas_cr_energy_tol=.001 if closure else 0.,gas_cr_rate_recoil=closure,gas_cr_tolerances=[[1,8000,.0007]] if closure else [],
             gas_cr_mid=closure,gas_cr_species=closure,gas_cr_levels=closure,
@@ -155,6 +156,8 @@ def coupled(adapter,kinetic=False,closure=False):
                 assert [v['line'] for v in m['dcs_report']]==[1,2]
             if closure:
                 print('CR systems, retries, floor, limited',b['cr_gpu_systems'],b['cr_retries'],b['cr_floor'],b['cr_limited'])
+                np.testing.assert_allclose(a['cr_energy_usage'],b['cr_energy_usage'],rtol=1.e-6)
+                print('Energy tolerance usage',b['cr_energy_usage'])
                 print('GPU level transfers, reuse, energy error',b['cr_amr_transfers'],b['cr_amr_reuse'],b['cr_energy_error'])
                 assert b['cr_amr_transfers']>=b['cr_amr_reuse']>0
                 np.testing.assert_allclose(a['cr_energy_error'],b['cr_energy_error'],rtol=1.e-6,atol=1.e-13)
@@ -333,6 +336,16 @@ def check_controller(card):
     np.testing.assert_allclose(meta[3],abs(1/(1+x)-1/(1+x/2)**2),atol=1.e-14)
     np.testing.assert_array_equal(meta[0],[32 if i==0 else 8 for i in active])
     print('GPU independent energy control OK',meta[3])
+    p.s.update(gas_cr_components=True,gas_energy_tols=[.01])
+    cr_device.begin(f,np.ones(2))
+    active = cr_device.queue(p,32,None)
+    _,_,events,meta = cr_device.solve(p,None,active,np.full(2,1/32),np.zeros(2),np.ones(2),
+                                     0.,0.,0,etol=.1)
+    np.testing.assert_array_equal(meta[0],[32 if i==0 else 8 for i in active])
+    np.testing.assert_allclose(meta[4],meta[3]/.01,atol=1.e-13)
+    cr_device.finish(f)
+    np.testing.assert_allclose(q[active,6],events[:,0,0],atol=1.e-13)
+    print('GPU component tolerance and event ledger OK',meta[4])
 
 
 def level_convergence():
@@ -360,31 +373,30 @@ def level_convergence():
 def check_prolongation(card):
     from types import SimpleNamespace
     from amr_device import DeviceMap,P
-    old = np.array([[0,0,0,2],[2,0,0,2],[4,0,0,2]])
-    new = np.array([old[0],*[[2+x,y,z,1] for x,y,z in np.ndindex(2,2,2)],old[2]])
-    ids = np.indices((2,2,6))[2]//2
+    from tests.test_cr_control import mixed_mesh
+    old,new,ids = mixed_mesh()
     for name,box in [('amr_prev',old),('amr_cells',new)]:
         card.upload(card.static[name],np.column_stack((box,np.zeros(len(box)))),name)
     card.upload(card.static['amr_ids'],ids.astype(float),'amr_ids')
     grid = SimpleNamespace(n=len(new),ids=ids,volume=new[:,3]**3)
     mesh = DeviceMap(grid,card,P(card.static['amr_ids']))
-    q = np.zeros((3,7))
-    q[:,6] = [.1,.2,.3]
+    q = np.zeros((len(old),7))
+    q[:,6] = .1+.04*(old[:,0]+.5*old[:,3])
     q[:,5] = 1.-q[:,6]
     state = SimpleNamespace(q=[q,q*2],levels=range(4),indices=[[0,1],[2,3]],cr_amr=0,
                             p=SimpleNamespace(s=dict(gas_amr_linear=True)))
     result = mesh.levels(state,old[:,3]**3)
-    np.testing.assert_allclose(result[1:-1,1],.2+.05*(new[1:-1,0]-2.5))
+    np.testing.assert_allclose(result[:,1],.1+.04*(new[:,0]+.5*new[:,3]))
     np.testing.assert_allclose(result[:,2:],2*result[:,:2])
     np.testing.assert_allclose(result[:,:2].sum(1),1.)
-    print('GPU linear AMR, two gases OK')
+    print('GPU linear AMR across coarse/fine faces, two gases OK')
 
 
 def benchmark(adapter):
     from particle_gpu import GPU
     card = GPU(adapter,125,extended=True,spatial=True,angular=True,pic=dict(pic_pairs=128,pic_xs=56,kinetic_stats=120,cr_queue=44,electron_fields=120,
-        cr_inputs=144,cr_matrix=144,cr_rhs=264,cr_population=320,cr_weights=16,cr_compact=144,
-        cr_amr=320,amr_prev=120,amr_cells=400,amr_ids=192))
+        cr_inputs=144,cr_matrix=144,cr_rhs=264,cr_population=768,cr_weights=16,cr_compact=144,
+        cr_amr=768,amr_prev=400,amr_cells=960,amr_ids=1536))
     try:
         check_prolongation(card)
         check_controller(card)

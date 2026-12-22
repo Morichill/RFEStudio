@@ -41,8 +41,11 @@ def angular_check(mu,y):
 
 
 def resolve(s,g,t,lower,upper):
+    tol = s.get('gas_level_uncertainty',0.)
+    if not 0<=lower<upper or not np.isfinite(upper):
+        raise ValueError('Ожидаются два конечных возрастающих уровня в см⁻¹.')
     matches = [i for i,row in enumerate(s.get('gas_lines',[]),1)
-               if tuple(row[:3])==(g,lower,upper)]
+               if row[0]==g and abs(row[1]-lower)<=tol and abs(row[2]-upper)<=tol]
     if t not in (2,3) or len(matches)!=1:
         raise ValueError('Укажите единственный переход этого газа по уровням в см⁻¹ для канала 2 или 3.')
     return matches[0]
@@ -70,6 +73,9 @@ def refine(mu,values):
 def pack(s,integrals=None,grids=None):
     if type(s.get('gas_dcs_refine',False))!=bool:
         raise ValueError('Проверьте переключатель уточнения ДС.')
+    tol = s.get('gas_level_uncertainty',0.)
+    if type(tol) not in (int,float) or not 0<=tol<=1.e9:
+        raise ValueError('Погрешность уровней в см⁻¹ должна быть в диапазоне 0…10⁹.')
     rows = s.get('gas_dcs',[])
     if not isinstance(rows,list) or len(rows)>16384 or (rows and not s.get('mcc')):
         raise ValueError('Для таблицы ДС включите MCC. Допустимо до 16384 строк.')
@@ -106,7 +112,13 @@ def pack(s,integrals=None,grids=None):
         if s.get('gas_dcs_refine'):
             mu,values = refine(mu,np.asarray(values))
         if grids is not None:
-            grids[key] = (original,len(mu))
+            y = np.asarray(values)
+            w = np.diff(mu)
+            norm = (y[:,1:]+y[:,:-1])@w
+            if np.any(norm<=0):
+                raise ValueError('Нулевой интеграл ДС.')
+            residual = (.25*np.abs(np.diff(y,axis=1))*w/norm[:,None]).max(1)
+            grids[key] = (original,len(mu),residual)
         data.extend([len(mu),len(table),*mu])
         for energy,y in zip(sorted(table),values):
             cdf = np.cumsum((y[1:]+y[:-1])*np.diff(mu))
@@ -217,6 +229,12 @@ def audit(s):
                                 lxcat=gases[j] if j<len(gases) else {}))
         else:
             x = lxcat.pack(s)
+        finite = s.get('gas_finite_mass',False)
+        b = 1.
+        if finite:
+            from scipy.constants import m_e,atomic_mass
+            mass = s['species'][j][1] if s.get('species') else s.get('ion_u',40.)
+            b = 1./(1.+m_e/(mass*atomic_mass))
         channel = (2,1,1,0)[t]
         offset,count,gap,_ = x[4*channel:4*channel+4]
         query = energy+gap if t==2 else energy
@@ -231,7 +249,7 @@ def audit(s):
         if line:
             from scipy.constants import e
             ref = (up if t==1 else down)/(energy*e)
-            valid = (energy*e>delta) if t==1 else np.ones(energy.size,bool)
+            valid = (b*energy*e>delta) if t==1 else np.ones(energy.size,bool)
         valid &= np.isfinite(ref)&(ref>0)
         err = np.divide(abs(integral-ref),ref,out=np.zeros_like(ref),where=valid)
         worst = int(np.argmax(np.where(valid,err,-1.)))
@@ -247,13 +265,17 @@ def audit(s):
         mmissing = int((~checked).sum()) if key in mt else 0
         mw = int(np.argmax(np.where(checked,merr,-1.)))
         longitudinal = []
+        if finite and t==3:
+            longitudinal = [[float(x),float(b*y)] for x,y in zip(energy,transport)]
         if line:
             # Signed momentum lost along the incident direction in units of p_in.
-            outgoing = energy+(-1 if t==1 else 1)*delta/e
-            sigma_p = integral-np.sqrt(np.maximum(outgoing,0.)/energy)*(integral-transport)
+            outgoing = b*energy+(-1 if t==1 else 1)*delta/e
+            sigma_p = b*integral-np.sqrt(b*np.maximum(outgoing,0.)/energy)*(integral-transport)
             longitudinal = [[float(x),float(y) if z>0 else None]
                             for x,y,z in zip(energy,sigma_p,outgoing)]
-        result.append(dict(input_nodes=grids[key][0],angular_nodes=grids[key][1],
+        residual = grids[key][2]
+        result.append(dict(cdf_error=float(residual.max()),cdf_energy_eV=float(energy[residual.argmax()]),
+                           cdf_above=int((residual>1.e-3).sum()),finite_mass=finite,input_nodes=grids[key][0],angular_nodes=grids[key][1],
                            longitudinal_m2=longitudinal,
                            levels_cm1=list(s['gas_lines'][line-1][1:3]) if line else None,
                            gas=j+1,channel=t+1,line=line,checked=int(valid.sum()),missing=missing,

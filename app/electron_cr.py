@@ -96,8 +96,15 @@ def double_step(pop,pairs,rates,levels=False,refresh=None,weights=None,budget=No
     changes = (delta[:,:,0]-delta[:,:,1])*gaps
     maximum = np.abs(changes.sum(1))
     if groups:
+        if len(groups)>1:
+            ratio = maximum/available/groups[1]
         for gas in np.unique(groups[0]):
-            maximum = np.maximum(maximum,np.abs(changes[:,groups[0]==gas].sum(1)))
+            part = np.abs(changes[:,groups[0]==gas].sum(1))
+            maximum = np.maximum(maximum,part)
+            if len(groups)>1:
+                ratio = np.maximum(ratio,part/available/groups[2][gas])
+        if len(groups)>1:
+            return (*result,maximum/available,ratio)
     return (*result,maximum/available)
 
 
@@ -227,6 +234,9 @@ def advance(f,mom,extra,dt):
     mid = p.s.get('gas_cr_mid',False)
     levels = p.s.get('gas_cr_levels',False)
     etol = p.s.get('gas_cr_energy_tol',0.)
+    limits = p.s.get('gas_energy_tols',[])
+    if limits:
+        groups += (etol,limits)
     estimate = bool(tol or etol)
     ticks = 32 if fraction or estimate else 1
     remaining = None if p.gpu else np.full(len(volume),ticks)
@@ -310,8 +320,16 @@ def advance(f,mom,extra,dt):
                 if not np.isfinite(error).all() or not np.isfinite(energy_error).all():
                     raise ArithmeticError('Недопустимая оценка ошибки CR.')
                 excessive = (tol>0)&(error>tol)
-                energy_excess = energy_error>etol
+                if limits:
+                    usage = meta[4] if p.gpu else trial[5]
+                    if not np.isfinite(usage).all():
+                        raise ArithmeticError('Недопустимая относительная ошибка энергии газа.')
+                    energy_excess = usage>1.
+                else:
+                    energy_excess = energy_error>etol
                 retry = (over|excessive|energy_excess)&(step>1) if not p.gpu else np.zeros(len(idx),bool)
+                if limits:
+                    f.cr_energy_usage = max(f.cr_energy_usage,float(usage[~retry].max(initial=0.)))
                 f.cr_energy_floor += int((energy_excess&~retry).sum())
                 f.cr_energy_error = max(f.cr_energy_error,float(energy_error[~retry].max(initial=0.)))
                 f.cr_error_floor += int((excessive&~retry).sum())

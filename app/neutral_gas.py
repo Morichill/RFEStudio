@@ -15,6 +15,8 @@ def validate(s,cfg):
         raise ValueError('Проверьте формат таблиц нейтралов.')
     from electron_spectra import validate as validate_electrons
     validate_electrons(s)
+    if type(s.get('gas_finite_mass',False))!=bool or s.get('gas_finite_mass') and not (s.get('gas_feedback') and s.get('mcc')):
+        raise ValueError('Для конечной массы необходимы MCC и обратная связь с газом.')
     if not rows and (s.get('gas_velocity') or s.get('gas_lines') or s.get('gas_feedback') or s.get('gas_opacity') or s.get('gas_motion') or s.get('gas_widths') or s.get('gas_gamma') or s.get('gas_cascade') or s.get('gas_doppler') or s.get('gas_prd') or s.get('gas_auto') or s.get('gas_angle') or s.get('gas_continuum') or s.get('gas_photo') or s.get('gas_local') or s.get('gas_memory_ns') or s.get('gas_broadening') or s.get('gas_stark') or s.get('gas_te_K') or s.get('gas_adaptive') or s.get('gas_photo_edges')):
         raise ValueError('Сначала задайте состав нейтралов.')
     if not rows and not tables and not line:
@@ -121,11 +123,12 @@ def targets(p,cell,rand,offset):
 
 
 def sample(p,idx,cell,energy,speed,h,rand,active,atoms=None,transition=None):
+    from scipy.constants import m_e
+    finite = p.s.get('gas_finite_mass',False)
     # Competing Poisson processes. No sequential bias from the order of gases.
     rates = []
     for j,(offset,n,f,ratio,*_) in enumerate(p.targets):
         if atoms:
-            from scipy.constants import m_e
             rel = p.data[idx,3:6]-atoms[j]
             speed = np.linalg.norm(rel,axis=1)
             energy = .5*m_e*speed**2
@@ -140,13 +143,14 @@ def sample(p,idx,cell,energy,speed,h,rand,active,atoms=None,transition=None):
         el,up,ion = (lxcat.sigma(xs,k,energy/e) for k in range(3))
         down = (high*ratio*lxcat.sigma(xs,1,(energy+gap)/e)*(energy+gap)/np.maximum(energy,1e-60)
                 if f or p.line and not j else 0.)
-        up = np.where(energy>gap,low*up,0.)
+        relative = energy/(1.+m_e/p.masses[j]) if finite else energy
+        up = np.where(relative>gap,low*up,0.)
         if p.edges:
             up,down = np.zeros_like(energy),np.zeros_like(energy)
             for species,l,u,delta,forward,reverse,_ in p.edges:
                 if species==j and not p.s.get('gas_eedf_cr'):
                     scale = 1./(p.grid.volume[cell]*np.maximum(energy,1.e-60))
-                    up += (energy>delta)*p.bath[cell,20+l]*forward*scale
+                    up += (relative>delta)*p.bath[cell,20+l]*forward*scale
                     down += p.bath[cell,20+u]*reverse*scale
         ground = p.bath[cell,20+p.fluids.indices[j][0]]/p.grid.volume[cell] if p.feedback and p.edges else n
         factor = speed if atoms else 1.
@@ -190,7 +194,7 @@ def sample(p,idx,cell,energy,speed,h,rand,active,atoms=None,transition=None):
             d = event[row]-2
             amount = p.data[idx[row],15]
             for i,(j,l,u,delta,forward,reverse,_) in enumerate(p.edges):
-                if j!=kind[row] or (not d and energy[row]<=delta):
+                if j!=kind[row] or (not d and energy[row]<=delta*(1.+m_e/p.masses[j] if finite else 1.)):
                     continue
                 source = u if d else l
                 scale = 1./(p.grid.volume[cell[row]]*max(energy[row],1.e-60))
