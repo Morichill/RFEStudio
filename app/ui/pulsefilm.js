@@ -94,6 +94,8 @@ export function seriesInput(cfg,val,check){
  ${check('gas_eedf_cr','Связать ФРЭЭ с населённостями CR вместо случайных переходов PIC',s?.gas_eedf_cr)}
  <label>Допуск ошибки энергии CR · доля запаса, 0 выкл.<input id="ap-gas_cr_energy_tol" type="number" step="any" min="0" max="1" value="${esc(s?.gas_cr_energy_tol??0)}"></label>
  ${check('gas_cr_components','Проверять ошибку энергии отдельно для каждого газа',s?.gas_cr_components)}
+ <label>Допуски по газам · доли запаса в порядке смеси<input id="ap-gas_energy_tols" placeholder="0.0008 0.0012" value="${esc((s?.gas_energy_tols||[]).join(' '))}"></label>
+ <small>Пустое поле применяет общий допуск. Суммарная ошибка всегда проверяется по общему допуску.</small>
  ${check('gas_amr_linear','Восстанавливать доли уровней линейно при дроблении AMR',s?.gas_amr_linear)}
  <label>Допуск ошибки населённостей CR · 0 без оценки<input id="ap-gas_cr_tol" type="number" min="0" max="1" step="any" value="${esc(s?.gas_cr_tol??0)}"></label>
  ${check('gas_cr_levels','Контролировать относительную ошибку каждого уровня',s?.gas_cr_levels)}
@@ -106,6 +108,8 @@ export function seriesInput(cfg,val,check){
  <label>Загрузить таблицу вместо текущей<input id="ap-dcs-file" type="file" accept=".txt,.csv,.tsv,.dat"></label>
  <label>№ газа · канал · эВ · угол, ° · dσ/dΩ, м²/ср · № перехода или два уровня в см⁻¹ (необязательно)<textarea rows="5" spellcheck="false" id="ap-gas_dcs">${esc((s?.gas_dcs||[]).map(r=>r.join(' ')).join('\n'))}</textarea></label>
  <small>Каналы 1 — ионизация, 2 — возбуждение, 3 — девозбуждение, 4 — упругое. Для каждой пары нужны минимум две энергии и одинаковые углы от 0 до 180°. Вне диапазона действует значение g.</small>
+ <label>Погрешность каждого уровня · см⁻¹<input id="ap-gas_level_uncertainty" type="number" min="0" step="any" value="${esc(s?.gas_level_uncertainty??0)}"></label>
+ ${check('gas_finite_mass','Конечная масса атома в MCC · углы в системе центра масс',s?.gas_finite_mass)}
  ${check('gas_dcs_refine','Уточнять угловую сетку в интервалах с резким изменением ДС',s?.gas_dcs_refine)}
  <small>Для каналов 2 и 3 добавьте два столбца с нижним и верхним уровнями в см⁻¹ или один с номером строки от 1. В эталоне σmt два уровня также заменяют номер. При матричной связи ФРЭЭ–CR эти строки проверяются без дискретного рассеяния.</small>
  <label>Эталон σmt · газ, канал, № перехода (0 для всего канала), эВ, м²<textarea id="ap-gas_mt" rows="3" placeholder="1 4 0 2 1.2e-20">${esc((s?.gas_mt||[]).map(r=>r.join(' ')).join('\n'))}</textarea></label>
@@ -192,7 +196,7 @@ export function readSeries(c,read){
  const s=c.series=Object.fromEntries(opts.map(([key])=>[key,read('film-'+key)]))
  s.continue_plume=$('ap-continue').checked
  s.feedback=$('ap-feedback').checked
- for(const key of ['burst','backheat','recycle','separate','em','gpu_field','coherent','maxwell','leaf_wave','pic','wall_diffusion','ions','mcc','coulomb','local_pairs','pic_heat','gas_feedback','gas_motion','gas_doppler','gas_auto','gas_local','gas_adaptive','gas_local_te','gas_tensor','gas_rates','gas_eedf_cr','gas_cr_drift','gas_cr_species','gas_cr_rate_recoil','gas_dcs_strict','gas_cr_components','gas_amr_linear','gas_dcs_refine','gas_cr_mid','gas_cr_levels','gas_cr_selective','gas_independent','closed_energy','dense_pairs','face_ampere','energy_projection','field_amr','wall_fitted'])s[key]=$('ap-'+key).checked
+ for(const key of ['burst','backheat','recycle','separate','em','gpu_field','coherent','maxwell','leaf_wave','pic','wall_diffusion','ions','mcc','coulomb','local_pairs','pic_heat','gas_feedback','gas_motion','gas_doppler','gas_auto','gas_local','gas_adaptive','gas_local_te','gas_tensor','gas_rates','gas_eedf_cr','gas_cr_drift','gas_cr_species','gas_cr_rate_recoil','gas_dcs_strict','gas_finite_mass','gas_cr_components','gas_amr_linear','gas_dcs_refine','gas_cr_mid','gas_cr_levels','gas_cr_selective','gas_independent','closed_energy','dense_pairs','face_ampere','energy_projection','field_amr','wall_fitted'])s[key]=$('ap-'+key).checked
  const species=$('ap-species').value.trim()
  if(species)s.species=species.split(/\n+/).map(line=>{
   const [name,...v]=line.trim().split(/\s+/)
@@ -254,6 +258,14 @@ export function readSeries(c,read){
  s.gas_cr_tol=Number($('ap-gas_cr_tol').value)
  s.gas_cr_energy_tol=Number($('ap-gas_cr_energy_tol').value)
  if(!(s.gas_cr_energy_tol>=0&&s.gas_cr_energy_tol<=1))throw Error('Допуск ошибки энергии должен быть от 0 до 1.')
+ const limits=$('ap-gas_energy_tols').value.trim()
+ if(limits){
+  s.gas_energy_tols=limits.split(/[,;\s]+/).map(Number)
+  if(!s.gas_cr_components||s.gas_energy_tols.some(x=>!(x>0&&x<=1)))throw Error('Для каждого газа задайте положительный допуск до 1 и включите покомпонентный контроль.')
+ }
+ s.gas_level_uncertainty=Number($('ap-gas_level_uncertainty').value)
+ if(!(s.gas_level_uncertainty>=0&&s.gas_level_uncertainty<=1e9))throw Error('Проверьте погрешность уровней в см⁻¹.')
+ if(s.gas_finite_mass&&!(s.mcc&&s.gas_feedback))throw Error('Для конечной массы включите MCC и обратную связь газа.')
  if(s.gas_cr_components&&!s.gas_cr_energy_tol)throw Error('Для покомпонентного контроля задайте допуск энергии.')
  if(s.gas_amr_linear&&!s.gas_eedf_cr)throw Error('Для линейного переноса включите связь ФРЭЭ с CR.')
  if(s.gas_cr_mid&&!s.gas_cr_tol&&!s.gas_cr_energy_tol)throw Error('Для пересчёта ФРЭЭ задайте допуск населённостей или энергии.')
@@ -399,16 +411,17 @@ export function seriesSummary({series:s}){
   s.records.flatMap((r,i)=>(r.maxwell?.dcs_report||[]).map(d=>[i+1,d.gas,d.channel,d.line||'все',d.discrete===false?'только сверка':'MCC',d.checked,d.missing,d.mismatch,
    d.energy_eV??'—',d.integral_m2?.toExponential(4)??'—',d.reference_m2?.toExponential(4)??'—',d.relative==null?'—':fmt(100*d.relative)]))):'')+
  (s.records.some(r=>r.maxwell?.dcs_report?.length)?table(
-  ['Окно','Газ','Канал','Переход','E, эВ','σmt, м²','Эталон, м²','Сверено','Вне таблицы','Выше допуска','Ошибка σmt, %','Δ сетки σ, %','Δ сетки σmt, %','Порядок σ','Порядок σmt','Углы до / после','Уровни, см⁻¹','σ∥ при E, м²'],
+  ['Окно','Газ','Канал','Переход','E, эВ','σmt, м²','Эталон, м²','Сверено','Вне таблицы','Выше допуска','Ошибка σmt, %','Δ сетки σ, %','Δ сетки σmt, %','Порядок σ','Порядок σmt','Углы до / после','Уровни, см⁻¹','σ∥ при E, м²','Макс. ошибка CDF, %','E ошибки CDF, эВ','Выше 0,1%'],
   s.records.flatMap((r,i)=>(r.maxwell?.dcs_report||[]).map(d=>[i+1,d.gas,d.channel,d.line||'все',d.mt_energy_eV,
    d.mt_m2?.toExponential(4),d.mt_reference_m2?.toExponential(4)??'—',d.mt_checked,d.mt_missing,d.mt_mismatch,
    ...[d.mt_relative,d.angular_change,d.angular_mt_change].map(x=>x==null?'—':fmt(100*x)),
    d.angular_order?.toFixed(2)??'—',d.angular_mt_order?.toFixed(2)??'—',
    d.angular_nodes?d.input_nodes+' / '+d.angular_nodes:'—',d.levels_cm1?.join(' → ')??'—',
-   d.longitudinal_m2?.find(([E])=>E===d.mt_energy_eV)?.[1]?.toExponential(4)??'—']))):'')+
+   d.longitudinal_m2?.find(([E])=>E===d.mt_energy_eV)?.[1]?.toExponential(4)??'—',
+   d.cdf_error==null?'—':fmt(100*d.cdf_error),d.cdf_energy_eV??'—',d.cdf_above??'—']))):'')+
  (s.records.some(r=>r.maxwell?.neutrals?.eedf_cr)?table(
-  ['Окно','Ошибка энергии CR / запас','Выше допуска на 1/32','Переносов уровней AMR','Повторных использований GPU'],
-  s.records.map(({maxwell:m},i)=>[i+1,m.neutrals?.cr_energy_error?.toExponential(4)??'—',m.neutrals?.cr_energy_floor??0,
+  ['Окно','Ошибка энергии CR / запас','Макс. доля допуска по смеси и газам','Выше допуска на 1/32','Переносов уровней AMR','Повторных использований GPU'],
+  s.records.map(({maxwell:m},i)=>[i+1,m.neutrals?.cr_energy_error?.toExponential(4)??'—',m.neutrals?.cr_energy_usage?.toPrecision(5)??'—',m.neutrals?.cr_energy_floor??0,
    m.neutrals?.cr_amr_transfers??0,m.neutrals?.cr_amr_reuse??0])):'')+
  (s.records.some(r=>r.maxwell?.neutrals?.eedf_cr)?table(['Окно','ФРЭЭ → CR','Повторов','Мин. Δt / Δt газа','Превышений на мин. шаге','Ограничений энергии','Матриц GPU','Взвешенная ошибка CR','Выше допуска','Дрейф газа, Дж','Пересчётов ФРЭЭ','Ячеек в очередях GPU','Возвратов населённостей с GPU','Отдача по газам, Дж'],s.records.map((r,i)=>{
   const n=r.maxwell?.neutrals
