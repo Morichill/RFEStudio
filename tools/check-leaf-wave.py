@@ -335,6 +335,28 @@ def check_controller(card):
     print('GPU independent energy control OK',meta[3])
 
 
+def level_convergence():
+    """Compare exact volume averages of a smooth monotone quadratic on nested cells."""
+    from multifluid import prolong
+    def average(x,h):
+        return .2+.1*x+.2*(x*x+h*h/12)
+    errors = []
+    for n in (8,16,32,64):
+        box = np.array([[2*i,0,0,2] for i in range(n)])
+        ids = np.indices((2,2,2*n))[2]//2
+        cells = np.array([[x,y,z,1] for x in range(2,2*n-2) for y in range(2) for z in range(2)])
+        f = average((np.arange(n)+.5)/n,1/n)
+        src = np.column_stack((1-f,f))
+        dst = src[cells[:,0]//2].copy()
+        prolong(box,ids,cells,src,dst)
+        np.testing.assert_allclose(dst.reshape(-1,8,2).mean(1),src[1:-1])
+        exact = average((cells[:,0]+.5)/(2*n),.5/n)
+        errors.append(float(np.max(abs(dst[:,1]-exact))))
+    order = np.log2(np.array(errors[:-1])/errors[1:])
+    np.testing.assert_allclose(order,2.,atol=1.e-9)
+    print('AMR interior fraction errors',errors,'order',order)
+
+
 def check_prolongation(card):
     from types import SimpleNamespace
     from amr_device import DeviceMap,P
@@ -418,6 +440,7 @@ if __name__=='__main__':
         need = capacity.estimate('processing',dict(project=spec,options=opt))
     _,token = scheduler.check(need,hold=True)
     try:
+        level_convergence()
         temporal()
         if args.boundary:
             reflection()
