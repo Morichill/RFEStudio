@@ -14,4 +14,7 @@ for(const bad of ['',text+text,text.replace('0.1,90','0.1,91'),text.replace('90,
 const resolved=rows.map(r=>[r[0],2,...r.slice(2),1])
 assert.deepEqual(parseDCS(resolved.map(r=>r.join(',')).join('\n')),resolved)
 assert.throws(()=>parseDCS(rows.map(r=>[...r,1].join(',')).join('\n')))
+const levels=resolved.map(r=>[...r.slice(0,5),0,8000])
+assert.deepEqual(parseDCS(levels.map(r=>r.join(',')).join('\n')),levels)
+assert.throws(()=>parseDCS(levels.map(r=>[...r.slice(0,5),9000,8000].join(',')).join('\n')))
 console.log('DCS import OK')
