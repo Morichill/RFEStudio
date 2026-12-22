@@ -96,6 +96,12 @@ export function seriesInput(cfg,val,check){
  ${check('gas_cr_components','Проверять ошибку энергии отдельно для каждого газа',s?.gas_cr_components)}
  <label>Допуски по газам · доли запаса в порядке смеси<input id="ap-gas_energy_tols" placeholder="0.0008 0.0012" value="${esc((s?.gas_energy_tols||[]).join(' '))}"></label>
  <small>Пустое поле применяет общий допуск. Суммарная ошибка всегда проверяется по общему допуску.</small>
+ ${check('gas_amr_wls','Взвешенный МНК для линейной реконструкции AMR',s?.gas_amr_wls)}
+ ${check('gas_leaf_rates','Доля отклонений по листьям · последний шаг CR',s?.gas_leaf_rates)}
+ <label>Корреляция · E₀ g₀ E₁ g₁, энергии в эВ<input id="ap-gas_corr_curve" value="${esc((s?.gas_corr_curve||[]).join(' '))}"></label>
+ <label>Ковариации · № перехода, u нижнего и верхнего уровней (см⁻¹), cov (см⁻²)<textarea id="ap-gas_line_cov">${esc((s?.gas_line_cov||[]).map(r=>r.join(' ')).join('\n'))}</textarea></label>
+ <label>Частичные ДС · E (эВ), угол (°), ДС (м²/ср)<textarea id="ap-gas_partial_dcs">${esc((s?.gas_partial_dcs||[]).map(r=>r.join(' ')).join('\n'))}</textarea></label>
+ <label>Импорт измерений · CSV без заголовка<input type="file" id="ap-partial-file" accept=".csv,.txt,.tsv"></label><small id="ap-partial-status"></small>
  ${check('gas_cr_map','Карта причин дробления шага CR · сумма по Z и 3D CSV',s?.gas_cr_map)}
  ${check('gas_amr_linear','Восстанавливать доли уровней линейно при дроблении AMR',s?.gas_amr_linear)}
  <label>Допуск ошибки населённостей CR · 0 без оценки<input id="ap-gas_cr_tol" type="number" min="0" max="1" step="any" value="${esc(s?.gas_cr_tol??0)}"></label>
@@ -203,14 +209,14 @@ export function readSeries(c,read){
  const s=c.series=Object.fromEntries(opts.map(([key])=>[key,read('film-'+key)]))
  s.continue_plume=$('ap-continue').checked
  s.feedback=$('ap-feedback').checked
- for(const key of ['burst','backheat','recycle','separate','em','gpu_field','coherent','maxwell','leaf_wave','pic','wall_diffusion','ions','mcc','coulomb','local_pairs','pic_heat','gas_feedback','gas_motion','gas_doppler','gas_auto','gas_local','gas_adaptive','gas_local_te','gas_tensor','gas_rates','gas_eedf_cr','gas_cr_drift','gas_cr_species','gas_cr_rate_recoil','gas_dcs_strict','gas_finite_mass','gas_ion_recoil','gas_cr_map','gas_dcs_experiment','gas_dcs_exact','gas_cr_components','gas_amr_linear','gas_dcs_refine','gas_cr_mid','gas_cr_levels','gas_cr_selective','gas_independent','closed_energy','dense_pairs','face_ampere','energy_projection','field_amr','wall_fitted'])s[key]=$('ap-'+key).checked
+ for(const key of ['burst','backheat','recycle','separate','em','gpu_field','coherent','maxwell','leaf_wave','pic','wall_diffusion','ions','mcc','coulomb','local_pairs','pic_heat','gas_feedback','gas_motion','gas_doppler','gas_auto','gas_local','gas_adaptive','gas_local_te','gas_tensor','gas_rates','gas_eedf_cr','gas_cr_drift','gas_cr_species','gas_cr_rate_recoil','gas_dcs_strict','gas_finite_mass','gas_ion_recoil','gas_amr_wls','gas_leaf_rates','gas_cr_map','gas_dcs_experiment','gas_dcs_exact','gas_cr_components','gas_amr_linear','gas_dcs_refine','gas_cr_mid','gas_cr_levels','gas_cr_selective','gas_independent','closed_energy','dense_pairs','face_ampere','energy_projection','field_amr','wall_fitted'])s[key]=$('ap-'+key).checked
  const species=$('ap-species').value.trim()
  if(species)s.species=species.split(/\n+/).map(line=>{
   const [name,...v]=line.trim().split(/\s+/)
   if(![3,9].includes(v.length)||!v.map(Number).every(Number.isFinite))throw Error('Введите имя, массу, пропорцию и заряд иона.')
   return [name,...v.map(Number)]
  })
- for(const [name,width] of [['gas_velocity',3],['gas_lines',7],['gas_cascade',3]]){
+ for(const [name,width] of [['gas_velocity',3],['gas_lines',7],['gas_cascade',3],['gas_partial_dcs',3],['gas_line_cov',4]]){
   const rows=$('ap-'+name).value.trim()
   if(rows)s[name]=rows.split(/\n+/).map(line=>{
    const values=line.trim().split(/\s+/).map(Number)
@@ -278,6 +284,8 @@ export function readSeries(c,read){
   if(row.length!==3||!row.every(Number.isFinite)||row[2]<0)throw Error('Для погрешности укажите газ, уровень и полуширину окна в см⁻¹.')
   return row
  })
+ const curve=$('ap-gas_corr_curve').value.trim()
+ if(curve)s.gas_corr_curve=curve.split(/\s+/).map(Number)
  s.gas_ion_cos=$('ap-gas_ion_cos').valueAsNumber
  const corr=Math.abs(s.gas_ion_cos)
  if(s.gas_ion_cos!==-1&&(!s.gas_ion_recoil||!(corr===0||corr>=1e-6&&corr<=.99)))throw Error('Для корреляции включите отдачу при ионизации. Допустимы −1, 0 или 0,000001 ≤ |g| ≤ 0,99.')
@@ -426,9 +434,11 @@ export function seriesSummary({series:s}){
   return [i+1,f.step,...v.map(x=>x==null?'—':x.toPrecision(5))]
  })))+
  (s.records.find(r=>r.maxwell?.neutrals?.transition_intervals?.length)?.maxwell.neutrals.transition_intervals
-  ?table(['Газ','Переход','Уровни, см⁻¹','Энергия, эВ','Граница ошибки, эВ','Мин., эВ','Макс., эВ','Интервалы уровней'],
+  ?table(['Газ','Переход','Уровни, см⁻¹','Энергия, эВ','Граница ошибки, эВ','Мин., эВ','Макс., эВ','Интервалы уровней','u(E), эВ'],
    s.records.find(r=>r.maxwell?.neutrals?.transition_intervals?.length).maxwell.neutrals.transition_intervals.map(d=>
-    [d.gas,d.line,d.lower_cm1+' → '+d.upper_cm1,...[d.energy_eV,d.error_bound_eV,d.min_eV,d.max_eV].map(x=>x.toPrecision(6)),d.unresolved?'перекрываются':'разделены'])):'')+
+    [d.gas,d.line,d.lower_cm1+' → '+d.upper_cm1,...[d.energy_eV,d.error_bound_eV,d.min_eV,d.max_eV].map(x=>x.toPrecision(6)),d.unresolved?'перекрываются':'разделены',d.sigma_eV?.toPrecision(5)??'—'])):'')+
+ (s.records.some(r=>r.maxwell?.partial_dcs?.length)?table(['E, эВ','Мин. угол, °','Макс. угол, °','Узлы','Частичное σ, м²','Частичное σmt, м²'],
+  s.records.find(r=>r.maxwell?.partial_dcs?.length).maxwell.partial_dcs.map(([e,a,b,n,x,y])=>[e,a,b,n,x.toExponential(5),y.toExponential(5)])):'')+
  (s.records.some(r=>r.maxwell?.dcs_experiment)?'<p>NF₃ · упругое рассеяние 20–130°. Погрешность измерений ДС 15%. RMS по пяти исключённым углам. Изменения интегралов относительно шага 10°.</p>'+
   table(['Энергия, эВ','Шаг, °','σ, м²','σmt, м²','Δσ, %','Δσmt, %','RMS, %'],
    s.records.find(r=>r.maxwell?.dcs_experiment).maxwell.dcs_experiment.rows.flatMap(d=>d.partial_m2.map(([a,b],k)=>
@@ -522,6 +532,7 @@ export function seriesSummary({series:s}){
  ${s.records.some(r=>r.maxwell?.neutrals?.electrons?.frames)?'<button id="ap-eedf-export" type="button">Электроны AMR CSV</button>':''}
  ${s.records.some(r=>r.maxwell?.neutrals?.photo_hist?.length)?'<button id="ap-photo-export" type="button">Фотоэлектроны CSV</button>':''}
  ${s.records.some(r=>r.maxwell?.neutrals?.redistribution?.spectrum)?'<button id="ap-spectrum-export" type="button">Спектр газа CSV</button>':''}
+ ${s.records.some(r=>r.maxwell?.neutrals?.leaf_trials)?'<button id="ap-leaf-export" type="button">Карта листьев CR · 3D CSV</button>':''}
  ${s.records.some(r=>r.maxwell?.neutrals?.cr_retry_map)?'<button id="ap-cr-map-export" type="button">Дробление CR · 3D CSV</button>':''}
  ${s.records.some(r=>r.maxwell?.neutrals?.components)?'<button id="ap-gas-export" type="button">Нейтральные газы 3D CSV</button>':''}
  <button id="ap-path-export"  type="button">Траектории CSV</button>
@@ -639,6 +650,23 @@ export function seriesMaps({series:s,cloud:n}){
    sets.push([(s.records[i].timeline.length?'Серия':'Импульс '+(i+1))+' · '+name,unit,rows,col,['ix','iy','thickness_nm','R','T','A'],n.step_um])
   }
  })
+ s.records.forEach((r,i)=>{
+  const leaves=r.maxwell?.neutrals?.leaf_trials
+  if(!leaves?.length)return
+  const side=leaves.reduce((end,[x,y,z,w])=>Math.max(end,x+w),0)
+  const rows=Array.from({length:side*side},(_,j)=>[j%side,Math.floor(j/side),0,0,0])
+  for(const [x,y,z,w,rejected,attempts] of leaves){
+   for(let dy=0;dy<w;dy++)for(let dx=0;dx<w;dx++){
+    const row=rows[(y+dy)*side+x+dx]
+    row[2]+=rejected/(w*w)
+    row[3]+=attempts/(w*w)
+   }
+  }
+  for(const row of rows)row[4]=row[3]?row[2]/row[3]:0
+  sets.push(['Окно '+(i+1)+' · доля отклонений CR по Z','доля',rows,4,['ix','iy','rejected_area','attempts_area','fraction'],r.maxwell.neutrals.leaf_pitch_m*1e6])
+ })
+ if($('ap-leaf-export'))$('ap-leaf-export').onclick=()=>csv('leaf-rates',['window','ix','iy','iz','width','rejected','attempts','fraction'],
+  s.records.flatMap((r,i)=>(r.maxwell?.neutrals?.leaf_trials||[]).map(row=>[i+1,...row,row[5]?row[4]/row[5]:''])))
  const crMaps=s.records.map(r=>r.maxwell?.neutrals?.cr_retry_map)
  crMaps.forEach((m,i)=>{
   if(!m)return

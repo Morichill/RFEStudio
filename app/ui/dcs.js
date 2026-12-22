@@ -36,6 +36,19 @@ export function parseDCS(text){
 
 if(typeof document!=='undefined')document.addEventListener('change',async event=>{
  const input=event.target
+ if(input.id==='ap-partial-file'&&input.files.length){
+  const status=document.getElementById('ap-partial-status')
+  try{
+   if(input.files[0].size>2097152)throw Error('Размер таблицы превышает 2 МиБ.')
+   const lines=(await input.files[0].text()).trim().split(/\r?\n/).filter(x=>x.trim()&&!x.trim().startsWith('#'))
+   const rows=lines.map(x=>x.trim().split(/[\s,;]+/).map(Number))
+   if(!rows.length||rows.length>20000||rows.some(r=>r.length!==3||!r.every(Number.isFinite)))throw Error('Ожидаются три числа в строке, до 20 000 строк.')
+   document.getElementById('ap-gas_partial_dcs').value=rows.map(r=>r.join(' ')).join('\n')
+   status.textContent='Загружено строк — '+rows.length
+  }catch(e){status.textContent=e.message}
+  input.value=''
+  return
+ }
  if(input.id!=='ap-dcs-file'||!input.files.length)return
  const field=document.getElementById('ap-gas_dcs'),status=document.getElementById('ap-dcs-status')
  try{
