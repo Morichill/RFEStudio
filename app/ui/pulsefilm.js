@@ -101,6 +101,7 @@ export function seriesInput(cfg,val,check){
  <label>Таблица корреляции · E (эВ), средний косинус<textarea id="ap-gas_corr_table" placeholder="5 -0.8&#10;20 -0.3&#10;50 0.25">${esc((s?.gas_corr_table||[]).map(r=>r.join(' ')).join('\n'))}</textarea></label>
  <label>Таблицы по газам · № газа, E (эВ), средний косинус<textarea id="ap-gas_corr_gases" placeholder="1 5 -0.8&#10;1 50 0.25&#10;2 5 -0.5&#10;2 50 0.1">${esc((s?.gas_corr_gases||[]).map(r=>r.join(' ')).join('\n'))}</textarea></label>
  ${check('gas_cov_spectrum','Усреднить спектральные профили по неопределённости центров линий',s?.gas_cov_spectrum)}
+ <label>Спектрометр · начало, конец, число интервалов и σ (см⁻¹)<input id="ap-gas_cov_detector" placeholder="7900 8100 64 1.5" value="${esc((s?.gas_cov_detector||[]).join(' '))}"></label>
  <label>Матрица ковариаций уровней · JSON<textarea id="ap-gas_cov_matrix" placeholder='{"levels":[[1,0],[1,8000]],"matrix":[[0.04,0.01],[0.01,0.01]]}'>${esc(s?.gas_cov_matrix?JSON.stringify(s.gas_cov_matrix):'')}</textarea></label>
  <label>Корреляция · E₀ g₀ E₁ g₁, энергии в эВ<input id="ap-gas_corr_curve" value="${esc((s?.gas_corr_curve||[]).join(' '))}"></label>
  <label>Ковариации · № перехода, u нижнего и верхнего уровней (см⁻¹), cov (см⁻²)<textarea id="ap-gas_line_cov">${esc((s?.gas_line_cov||[]).map(r=>r.join(' ')).join('\n'))}</textarea></label>
@@ -288,6 +289,8 @@ export function readSeries(c,read){
   if(row.length!==3||!row.every(Number.isFinite)||row[2]<0)throw Error('Для погрешности укажите газ, уровень и полуширину окна в см⁻¹.')
   return row
  })
+ const detector=$('ap-gas_cov_detector').value.trim()
+ if(detector)s.gas_cov_detector=detector.split(/\s+/).map(Number)
  const matrix=$('ap-gas_cov_matrix').value.trim()
  if(matrix){
   try{s.gas_cov_matrix=JSON.parse(matrix)}
@@ -541,6 +544,7 @@ export function seriesSummary({series:s}){
  ${s.records.some(r=>r.maxwell?.neutrals?.electrons?.frames)?'<button id="ap-eedf-export" type="button">Электроны AMR CSV</button>':''}
  ${s.records.some(r=>r.maxwell?.neutrals?.photo_hist?.length)?'<button id="ap-photo-export" type="button">Фотоэлектроны CSV</button>':''}
  ${s.records.some(r=>r.maxwell?.neutrals?.redistribution?.spectrum)?'<button id="ap-spectrum-export" type="button">Спектр газа CSV</button>':''}
+ ${s.records.some(r=>r.maxwell?.neutrals?.redistribution?.detector)?'<button id="ap-detector-export" type="button">Ковариации спектрометра CSV</button>':''}
  ${s.records.some(r=>r.maxwell?.neutrals?.transition_covariance?.lines.length)?'<button id="ap-cov-export" type="button">Ковариации переходов CSV</button>':''}
  ${s.records.some(r=>r.maxwell?.neutrals?.leaf_trials)?'<button id="ap-leaf-export" type="button">Карта листьев CR · 3D CSV</button>':''}
  ${s.records.some(r=>r.maxwell?.neutrals?.cr_retry_map)?'<button id="ap-cr-map-export" type="button">Дробление CR · 3D CSV</button>':''}
@@ -602,6 +606,12 @@ export function seriesPlots({series:s,cloud:n,wave3d:w}){
     })
    }
    const dist=pop.maxwell.neutrals?.redistribution
+   if(dist?.detector){
+    const d=dist.detector
+    const rows=d.photons.map((n,k)=>[(d.edges_cm[k]+d.edges_cm[k+1])/2,n,d.uncertainty_photons[k]])
+    list.push(['Спектрометр · окно '+(j+1),'см⁻¹',['Фотонов на интервал','Стандартная неопределённость'],
+      'detector-'+(j+1),['wavenumber_cm_inverse','photons','standard_uncertainty_photons'],rows,[0,1,2]])
+   }
    if(dist?.nodes)for(let i=0;i<dist.transfer.length;i++){
     const rows=lineRows(dist,i)
     list.push(['Выход фотонов · окно '+(j+1)+' · линия '+(i+1),'см⁻¹',['Фотонов на узел'],
@@ -660,6 +670,13 @@ export function seriesMaps({series:s,cloud:n}){
    sets.push([(s.records[i].timeline.length?'Серия':'Импульс '+(i+1))+' · '+name,unit,rows,col,['ix','iy','thickness_nm','R','T','A'],n.step_um])
   }
  })
+ if($('ap-detector-export'))$('ap-detector-export').onclick=()=>csv('detector-covariance',
+  ['window','bin_i','bin_j','i_lo_cm','i_hi_cm','j_lo_cm','j_hi_cm','covariance_photons2'],
+  s.records.flatMap((r,i)=>{
+   const d=r.maxwell?.neutrals?.redistribution?.detector
+   return d?d.covariance_photons2.flatMap((row,j)=>row.map((v,k)=>
+    [i+1,j+1,k+1,d.edges_cm[j],d.edges_cm[j+1],d.edges_cm[k],d.edges_cm[k+1],v])):[]
+  }))
  if($('ap-cov-export'))$('ap-cov-export').onclick=()=>{
   const covariance=s.records.find(r=>r.maxwell?.neutrals?.transition_covariance?.lines.length).maxwell.neutrals.transition_covariance
   csv('transition-covariance',['line',...covariance.lines.map(n=>'line_'+n+'_eV2')],
