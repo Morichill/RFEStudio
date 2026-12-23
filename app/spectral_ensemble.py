@@ -63,7 +63,7 @@ def run(solver,spec,options,report):
     reference = records(nominal)
     if measured and max(measured)>=len(reference):
         raise ValueError('Для одного из окон с измерениями связанный расчёт завершился досрочно.')
-    prediction = {w:([],[]) for w in measured}
+    prediction = {w:([],[],[]) for w in measured}
     stats = [Moments(len(r['detector']['photons'])) for r in reference]
     transfers = [np.zeros_like(r['transfer'],dtype=float) for r in reference]
     for i,shift in enumerate(shifts,1):
@@ -82,9 +82,11 @@ def run(solver,spec,options,report):
         for j,r in enumerate(spectra):
             stats[j].add(r['detector']['photons'])
             if j in prediction:
-                counts,slopes = prediction[j]
+                counts,slopes,tilts = prediction[j]
                 counts.append(r['detector']['photons'])
                 slopes.append(r['detector']['calibration_derivative'])
+                if calibration.slope:
+                    tilts.append(r['detector']['calibration_tilt_derivative'])
             transfers[j] += r['transfer']
         del spectra,member
     for r,stat,transfer in zip(reference,stats,transfers):
@@ -98,8 +100,8 @@ def run(solver,spec,options,report):
             mean_shift_photons=diff.tolist(),
             relative_std_difference=float(np.linalg.norm(sigma-linear)/norm) if norm else None,
             mean_transfer_photons=(transfer/n).tolist())
-    for w,(counts,slopes) in prediction.items():
+    for w,(counts,slopes,tilts) in prediction.items():
         edges,response = detector_config
-        reference[w]['detector']['comparison'] = compare(measured[w],calibration,edges,response,counts,slopes)
+        reference[w]['detector']['comparison'] = compare(measured[w],calibration,edges,response,counts,slopes,tilts or None)
     nominal['spectral_ensemble'] = dict(samples=n,seed=seed,shifts_cm=shifts.tolist())
     return nominal

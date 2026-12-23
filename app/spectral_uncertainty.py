@@ -25,12 +25,13 @@ def settings(s,covariance):
     return edges,sigma
 
 
-def evaluate(edges,sigma,nodes,photons,covariance,calibration=False):
+def evaluate(edges,sigma,nodes,photons,covariance,calibration=False,pivot=None):
     # Derivatives of cumulative counts at shared bin edges.
     counts = np.zeros(len(edges)-1)
     sources = {} if covariance is None else {line-1:k for k,line in enumerate(covariance['lines'])}
     slope = np.zeros((len(edges),len(sources)))
     detector_slope = np.zeros(len(edges))
+    detector_tilt = np.zeros(len(edges))
     for line,(centres,weights) in enumerate(zip(nodes,photons)):
         if not weights.any():
             continue
@@ -40,9 +41,12 @@ def evaluate(edges,sigma,nodes,photons,covariance,calibration=False):
         probability = np.where(lo>0.,ndtr(-lo)-ndtr(-hi),ndtr(hi)-ndtr(lo))
         counts += np.sum(probability*weights,axis=1)
         if calibration or line in sources:
-            derivative = -np.sum(np.exp(-.5*z*z)*weights,axis=1)/(sigma*np.sqrt(2*np.pi))
+            weighted = -np.exp(-.5*z*z)*weights/(sigma*np.sqrt(2*np.pi))
+            derivative = weighted.sum(axis=1)
             if calibration:
                 detector_slope += derivative
+                if pivot is not None:
+                    detector_tilt += np.sum(weighted*(centres-pivot),axis=1)
             if line in sources:
                 slope[:,sources[line]] = derivative
     if not np.isfinite(counts).all():
@@ -51,6 +55,8 @@ def evaluate(edges,sigma,nodes,photons,covariance,calibration=False):
         result = dict(photons=counts.tolist())
         if calibration:
             result['calibration_derivative'] = np.diff(detector_slope).tolist()
+            if pivot is not None:
+                result['calibration_tilt_derivative'] = np.diff(detector_tilt).tolist()
         return result
     jacobian = np.diff(slope,axis=0)
     centre_cov = np.asarray(covariance['matrix_eV2'])*(e/(100*h*c))**2

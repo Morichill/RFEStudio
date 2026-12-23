@@ -28,7 +28,8 @@ def compare(adapter):
             next(reader)
             measurements = [[float(x) for x in row] for row in reader]
         s = dict(fixture(8.),gas_cov_samples=32,gas_measured_spectrum=measurements,
-                 gas_detector_calibration_cm=.2)
+                 gas_detector_calibration_cm=.2,gas_detector_slope_ppm=10000.,
+                 gas_detector_pivot_cm=7900.,gas_detector_calibration_rho=.45,gas_detector_noise_rho=.6)
         cpu = ensemble(s)
         card = GPU(adapter,27,True,True,True,buffers)
         try:
@@ -48,8 +49,15 @@ def compare(adapter):
         for left,right in zip(cpu['detector']['comparison']['rows'],gpu['detector']['comparison']['rows']):
             np.testing.assert_allclose([left['lower'],left['upper']],[right['lower'],right['upper']],atol=1.e-10)
             assert left['inside']==right['inside']
-        for bin_result in gpu['detector']['comparison']['rows']:
+        before,after = (x['detector']['comparison'] for x in (cpu,gpu))
+        for key in ('covariance_before_photons2','covariance_photons2'):
+            np.testing.assert_allclose(before[key],after[key],rtol=1.e-8,atol=1.e-10)
+        for key,value in before['band'].items():
+            np.testing.assert_allclose(value,after['band'][key],atol=1.e-10)
+        print('Band:',after['band'])
+        for bin_result in after['rows']:
             print(bin_result['lo_cm'],bin_result['hi_cm'],bin_result['observed'],
+                  bin_result['before_lower'],bin_result['before_upper'],
                   bin_result['lower'],bin_result['upper'],bin_result['inside'])
     finally:
         scheduler.release(token)

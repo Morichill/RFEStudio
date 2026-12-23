@@ -98,7 +98,8 @@ def estimate(kind,d,nbytes=0):
                                     disk += 64*bins**2*windows
                                     if series.get('gas_measured_spectrum'):
                                         ram += 256*bins*series['gas_cov_samples']*windows
-                                        disk += 1024*len(series['gas_measured_spectrum'])
+                                        ram += 1024*bins**2*(1+windows)
+                                        disk += 128*bins**2*windows+1024*len(series['gas_measured_spectrum'])
                             covariance = series.get('gas_cov_matrix')
                             if series.get('gas_cov_spectrum') and series.get('gas_local'):
                                 ram += 128*leaves*len(series.get('gas_lines',[]))

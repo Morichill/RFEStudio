@@ -110,6 +110,10 @@ class Spectrum:
         self.detector = settings(s,covariance)
         self.centre_covariance = covariance if self.detector and '_gas_line_shift_cm' not in s else None
         self.calibration_derivative = bool(s.get('gas_measured_spectrum') and '_gas_line_shift_cm' in s)
+        self.calibration_pivot = None
+        if self.calibration_derivative and self.detector and s.get('gas_detector_slope_ppm'):
+            axis = self.detector[0]
+            self.calibration_pivot = s.get('gas_detector_pivot_cm',.5*(axis[0]+axis[-1]))
         self.centroid_sigma = np.zeros(len(edges))
         if s.get('gas_cov_spectrum'):
             from scipy.constants import e
@@ -183,7 +187,7 @@ class Spectrum:
         if self.detector:
             from spectral_uncertainty import evaluate
             detector = evaluate(*self.detector,self.bands[:,0].reshape(len(self.centres),-1),
-                                self.escaped.reshape(len(self.centres),-1),self.centre_covariance,self.calibration_derivative)
+                                self.escaped.reshape(len(self.centres),-1),self.centre_covariance,self.calibration_derivative,self.calibration_pivot)
         return dict(transfer=self.transfer.tolist(),heat_J=self.heat.tolist(),detector=detector,
                     history_bytes_per_leaf=8*self.directions*int(self.counts.sum()) if self.prd else 0,
                     line_nodes=self.counts.tolist(),line_node_changes=self.line_resizes.tolist(),
