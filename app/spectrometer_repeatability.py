@@ -2,7 +2,7 @@
 import numpy as np
 
 
-def decompose(ids,reference,data,pivot):
+def decompose(ids,reference,data,pivot,windows=None):
     time = data[:,0,1]
     if np.any(data[:,:,1]!=time[:,None]) or len(np.unique(time))!=len(time):
         raise ValueError('У линий одного повтора время должно совпадать, у разных повторов различаться.')
@@ -20,13 +20,19 @@ def decompose(ids,reference,data,pivot):
     design = np.column_stack((np.ones(len(x)),x))
     transform = np.array([[1.,(pivot-centre)/frequency_span],[0.,1.e6/frequency_span]])
     temporal_covariance_scale = None
+    centre_variance = None
     if data.shape[2]==2:
         # Pool within-repeat affine residuals under a common centre variance.
         offsets = data[:,:,0]-reference
         coef = np.linalg.lstsq(design,offsets.T,rcond=None)[0]
         error = offsets-coef.T@design.T
-        pooled_sigma = float(np.sqrt(np.sum(error**2)/(len(t)*(len(x)-2))))
-        if len(t)>=12 and pooled_sigma:
+        if windows is not None:
+            # Keep unit covariances until the current training prefix sets the scale.
+            centre_variance = np.sum(error**2,axis=1)/(len(x)-2)
+            pooled_sigma = 1.
+        else:
+            pooled_sigma = float(np.sqrt(np.sum(error**2)/(len(t)*(len(x)-2))))
+        if windows is None and len(t)>=12 and pooled_sigma:
             from spectrometer_temporal import split_count
             n = split_count(len(t))
             temporal_covariance_scale = float(np.sum(error[:n]**2)/(n*(len(x)-2)*pooled_sigma**2))
@@ -47,6 +53,12 @@ def decompose(ids,reference,data,pivot):
         fit_covariance.append((inverse@inverse.T)*scale**2)
     fits = np.asarray(fits)
     fit_covariance = np.asarray(fit_covariance)
+    if windows is not None:
+        from spectrometer_temporal import rolling
+        return dict(pivot_cm=float(pivot),duration_s=float(span),
+                    repeats=[dict(repeat=ids[k],time_s=float(tm),zero_cm=float(p[0]),slope_ppm=float(p[1]))
+                             for k,tm,p in zip(order,time,fits@transform.T)],
+                    windows=rolling(time,fits,fit_covariance,transform,*windows,centre_variance))
     mean = fits.mean(axis=0)
     tt = t@t
     drift = t@fits/tt

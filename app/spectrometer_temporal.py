@@ -76,10 +76,9 @@ def model(t,clock,y,covariances,transform,n,degree,correlated):
                 repeatability_covariance=(transform@repeat@transform.T).tolist())
 
 
-def analyze(clock,y,covariances,transform):
+def forecast(clock,y,covariances,transform,n):
     # All choices of trend coefficients, residual covariance and time scale
     # are made from the earlier observations.
-    n = split_count(len(clock))
     t = (clock-clock[0])/(clock[n-1]-clock[0])
     if np.linalg.cond(design(t[:n],2))>1.e7:
         return dict(error='В оценочной части повторы слишком сгруппированы для устойчивого квадратичного тренда.')
@@ -91,3 +90,26 @@ def analyze(clock,y,covariances,transform):
         except np.linalg.LinAlgError:
             return dict(error='Не удалось устойчиво факторизовать ковариацию временной модели.')
     return dict(train_count=n,test_count=len(clock)-n,models=result)
+
+
+def analyze(clock,y,covariances,transform):
+    return forecast(clock,y,covariances,transform,split_count(len(clock)))
+
+
+def rolling(clock,y,covariances,transform,horizons,min_train,centre_variance=None):
+    """Refit at each origin with all requested horizons available."""
+    steps = np.asarray(horizons,dtype=int)
+    if min_train<9 or not len(steps) or np.any(steps<1) or np.any(np.diff(steps)<=0):
+        raise ValueError('Нужны минимум 9 обучающих повторов и возрастающие положительные горизонты.')
+    if min_train+steps[-1]>len(clock):
+        raise ValueError('В серии недостаточно повторов для самого длинного горизонта.')
+    for n in range(min_train,len(clock)-steps[-1]+1):
+        targets = n-1+steps
+        indices = np.r_[np.arange(n),targets]
+        covariance = covariances[indices]
+        if centre_variance is not None:
+            covariance *= centre_variance[:n].mean()
+        fold = forecast(clock[indices],y[indices],covariance,transform,n)
+        if 'error' in fold:
+            raise ValueError(f'После {n} повторов: {fold["error"]}')
+        yield fold

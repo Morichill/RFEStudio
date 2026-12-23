@@ -47,7 +47,7 @@ def heldout_line_error(x,y):
     return [float(np.sqrt(np.mean(r*r))) for r in (constant,affine)]
 
 
-def calibration(rows,pivot,instrument):
+def calibration(rows,pivot,instrument,windows=None):
     width = len(rows[0]) if isinstance(rows,list) and rows and isinstance(rows[0],list) else 3
     if width not in (3,4,5):
         raise ValueError('Для линий стандарта допустимы три, четыре или пять столбцов.')
@@ -57,6 +57,11 @@ def calibration(rows,pivot,instrument):
     span = reference[-1]-reference[0]
     if span<1.e-3 or np.diff(reference).min()<1.e-6:
         raise ValueError('Эталонные линии должны иметь различимые волновые числа.')
+    if windows is not None:
+        if width<4:
+            raise ValueError('Для скользящей проверки нужны временные метки.')
+        from spectrometer_repeatability import decompose
+        return dict(decomposition=decompose(ids,reference,data,pivot,windows))
     x = (reference-reference.mean())/span
     displacement = data[:,:,0]-reference
     design = np.column_stack((np.ones(len(x)),x))
@@ -136,7 +141,7 @@ def noise(rows,configured):
                 independent_rmse=rmse(0.),scale_train=scale_train,scale_test=scale_test,lags=lags)
 
 
-def analyze(options):
+def analyze(options,*,windows=None):
     lines = options.get('lines',[])
     readout = options.get('noise',[])
     pivot = options.get('pivot')
@@ -150,5 +155,5 @@ def analyze(options):
     if any(type(x) not in (int,float) or not np.isfinite(x) or not lo<=x<=hi
            for x,(lo,hi) in zip(instrument,[(0.,1.e8),(0.,1.e6),(-1.,1.)])):
         raise ValueError('Проверьте параметры действующей калибровки.')
-    return dict(calibration=calibration(lines,pivot,instrument) if lines else None,
+    return dict(calibration=calibration(lines,pivot,instrument,windows) if lines else None,
                 noise=noise(readout,configured) if readout else None)

@@ -1,11 +1,11 @@
 """Validate calibration drift forecasts independently on dated standard CSV files."""
 import argparse
+from collections import defaultdict
 import csv
 import hashlib
 import json
 from pathlib import Path
 import sys
-import tempfile
 
 import numpy as np
 
@@ -41,47 +41,81 @@ def interval_score(observed,low,high):
     return high-low+40*(np.maximum(0.,low-observed)+np.maximum(0.,observed-high))
 
 
-def run_series(path,scheduler,pivot=None):
+def run_series(path,scheduler,pivot=None,windows=None):
     rows,raw = load(path)
     options = dict(lines=rows,pivot=pivot)
     _,ticket = scheduler.check(estimate('spectral-standard',options,len(raw)),True)
     try:
-        result = analyze(options)['calibration']['decomposition']
+        result = analyze(options,windows=windows)['calibration']['decomposition']
+        comparison = compare(result,windows)
     finally:
         scheduler.release(ticket)
-    report = result['temporal']
-    if not report or 'error' in report:
-        raise ValueError(report['error'] if report else 'Для прогноза нужны минимум 12 повторов.')
-    cutoff = report['train_count']
-    test = result['repeats'][cutoff:]
-    time = np.array([r['time_s'] for r in test])
-    actual = np.array([[r['zero_cm'],r['slope_ppm']] for r in test])
-    last_train = result['repeats'][cutoff-1]['time_s']
-    first_train = result['repeats'][0]['time_s']
-    models,forecasts = [],[]
-    for name,model in report['models'].items():
-        predicted = np.asarray(model['prediction'])
-        radius = 1.959963984540054*np.asarray(model['standard_uncertainty'])
-        lower,upper = predicted-radius,predicted+radius
-        inside = (actual>=lower)&(actual<=upper)
-        for k,quantity in enumerate(('zero_cm','slope_ppm')):
-            err = actual[:,k]-predicted[:,k]
-            n = len(err)
-            hit = int(inside[:,k].sum())
-            models.append(dict(model=name,quantity=quantity,test_n=n,rmse=float(np.sqrt(np.mean(err**2))),
-                               mae=float(np.mean(abs(err))),inside_95=hit,coverage_95=hit/n,
-                               mean_width_95=float(np.mean(upper[:,k]-lower[:,k])),
-                               interval_score_95=float(np.mean(interval_score(actual[:,k],lower[:,k],upper[:,k]))),
-                               tau_s=model['tau_s'],tau_at_search_edge=model['tau_at_search_edge']))
-            forecasts.extend(dict(model=name,quantity=quantity,repeat=r['repeat'],
-                                  time_s=float(time[i]-first_train),horizon_s=float(time[i]-last_train),
-                                  observed=float(actual[i,k]),prediction=float(predicted[i,k]),
-                                  lower_95=float(lower[i,k]),upper_95=float(upper[i,k]),inside_95=bool(inside[i,k]))
-                             for i,r in enumerate(test))
-    return dict(source_sha256=hashlib.sha256(raw).hexdigest(),pivot_cm=result['pivot_cm'],train_n=cutoff,test_n=len(test),
-                span_s=result['duration_s'],train_span_s=last_train-first_train,
-                first_horizon_s=float(time[0]-last_train),last_horizon_s=float(time[-1]-last_train),
-                metrics=models,forecasts=forecasts)
+    return dict(source_sha256=hashlib.sha256(raw).hexdigest(),pivot_cm=result['pivot_cm'],
+                span_s=result['duration_s'],**comparison)
+
+
+def compare(result,windows):
+    repeats = result['repeats']
+    first_time = repeats[0]['time_s']
+    if windows is None:
+        report = result['temporal']
+        if not report or 'error' in report:
+            raise ValueError(report['error'] if report else 'Для прогноза нужны минимум 12 повторов.')
+        folds = [report]
+        steps = range(1,report['test_count']+1)
+    else:
+        folds = result['windows']
+        steps = windows[0]
+    groups = defaultdict(list)
+    for fold in folds:
+        cutoff = fold['train_count']
+        origin = repeats[cutoff-1]
+        for name,model in fold['models'].items():
+            for k,quantity in enumerate(('zero_cm','slope_ppm')):
+                for i,step in enumerate(steps):
+                    target = repeats[cutoff-1+step]
+                    observed = target[quantity]
+                    predicted = model['prediction'][i][k]
+                    radius = 1.959963984540054*model['standard_uncertainty'][i][k]
+                    lower,upper = predicted-radius,predicted+radius
+                    row = dict(model=name,quantity=quantity,repeat=target['repeat'],
+                               time_s=target['time_s']-first_time,horizon_s=target['time_s']-origin['time_s'],
+                               observed=observed,prediction=predicted,lower_95=lower,upper_95=upper,
+                               inside_95=lower<=observed<=upper)
+                    if windows is not None:
+                        row.update(horizon_repeats=step,origin_repeat=origin['repeat'],
+                                   origin_time_s=origin['time_s']-first_time,train_n=cutoff,
+                                   tau_s=model['tau_s'],tau_at_search_edge=model['tau_at_search_edge'])
+                    groups[name,quantity,step if windows is not None else None].append(row)
+    metrics = [summarize(group,step) for (_,_,step),group in groups.items()]
+    forecasts = [row for group in groups.values() for row in group]
+    if windows is None:
+        for metric in metrics:
+            model = report['models'][metric['model']]
+            metric.update(tau_s=model['tau_s'],tau_at_search_edge=model['tau_at_search_edge'])
+        summary = dict(train_n=cutoff,test_n=len(steps),train_span_s=origin['time_s']-first_time,
+                       first_horizon_s=forecasts[0]['horizon_s'],last_horizon_s=forecasts[len(steps)-1]['horizon_s'])
+    else:
+        summary = dict(min_train_n=windows[1],max_train_n=cutoff,origins=cutoff-windows[1]+1)
+    return dict(summary,metrics=metrics,forecasts=forecasts)
+
+
+def summarize(rows,step):
+    observed,predicted,low,high = np.array([
+        [r[key] for r in rows] for key in ('observed','prediction','lower_95','upper_95')
+    ])
+    error = observed-predicted
+    hits = sum(r['inside_95'] for r in rows)
+    n = len(rows)
+    result = dict(model=rows[0]['model'],quantity=rows[0]['quantity'],test_n=n,
+                  rmse=float(np.sqrt(np.mean(error**2))),mae=float(np.mean(abs(error))),
+                  inside_95=hits,coverage_95=hits/n,mean_width_95=float(np.mean(high-low)),
+                  interval_score_95=float(np.mean(interval_score(observed,low,high))))
+    if step is not None:
+        seconds = [r['horizon_s'] for r in rows]
+        result.update(horizon_repeats=step,min_horizon_s=min(seconds),max_horizon_s=max(seconds),
+                      mean_horizon_s=float(np.mean(seconds)))
+    return result
 
 
 def write_csv(path,rows):
@@ -97,29 +131,55 @@ def main():
     parser.add_argument('--out',type=Path,required=True,help='directory for the report')
     parser.add_argument('--pivot',type=float,help='common reference wavenumber in cm^-1')
     parser.add_argument('--kind',choices=('laboratory','synthetic','unspecified'),default='unspecified')
+    parser.add_argument('--rolling',action='store_true',help='refit at successive forecast origins')
+    parser.add_argument('--horizons',type=int,nargs='+',help='lead times in repeats (default: 1 4 8 16)')
+    parser.add_argument('--min-train',type=int,help='initial count of training repeats (default: 32)')
     args = parser.parse_args()
+    if not args.rolling and (args.horizons is not None or args.min_train is not None):
+        parser.error('--horizons and --min-train require --rolling.')
+    windows = None
+    if args.rolling:
+        horizons = args.horizons or [1,4,8,16]
+        min_train = 32 if args.min_train is None else args.min_train
+        if not 9<=min_train<128 or len(horizons)>16 or len(set(horizons))!=len(horizons) or any(
+                not 1<=step<=128-min_train for step in horizons):
+            parser.error('Укажите 9–127 обучающих повторов и до 16 разных положительных горизонтов в пределах 128 повторов.')
+        windows = sorted(horizons),min_train
     sources = [path.resolve() for path in args.csv]
     if len(set(sources))!=len(sources):
         parser.error('Одна и та же серия указана несколько раз.')
     targets = [args.out/name for name in ('report.json','metrics.csv','forecasts.csv')]
     if any(p.resolve() in sources for p in targets):
         parser.error('Папка отчёта должна сохранять исходные CSV.')
-    scheduler = Scheduler(tempfile.gettempdir())
-    results,metrics,forecasts = [],[],[]
-    for j,source in enumerate(sources,1):
-        try:
-            row = run_series(source,scheduler,args.pivot)
-        except (ValueError,OSError) as exc:
-            parser.error(f'{source.name} — {exc}')
-        key = dict(series=j,file=source.name)
-        metrics.extend(dict(key,**m) for m in row.pop('metrics'))
-        forecasts.extend(dict(key,**p) for p in row.pop('forecasts'))
-        results.append(dict(key,**row))
     args.out.mkdir(parents=True,exist_ok=True)
-    metadata = dict(data_kind=args.kind, nominal_coverage=.95, series=results)
-    targets[0].write_text(json.dumps(metadata,ensure_ascii=False,indent=2,allow_nan=False)+'\n',encoding='utf-8')
-    write_csv(targets[1],metrics)
-    write_csv(targets[2],forecasts)
+    scheduler = Scheduler(args.out)
+    # Bound accumulated report records as well as each fit's workspace.
+    fields = len(windows[0]) if windows is not None else 1
+    rows = len(sources)*128*8*fields
+    try:
+        _,batch_ticket = scheduler.check(dict(kind='spectral-standard',ram=rows*4096,disk=rows*1024,
+                                             vram=0,limits=[]),True)
+    except ValueError as exc:
+        parser.error(str(exc))
+    results,metrics,forecasts = [],[],[]
+    try:
+        for j,source in enumerate(sources,1):
+            try:
+                row = run_series(source,scheduler,args.pivot,windows)
+            except (ValueError,OSError) as exc:
+                parser.error(f'{source.name} — {exc}')
+            key = dict(series=j,file=source.name)
+            metrics.extend(dict(key,**m) for m in row.pop('metrics'))
+            forecasts.extend(dict(key,**p) for p in row.pop('forecasts'))
+            results.append(dict(key,**row))
+        metadata = dict(data_kind=args.kind,nominal_coverage=.95,series=results)
+        if windows is not None:
+            metadata.update(validation='rolling_origin',horizons_repeats=windows[0],min_train_n=windows[1])
+        targets[0].write_text(json.dumps(metadata,ensure_ascii=False,indent=2,allow_nan=False)+'\n',encoding='utf-8')
+        write_csv(targets[1],metrics)
+        write_csv(targets[2],forecasts)
+    finally:
+        scheduler.release(batch_ticket)
     print(f'{len(results)} series · {args.kind} · {args.out}')
 
 

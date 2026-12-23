@@ -19,7 +19,7 @@ def reference_rows(path):
         return [[float(x) for x in row] for row in reader]
 
 
-def compare(adapter,standard=False,repeatability=False,temporal=False):
+def compare(adapter,standard=False,repeatability=False,temporal=False,rolling=False):
     from capacity import Scheduler
     from particle_gpu import GPU,RESERVE
     buffers = dict(amr_active=4,amr_prev=40*27,amr_csr=8*(1+26*27),
@@ -34,10 +34,10 @@ def compare(adapter,standard=False,repeatability=False,temporal=False):
         s = dict(fixture(8.),gas_cov_samples=32,gas_measured_spectrum=measurements,
                  gas_detector_calibration_cm=.2,gas_detector_slope_ppm=10000.,
                  gas_detector_pivot_cm=7900.,gas_detector_calibration_rho=.45,gas_detector_noise_rho=.6)
-        if standard or repeatability or temporal:
+        if standard or repeatability or temporal or rolling:
             from spectral_standard import analyze
             lines = 'standard-lines-synthetic.csv'
-            if temporal:
+            if temporal or rolling:
                 lines = 'standard-lines-temporal-synthetic.csv'
             elif repeatability:
                 lines = 'standard-lines-timed-synthetic.csv'
@@ -47,9 +47,16 @@ def compare(adapter,standard=False,repeatability=False,temporal=False):
             s.update(gas_detector_calibration_cm=c['zero_sigma_cm'],
                      gas_detector_slope_ppm=c['slope_sigma_ppm'],gas_detector_pivot_cm=c['pivot_cm'],
                      gas_detector_calibration_rho=c['rho'],gas_detector_noise_rho=n['rho'])
-            if repeatability or temporal:
+            if repeatability or temporal or rolling:
                 d = c['decomposition']
                 model = d['temporal']['models']['quadratic_time'] if temporal else d
+                if rolling:
+                    windows = analyze(dict(lines=reference_rows(examples/lines),pivot=c['pivot_cm']),
+                                      windows=((1,4,8,16),32))['calibration']['decomposition']['windows']
+                    fold = next(windows)
+                    model = fold['models']['quadratic_time']
+                    print('Rolling temporal origin: train repeats',fold['train_count'],
+                          'tau_s',model['tau_s'])
                 cov = np.asarray(model['repeatability_covariance'])
                 if temporal:
                     print('Held-out temporal models:',
@@ -64,6 +71,7 @@ def compare(adapter,standard=False,repeatability=False,temporal=False):
         cpu = ensemble(s)
         card = GPU(adapter,27,True,True,True,buffers)
         try:
+            print('Device:',card.name)
             g = Octree((3,)*3,(1.e-6,)*3,dict(parents=0,threshold=.2),1,card)
             gpu = ensemble(s,card,g)
         finally:
@@ -100,5 +108,8 @@ if __name__=='__main__':
     parser.add_argument('--standard',action='store_true')
     parser.add_argument('--repeatability',action='store_true')
     parser.add_argument('--temporal',action='store_true')
+    parser.add_argument('--rolling',action='store_true',help='use residual covariance from the first rolling origin')
     args = parser.parse_args()
-    compare(args.gpu,args.standard,args.repeatability,args.temporal)
+    if args.rolling and (args.standard or args.repeatability or args.temporal):
+        parser.error('--rolling selects its own calibration mode.')
+    compare(args.gpu,args.standard,args.repeatability,args.temporal,args.rolling)

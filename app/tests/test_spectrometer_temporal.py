@@ -1,7 +1,7 @@
 """Exact quadratic drift and irregular-time holdout checks."""
 import unittest
 import numpy as np
-from spectrometer_temporal import analyze,kernel,split_count
+from spectrometer_temporal import analyze,kernel,rolling,split_count
 
 
 def fixture(noisy=True):
@@ -46,3 +46,34 @@ class TemporalDrift(unittest.TestCase):
         solved = api(dict(lines=rows))['calibration']['decomposition']['temporal']
         self.assertEqual(solved['train_count'],48)
         self.assertEqual(len(solved['models']['linear']['prediction']),16)
+
+    def test_exact_rolling_quadratic_on_irregular_grid(self):
+        t,y = fixture(False)
+        horizons = np.array([1,4,16])
+        folds = list(rolling(t,y,np.zeros((len(t),2,2)),np.eye(2),horizons,32))
+        self.assertEqual([fold['train_count'] for fold in folds],list(range(32,49)))
+        for fold in folds:
+            targets = fold['train_count']-1+horizons
+            np.testing.assert_allclose(fold['models']['quadratic']['prediction'],y[targets],atol=1.e-13)
+        with self.assertRaises(ValueError):
+            list(rolling(t,y,np.zeros((len(t),2,2)),np.eye(2),horizons,49))
+
+    def test_rolling_estimates_unknown_centre_variance_from_each_prefix(self):
+        from tests.test_spectrometer_repeatability import fixture as standard
+        from spectral_standard import analyze as api
+
+        rows = [r[:4] for r in standard()]
+        cutoff = sorted({r[3] for r in rows})[31]
+        # Alter centre residuals as well as shifts after the first origin.
+        first_line = min(r[1] for r in rows)
+        changed = [[k,x,y+(x==first_line)*.25+.1,t] if t>cutoff else [k,x,y,t] for k,x,y,t in rows]
+        def windows(data):
+            return api(dict(lines=data),windows=((1,4,8,16),32))['calibration']['decomposition']['windows']
+
+        left,right = windows(rows),windows(changed)
+        next_right = next(right)['models']
+        for name,model in next(left)['models'].items():
+            for key in ('prediction','standard_uncertainty','tau_s'):
+                self.assertEqual(model[key],next_right[name][key])
+        self.assertNotEqual(next(left)['models']['linear']['prediction'],
+                            next(right)['models']['linear']['prediction'])
