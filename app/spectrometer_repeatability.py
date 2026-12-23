@@ -19,12 +19,17 @@ def decompose(ids,reference,data,pivot):
     x = (reference-centre)/frequency_span
     design = np.column_stack((np.ones(len(x)),x))
     transform = np.array([[1.,(pivot-centre)/frequency_span],[0.,1.e6/frequency_span]])
+    temporal_covariance_scale = None
     if data.shape[2]==2:
         # Pool within-repeat affine residuals under a common centre variance.
         offsets = data[:,:,0]-reference
         coef = np.linalg.lstsq(design,offsets.T,rcond=None)[0]
         error = offsets-coef.T@design.T
         pooled_sigma = float(np.sqrt(np.sum(error**2)/(len(t)*(len(x)-2))))
+        if len(t)>=12 and pooled_sigma:
+            from spectrometer_temporal import split_count
+            n = split_count(len(t))
+            temporal_covariance_scale = float(np.sum(error[:n]**2)/(n*(len(x)-2)*pooled_sigma**2))
         data = np.concatenate((data,np.full((*data.shape[:2],1),pooled_sigma)),axis=2)
     else:
         pooled_sigma = None
@@ -66,7 +71,12 @@ def decompose(ids,reference,data,pivot):
 
     rates = transform@drift*rate_factor
     rate_sigma = np.sqrt(np.maximum(0.,np.diag(covariance(drift_cov))))
-    return dict(duration_s=float(span),pivot_cm=float(pivot),pooled_centre_sigma_cm=pooled_sigma,
+    temporal = None
+    if len(time)>=12:
+        from spectrometer_temporal import analyze
+        uncertainty_scale = 1. if temporal_covariance_scale is None else temporal_covariance_scale
+        temporal = analyze(time,fits,fit_covariance*uncertainty_scale,transform)
+    return dict(temporal=temporal,duration_s=float(span),pivot_cm=float(pivot),pooled_centre_sigma_cm=pooled_sigma,
                 zero_drift_cm_per_h=float(rates[0]),
                 slope_drift_ppm_per_h=float(rates[1]),zero_rate_sigma=float(rate_sigma[0]),
                 slope_rate_sigma=float(rate_sigma[1]),centroid_covariance=covariance(centroid),

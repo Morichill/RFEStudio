@@ -19,7 +19,7 @@ def reference_rows(path):
         return [[float(x) for x in row] for row in reader]
 
 
-def compare(adapter,standard=False,repeatability=False):
+def compare(adapter,standard=False,repeatability=False,temporal=False):
     from capacity import Scheduler
     from particle_gpu import GPU,RESERVE
     buffers = dict(amr_active=4,amr_prev=40*27,amr_csr=8*(1+26*27),
@@ -34,18 +34,26 @@ def compare(adapter,standard=False,repeatability=False):
         s = dict(fixture(8.),gas_cov_samples=32,gas_measured_spectrum=measurements,
                  gas_detector_calibration_cm=.2,gas_detector_slope_ppm=10000.,
                  gas_detector_pivot_cm=7900.,gas_detector_calibration_rho=.45,gas_detector_noise_rho=.6)
-        if standard or repeatability:
+        if standard or repeatability or temporal:
             from spectral_standard import analyze
-            lines = 'standard-lines-timed-synthetic.csv' if repeatability else 'standard-lines-synthetic.csv'
+            lines = 'standard-lines-synthetic.csv'
+            if temporal:
+                lines = 'standard-lines-temporal-synthetic.csv'
+            elif repeatability:
+                lines = 'standard-lines-timed-synthetic.csv'
             fitted = analyze(dict(lines=reference_rows(examples/lines),
                                   noise=reference_rows(examples/'standard-noise-synthetic.csv')))
             c,n = fitted['calibration'],fitted['noise']
             s.update(gas_detector_calibration_cm=c['zero_sigma_cm'],
                      gas_detector_slope_ppm=c['slope_sigma_ppm'],gas_detector_pivot_cm=c['pivot_cm'],
                      gas_detector_calibration_rho=c['rho'],gas_detector_noise_rho=n['rho'])
-            if repeatability:
+            if repeatability or temporal:
                 d = c['decomposition']
-                cov = np.asarray(d['repeatability_covariance'])
+                model = d['temporal']['models']['quadratic_time'] if temporal else d
+                cov = np.asarray(model['repeatability_covariance'])
+                if temporal:
+                    print('Held-out temporal models:',
+                          {k:(v['rmse'],v['tau_s']) for k,v in d['temporal']['models'].items()})
                 zero,slope = map(float,np.sqrt(np.diag(cov)))
                 rho = float(np.clip(cov[0,1]/(zero*slope),-1.,1.)) if zero and slope else 0.
                 s.update(gas_detector_calibration_cm=zero,gas_detector_slope_ppm=slope,
@@ -91,5 +99,6 @@ if __name__=='__main__':
     parser.add_argument('--gpu',type=int,required=True)
     parser.add_argument('--standard',action='store_true')
     parser.add_argument('--repeatability',action='store_true')
+    parser.add_argument('--temporal',action='store_true')
     args = parser.parse_args()
-    compare(args.gpu,args.standard,args.repeatability)
+    compare(args.gpu,args.standard,args.repeatability,args.temporal)
