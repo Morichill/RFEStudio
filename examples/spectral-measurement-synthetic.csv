@@ -1,0 +1,6 @@
+# Synthetic counts for tools/check-spectral-ensemble.py, not laboratory data.
+# Detector grid 7960–8040 cm^-1, 32 bins, response sigma 3 cm^-1.
+# Wavenumber calibration standard uncertainty 0.2 cm^-1.
+window,lo_cm,hi_cm,photons,u_photons
+1,7990,7992.5,2,0.5
+1,8000,8002.5,1000,0.5

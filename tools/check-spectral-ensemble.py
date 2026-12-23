@@ -1,5 +1,6 @@
 """Compare CPU and device transport for overlapping, shifted resonance lines."""
 import argparse
+import csv
 from pathlib import Path
 import sys
 import tempfile
@@ -21,7 +22,13 @@ def compare(adapter):
     amount = RESERVE+sum(buffers.values())
     _,token = scheduler.check(dict(kind='processing',ram=amount+64*2**20,vram=amount,disk=2**20,limits=[]),hold=True)
     try:
-        s = dict(fixture(8.),gas_cov_samples=32)
+        reference = Path(__file__).resolve().parents[1]/'examples'/'spectral-measurement-synthetic.csv'
+        with reference.open(encoding='utf-8') as stream:
+            reader = csv.reader(line for line in stream if not line.startswith('#'))
+            next(reader)
+            measurements = [[float(x) for x in row] for row in reader]
+        s = dict(fixture(8.),gas_cov_samples=32,gas_measured_spectrum=measurements,
+                 gas_detector_calibration_cm=.2)
         cpu = ensemble(s)
         card = GPU(adapter,27,True,True,True,buffers)
         try:
@@ -38,6 +45,12 @@ def compare(adapter):
         for k in ('mean_photons','covariance_photons2','mean_transfer_photons'):
             np.testing.assert_allclose(cpu['detector']['ensemble'][k],gpu['detector']['ensemble'][k],
                                        rtol=1.e-8,atol=1.e-11)
+        for left,right in zip(cpu['detector']['comparison']['rows'],gpu['detector']['comparison']['rows']):
+            np.testing.assert_allclose([left['lower'],left['upper']],[right['lower'],right['upper']],atol=1.e-10)
+            assert left['inside']==right['inside']
+        for bin_result in gpu['detector']['comparison']['rows']:
+            print(bin_result['lo_cm'],bin_result['hi_cm'],bin_result['observed'],
+                  bin_result['lower'],bin_result['upper'],bin_result['inside'])
     finally:
         scheduler.release(token)
 

@@ -49,13 +49,21 @@ def run(solver,spec,options,report):
     from multifluid import propagated_covariance
     config = options['coupled']['series']
     n,seed = validate(config)
-    shifts = draws(propagated_covariance(config),len(config['gas_lines']),n,seed)
+    from spectral_uncertainty import settings
+    from spectral_measurements import settings as measurement_settings,compare
+    covariance = propagated_covariance(config)
+    detector_config = settings(config,covariance)
+    measured,calibration = measurement_settings(config,detector_config)
+    shifts = draws(covariance,len(config['gas_lines']),n,seed)
 
     def progress(index):
         return lambda pct,msg:report((100*index+pct)/(n+1),f'Спектры {index}/{n} · {msg}')
 
     nominal = solver(spec,deepcopy(options),progress(0))
     reference = records(nominal)
+    if measured and max(measured)>=len(reference):
+        raise ValueError('Для одного из окон с измерениями связанный расчёт завершился досрочно.')
+    prediction = {w:([],[]) for w in measured}
     stats = [Moments(len(r['detector']['photons'])) for r in reference]
     transfers = [np.zeros_like(r['transfer'],dtype=float) for r in reference]
     for i,shift in enumerate(shifts,1):
@@ -73,6 +81,10 @@ def run(solver,spec,options,report):
             raise ArithmeticError('Число выходных окон изменилось в ансамбле.')
         for j,r in enumerate(spectra):
             stats[j].add(r['detector']['photons'])
+            if j in prediction:
+                counts,slopes = prediction[j]
+                counts.append(r['detector']['photons'])
+                slopes.append(r['detector']['calibration_derivative'])
             transfers[j] += r['transfer']
         del spectra,member
     for r,stat,transfer in zip(reference,stats,transfers):
@@ -86,5 +98,8 @@ def run(solver,spec,options,report):
             mean_shift_photons=diff.tolist(),
             relative_std_difference=float(np.linalg.norm(sigma-linear)/norm) if norm else None,
             mean_transfer_photons=(transfer/n).tolist())
+    for w,(counts,slopes) in prediction.items():
+        edges,response = detector_config
+        reference[w]['detector']['comparison'] = compare(measured[w],calibration,edges,response,counts,slopes)
     nominal['spectral_ensemble'] = dict(samples=n,seed=seed,shifts_cm=shifts.tolist())
     return nominal

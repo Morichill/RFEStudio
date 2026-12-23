@@ -87,9 +87,10 @@ def validate(s,cfg):
         samples,_ = validate(s)
         if samples and not all(s.get(flag) for flag in ('maxwell','leaf_wave','pic','mcc')):
             raise ValueError('Ансамбль спектров требует связанного переноса с PIC-MCC на AMR.')
-    if 'gas_cov_detector' in s:
+    if any(key in s for key in ('gas_cov_detector','gas_measured_spectrum','gas_detector_calibration_cm')):
         from spectral_uncertainty import settings
-        settings(s,covariance)
+        from spectral_measurements import settings as measurements
+        measurements(s,settings(s,covariance))
     seen = set()
     for index,u,v,cov in s.get('gas_line_cov',[]):
         if (not np.isfinite([index,u,v,cov]).all() or index!=int(index) or not 1<=index<=len(s.get('gas_lines',[]))
