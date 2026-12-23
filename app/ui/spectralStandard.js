@@ -2,7 +2,7 @@ import {$,api,csv,download,table,num} from './common.js'
 
 export const standardControls=`<details><summary>Повторные измерения спектрального стандарта</summary>
  <p>Загрузите положения эталонных линий и серию отсчётов стабильного уровня сигнала. Можно проверить только один набор.</p>
- <label>Линии CSV · повтор, эталон и измерение в см⁻¹<input id="ap-standard-lines" type="file" accept=".csv,.tsv,.txt"></label>
+ <label>Линии CSV · повтор, эталон, центр, время и неопределённость центра<input id="ap-standard-lines" type="file" accept=".csv,.tsv,.txt"></label>
  <label>Шум CSV · повтор, индекс детектора, фотоны, стандартная неопределённость<input id="ap-standard-noise" type="file" accept=".csv,.tsv,.txt"></label>
  <button type="button" id="ap-standard-run">Проверить модель прибора</button>
  <div id="ap-standard-status" role="status"></div><div id="ap-standard-result"></div>
@@ -12,9 +12,12 @@ export function parseStandard(text,kind){
  const lines=text.replace(/^\uFEFF/,'').split(/\r?\n/).map(x=>x.trim()).filter(x=>x&&!x.startsWith('#'))
  const fields=line=>(line.includes(';')?line.split(';'):line.includes(',')?line.split(','):line.split(/\s+/)).map(x=>x.trim())
  const header=kind==='lines'?'repeat,reference_cm,observed_cm':'repeat,bin,photons,u_photons'
- if(fields(lines[0]||'').join(',')===header)lines.shift()
+ const first=fields(lines[0]||'')
+ const width=kind==='lines'?first.length:4
+ const expected=kind==='lines'?header+(width>=4?',time_s':'')+(width===5?',u_center_cm':''):header
+ if(first.join(',')===expected)lines.shift()
  const rows=lines.map(r=>fields(r).map(x=>x===''?NaN:Number(x)))
- if(rows.length>(kind==='lines'?4096:32768)||rows.some(r=>r.length!==(kind==='lines'?3:4)||!r.every(Number.isFinite)))
+ if(rows.length>(kind==='lines'?4096:32768)||rows.some(r=>r.length!==width||!(kind==='lines'?[3,4,5]:[4]).includes(width)||!r.every(Number.isFinite)))
   throw Error('Проверьте столбцы и число строк CSV.')
  return rows
 }
@@ -27,7 +30,7 @@ async function fileRows(kind){
 }
 
 function render(result,out){
- const c=result.calibration,n=result.noise
+ const c=result.calibration,n=result.noise,d=c?.decomposition
  out.innerHTML=(c?table(['Калибровка','Значение'],[
   ['Повторы для оценки / проверки',c.train_count+' / '+c.test_count],
   ['Опорная точка, см⁻¹',num(c.pivot_cm,6)],
@@ -37,6 +40,16 @@ function render(result,out){
   ['RMSE по исключённым линиям · нуль и наклон, см⁻¹',num(c.affine_rmse_cm,7)],
   ['Эталонных линий внутри 95% · задано / по повторам / всего',c.configured_in_95+' / '+c.fitted_in_95+' / '+c.test_lines]
  ])+'<button type="button" id="ap-standard-centres-csv">Коэффициенты повторов CSV</button>':'')+
+ (d?table(['Разложение по времени','Значение'],[
+  ['Длительность, с',num(d.duration_s,5)],
+  ['Оценка неопределённости центров',d.pooled_centre_sigma_cm==null?'По значениям из CSV':num(d.pooled_centre_sigma_cm,7)+' см⁻¹ · общий разброс'],
+  ['Дрейф нуля ± стандартная неопределённость, см⁻¹/ч',num(d.zero_drift_cm_per_h,7)+' ± '+num(d.zero_rate_sigma,7)],
+  ['Дрейф наклона ± стандартная неопределённость, ppm/ч',num(d.slope_drift_ppm_per_h,6)+' ± '+num(d.slope_rate_sigma,6)],
+  ['Отделимость повторяемости',d.unresolved_component?'Часть компонентов ниже уровня неопределённости центров':'Оценена']
+ ])+table(['Линия, см⁻¹','u центра, см⁻¹','Вклад подгонки, см⁻¹','Повторяемость, см⁻¹','Дрейф, см⁻¹/ч'],
+  d.lines.map(x=>[x.reference_cm,num(x.input_centre_rms_cm,7),num(x.centre_fit_sigma_cm,7),
+    num(x.repeatability_sigma_cm,7),num(x.drift_cm_per_h,7)]))+
+ '<button type="button" id="ap-standard-drift-csv">Дрейф по повторам CSV</button> <button type="button" id="ap-standard-components-csv">Компоненты по линиям CSV</button> <button type="button" id="ap-standard-repeatability-apply">Подставить только повторяемость</button>':'')+
  (n?table(['Шум','Значение'],[
   ['Повторы для оценки / проверки',n.train_count+' / '+n.test_count],['Оценённая корреляция соседей',num(n.rho,5)],
   ['Разброс / стандартная неопределённость · проверка',num(n.scale_test,5)],
@@ -46,10 +59,31 @@ function render(result,out){
  ])+table(['Расстояние по индексам','Пар','Проверка','Задано','По повторам'],
             n.lags.map(x=>[x.lag,x.pairs,num(x.observed,5),num(x.configured,5),num(x.fitted,5)]))+
  '<button type="button" id="ap-standard-noise-csv">Корреляции шумов CSV</button>':'')+
- '<button type="button" id="ap-standard-json">Отчёт стандарта JSON</button> <button type="button" id="ap-standard-apply">Подставить оценки неопределённости</button>'
+ '<button type="button" id="ap-standard-json">Отчёт стандарта JSON</button> <button type="button" id="ap-standard-apply">Подставить общий разброс и корреляции</button>'
  $('ap-standard-json').onclick=()=>download('spectral-standard.json',JSON.stringify(result,null,2))
  if(c)$('ap-standard-centres-csv').onclick=()=>csv('standard-calibration',
   ['repeat','group','zero_cm','slope_ppm'],c.repeats.map(x=>[x.repeat,x.group,x.zero_cm,x.slope_ppm]))
+ if(d){
+  $('ap-standard-repeatability-apply').onclick=()=>{
+   const cov=d.repeatability_covariance
+   const zero=Math.sqrt(Math.max(0,cov[0][0])),slope=Math.sqrt(Math.max(0,cov[1][1]))
+   if(zero>1e8||slope>1e6){
+    $('ap-standard-status').textContent='Оценки выходят за допустимые пределы модели прибора.'
+    return
+   }
+   $('ap-gas_detector_calibration_cm').value=String(zero)
+   $('ap-gas_detector_slope_ppm').value=String(slope)
+   $('ap-gas_detector_pivot_cm').value=String(d.pivot_cm)
+   $('ap-gas_detector_calibration_rho').value=String(zero&&slope?Math.max(-1,Math.min(1,cov[0][1]/(zero*slope))):0)
+   $('ap-standard-status').textContent='Подставлена остаточная повторяемость нуля и наклона.'
+  }
+  $('ap-standard-drift-csv').onclick=()=>csv('standard-drift',
+   ['repeat','time_s','zero_cm','slope_ppm','trend_zero_cm','trend_slope_ppm','residual_zero_cm','residual_slope_ppm'],
+   d.repeats.map(x=>[x.repeat,x.time_s,x.zero_cm,x.slope_ppm,x.drift_zero_cm,x.drift_slope_ppm,x.residual_zero_cm,x.residual_slope_ppm]))
+  $('ap-standard-components-csv').onclick=()=>csv('standard-components',
+   ['reference_cm','input_centre_rms_cm','centre_fit_sigma_cm','repeatability_sigma_cm','detrended_sigma_cm','drift_cm_per_h'],
+   d.lines.map(x=>[x.reference_cm,x.input_centre_rms_cm,x.centre_fit_sigma_cm,x.repeatability_sigma_cm,x.detrended_sigma_cm,x.drift_cm_per_h]))
+ }
  if(n)$('ap-standard-noise-csv').onclick=()=>csv('standard-noise',
   ['lag','pairs','observed','configured','fitted'],n.lags.map(x=>[x.lag,x.pairs,x.observed,x.configured,x.fitted]))
  $('ap-standard-apply').onclick=()=>{
