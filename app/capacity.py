@@ -87,6 +87,12 @@ def estimate(kind,d,nbytes=0):
                             from spatial import angular_limit
                             leaves = angular_limit(spatial, voxels)
                             series = controls.get('series',{})
+                            detector = series.get('gas_cov_detector')
+                            if detector:
+                                bins = int(detector[2])
+                                windows = series.get('shots',1)
+                                ram += bins**2*(128+512*windows)+512*bins*len(series.get('gas_lines',[]))
+                                disk += 64*bins**2*windows
                             covariance = series.get('gas_cov_matrix')
                             if series.get('gas_cov_spectrum') and series.get('gas_local'):
                                 ram += 128*leaves*len(series.get('gas_lines',[]))

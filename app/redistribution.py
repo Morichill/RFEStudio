@@ -106,6 +106,9 @@ __kernel void gas_spectrum(__global const double *ids,__global const double *box
 class Spectrum:
     def __init__(self,s,edges,masses=None,covariance=None):
         from line_transfer import widths
+        from spectral_uncertainty import settings
+        self.detector = settings(s,covariance)
+        self.centre_covariance = covariance if self.detector else None
         self.centroid_sigma = np.zeros(len(edges))
         if s.get('gas_cov_spectrum'):
             from scipy.constants import e
@@ -169,7 +172,12 @@ class Spectrum:
 
     def summary(self):
         active = (np.arange(self.nodes)%self.strides[:,None]==0).ravel()
-        return dict(transfer=self.transfer.tolist(),heat_J=self.heat.tolist(),
+        detector = None
+        if self.detector:
+            from spectral_uncertainty import evaluate
+            detector = evaluate(*self.detector,self.bands[:,0].reshape(len(self.centres),-1),
+                                self.escaped.reshape(len(self.centres),-1),self.centre_covariance)
+        return dict(transfer=self.transfer.tolist(),heat_J=self.heat.tolist(),detector=detector,
                     history_bytes_per_leaf=8*self.directions*int(self.counts.sum()) if self.prd else 0,
                     line_nodes=self.counts.tolist(),line_node_changes=self.line_resizes.tolist(),
                     line_limit_steps=self.line_limited.tolist(),
