@@ -107,6 +107,10 @@ export function seriesInput(cfg,val,check){
  <label>Измеренный спектр CSV<input type="file" id="ap-measured-file" accept=".csv,.tsv,.txt"></label><small id="ap-measured-status"></small>
  <label>Измерения · окно, границы в см⁻¹, фотоны и стандартная неопределённость<textarea id="ap-gas_measured_spectrum" rows="3">${esc((s?.gas_measured_spectrum||[]).map(r=>r.join(' ')).join('\n'))}</textarea></label>
  <label>Стандартная неопределённость калибровки шкалы, см⁻¹<input id="ap-gas_detector_calibration_cm" type="number" min="0" step="any" value="${esc(s?.gas_detector_calibration_cm??0)}"></label>
+ <label>Стандартная неопределённость наклона шкалы, ppm<input id="ap-gas_detector_slope_ppm" type="number" min="0" step="any" value="${esc(s?.gas_detector_slope_ppm??0)}"></label>
+ <label>Опорное волновое число, см⁻¹ · по умолчанию середина диапазона<input id="ap-gas_detector_pivot_cm" type="number" min="0" step="any" value="${esc(s?.gas_detector_pivot_cm??'')}"></label>
+ <label>Корреляция нуля и наклона шкалы<input id="ap-gas_detector_calibration_rho" type="number" min="-1" max="1" step="any" value="${esc(s?.gas_detector_calibration_rho??0)}"></label>
+ <label>Корреляция шума соседних отсчётов<input id="ap-gas_detector_noise_rho" type="number" min="-0.99" max="0.99" step="any" value="${esc(s?.gas_detector_noise_rho??0)}"></label>
  <label>Матрица ковариаций уровней · JSON<textarea id="ap-gas_cov_matrix" placeholder='{"levels":[[1,0],[1,8000]],"matrix":[[0.04,0.01],[0.01,0.01]]}'>${esc(s?.gas_cov_matrix?JSON.stringify(s.gas_cov_matrix):'')}</textarea></label>
  <label>Корреляция · E₀ g₀ E₁ g₁, энергии в эВ<input id="ap-gas_corr_curve" value="${esc((s?.gas_corr_curve||[]).join(' '))}"></label>
  <label>Ковариации · № перехода, u нижнего и верхнего уровней (см⁻¹), cov (см⁻²)<textarea id="ap-gas_line_cov">${esc((s?.gas_line_cov||[]).map(r=>r.join(' ')).join('\n'))}</textarea></label>
@@ -303,6 +307,14 @@ export function readSeries(c,read){
  const calibration=$('ap-gas_detector_calibration_cm').valueAsNumber
  if(!Number.isFinite(calibration)||calibration<0)throw Error('Проверьте неопределённость калибровки шкалы.')
  if(calibration)s.gas_detector_calibration_cm=calibration
+ for(const [key,min,max] of [['gas_detector_slope_ppm',0,1e6],['gas_detector_pivot_cm',0,1e9],
+  ['gas_detector_calibration_rho',-1,1],['gas_detector_noise_rho',-.99,.99]]){
+  const field=$('ap-'+key)
+  if(field.value==='')continue
+  const x=field.valueAsNumber
+  if(!Number.isFinite(x)||x<min||x>max)throw Error('Проверьте параметры корреляции и наклона спектрометра.')
+  if(x||key==='gas_detector_pivot_cm')s[key]=x
+ }
  const matrix=$('ap-gas_cov_matrix').value.trim()
  if(matrix){
   try{s.gas_cov_matrix=JSON.parse(matrix)}
@@ -448,10 +460,16 @@ export function seriesSummary({series:s}){
  return b?.components?[[i+1,fmt(b.absorbed_J*1e15),fmt(b.radiation_J*1e15),fmt(b.exchange_J*1e15),b.starved]]:[]
  }))+
  table(['№','Строка каскада','Заселено атомов'],s.records.flatMap(({maxwell:m},i)=>(m?.neutrals?.cascade_atoms||[]).map((x,j)=>[i+1,j+1,fmt(x)])))+
- table(['Окно','Измеренных интервалов','Внутри 95%','Реализаций','Калибровка, см⁻¹','Примечание'],s.records.flatMap((r,i)=>{
+ table(['Окно','Измеренных интервалов','Внутри 95% до','Внутри 95% после','Реализаций','Нуль, см⁻¹','Наклон, ppm','Шум ρ','Примечание'],s.records.flatMap((r,i)=>{
   const d=r.maxwell?.neutrals?.redistribution?.detector?.comparison
-  return d?[[i+1,d.bins,d.covered,d.samples,d.calibration_sigma_cm,
+  return d?[[i+1,d.bins,d.covered_before??d.covered,d.covered,d.samples,d.calibration_sigma_cm,d.slope_ppm??0,d.noise_rho??0,
    [d.samples<40?'Малая выборка для оценки хвостов':'',d.calibration_linear_warning?'Калибровочная ошибка велика для линейной поправки':''].filter(Boolean).join('. ')||'—']]:[]
+ }))+
+ table(['Окно','Сумма измерений','Средняя сумма','95% до','95% после','Внутри после'],s.records.flatMap((r,i)=>{
+  const b=r.maxwell?.neutrals?.redistribution?.detector?.comparison?.band
+  const interval=(a,z)=>a.toPrecision(5)+'…'+z.toPrecision(5)
+  return b?[[i+1,b.observed.toPrecision(5),b.mean.toPrecision(5),interval(b.before_lower,b.before_upper),
+   interval(b.lower,b.upper),b.inside?'Да':'Нет']]:[]
  }))+
  table(['№','Линия CR','σ окна, см⁻¹','γ окна, см⁻¹','u центра, см⁻¹'],s.records.flatMap(({maxwell:m},i)=>(m?.neutrals?.redistribution?.widths_cm||[]).map((v,j)=>[i+1,j+1,...v.map(x=>x.toPrecision(5)),m.neutrals.redistribution.centroid_sigma_cm?.[j]?.toPrecision(5)??'—'])))+
  table(['№','Линия','Узлов в конце','Смен сетки частот','Шагов с нехваткой узлов'],s.records.flatMap(({maxwell:m},i)=>{
@@ -561,6 +579,7 @@ export function seriesSummary({series:s}){
  ${s.records.some(r=>r.maxwell?.neutrals?.electrons?.frames)?'<button id="ap-eedf-export" type="button">Электроны AMR CSV</button>':''}
  ${s.records.some(r=>r.maxwell?.neutrals?.photo_hist?.length)?'<button id="ap-photo-export" type="button">Фотоэлектроны CSV</button>':''}
  ${s.records.some(r=>r.maxwell?.neutrals?.redistribution?.spectrum)?'<button id="ap-spectrum-export" type="button">Спектр газа CSV</button>':''}
+ ${s.records.some(r=>r.maxwell?.neutrals?.redistribution?.detector?.comparison?.band)?'<button id="ap-measured-cov-export" type="button">Ковариации сверки CSV</button><button id="ap-measured-band-export" type="button">Суммы интервалов CSV</button>':''}
  ${s.records.some(r=>r.maxwell?.neutrals?.redistribution?.detector?.comparison)?'<button id="ap-measured-export" type="button">Сверка с измерениями CSV</button>':''}
  ${s.records.some(r=>r.maxwell?.neutrals?.redistribution?.detector)?'<button id="ap-detector-export" type="button">Ковариации спектрометра CSV</button>':''}
  ${s.records.some(r=>r.maxwell?.neutrals?.transition_covariance?.lines.length)?'<button id="ap-cov-export" type="button">Ковариации переходов CSV</button>':''}
@@ -645,6 +664,11 @@ export function seriesPlots({series:s,cloud:n,wave3d:w}){
     list.push(['Сверка спектра · окно '+(j+1),'см⁻¹',['Измерение','Среднее ансамбля','Граница 2,5%','Граница 97,5%'],
       'measured-'+(j+1),['wavenumber_cm_inverse','measured_photons','ensemble_mean','lower_95','upper_95'],rows,[0,1,2,3,4]])
    }
+   if(dist?.detector?.comparison?.band){
+    const rows=dist.detector.comparison.rows.map(r=>[(r.lo_cm+r.hi_cm)/2,r.upper-r.lower,r.before_upper-r.before_lower])
+    list.push(['Ширина интервалов до и после · окно '+(j+1),'см⁻¹',['После','До'],
+      'comparison-width-'+(j+1),['wavenumber_cm_inverse','width_after','width_before'],rows,[0,1,2]])
+   }
    if(dist?.nodes)for(let i=0;i<dist.transfer.length;i++){
     const rows=lineRows(dist,i)
     list.push(['Выход фотонов · окно '+(j+1)+' · линия '+(i+1),'см⁻¹',['Фотонов на узел'],
@@ -703,10 +727,23 @@ export function seriesMaps({series:s,cloud:n}){
    sets.push([(s.records[i].timeline.length?'Серия':'Импульс '+(i+1))+' · '+name,unit,rows,col,['ix','iy','thickness_nm','R','T','A'],n.step_um])
   }
  })
+ if($('ap-measured-cov-export'))$('ap-measured-cov-export').onclick=()=>csv('measured-predictive-covariance',
+  ['window','bin_i','bin_j','before_photons2','after_photons2'],
+  s.records.flatMap((r,w)=>{
+   const d=r.maxwell?.neutrals?.redistribution?.detector?.comparison
+   return d?.band?d.covariance_photons2.flatMap((row,i)=>row.map((v,j)=>
+    [w+1,d.rows[i].bin,d.rows[j].bin,d.covariance_before_photons2[i][j],v])):[]
+  }))
+ if($('ap-measured-band-export'))$('ap-measured-band-export').onclick=()=>csv('measured-band',
+  ['window','observed_photons','ensemble_mean','before_lower_95','before_upper_95','after_lower_95','after_upper_95','inside_before','inside_after'],
+  s.records.flatMap((r,w)=>{
+   const b=r.maxwell?.neutrals?.redistribution?.detector?.comparison?.band
+   return b?[[w+1,b.observed,b.mean,b.before_lower,b.before_upper,b.lower,b.upper,Number(b.inside_before),Number(b.inside)]]:[]
+  }))
  if($('ap-measured-export'))$('ap-measured-export').onclick=()=>csv('measured-spectrum-comparison',
-  ['window','bin','lo_cm','hi_cm','observed_photons','measurement_sigma','ensemble_mean','ensemble_lower_95','ensemble_upper_95','predictive_lower_95','predictive_upper_95','inside'],
+  ['window','bin','lo_cm','hi_cm','observed_photons','measurement_sigma','ensemble_mean','ensemble_lower_95','ensemble_upper_95','predictive_lower_95','predictive_upper_95','inside','before_lower_95','before_upper_95','inside_before'],
   s.records.flatMap((r,i)=>(r.maxwell?.neutrals?.redistribution?.detector?.comparison?.rows||[])
-   .map(d=>[i+1,d.bin,d.lo_cm,d.hi_cm,d.observed,d.measurement_sigma,d.mean,d.raw_lo,d.raw_hi,d.lower,d.upper,Number(d.inside)])))
+   .map(d=>[i+1,d.bin,d.lo_cm,d.hi_cm,d.observed,d.measurement_sigma,d.mean,d.raw_lo,d.raw_hi,d.lower,d.upper,Number(d.inside),d.before_lower??d.lower,d.before_upper??d.upper,Number(d.inside_before??d.inside)])))
  if($('ap-detector-export'))$('ap-detector-export').onclick=()=>csv('detector-covariance',
   ['window','bin_i','bin_j','i_lo_cm','i_hi_cm','j_lo_cm','j_hi_cm','covariance_photons2','ensemble_covariance_photons2'],
   s.records.flatMap((r,i)=>{
