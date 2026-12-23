@@ -1,4 +1,4 @@
-import {$,api,csv,download,table,num} from './common.js'
+import {$,api,csv,download,esc,table,num} from './common.js'
 
 export const standardControls=`<details><summary>Повторные измерения спектрального стандарта</summary>
  <p>Загрузите положения эталонных линий и серию отсчётов стабильного уровня сигнала. Можно проверить только один набор.</p>
@@ -30,7 +30,8 @@ async function fileRows(kind){
 }
 
 function render(result,out){
- const c=result.calibration,n=result.noise,d=c?.decomposition
+ const c=result.calibration,n=result.noise,d=c?.decomposition,t=d?.temporal
+ const titles={linear:'Линейная',linear_time:'Линейная с корреляцией',quadratic:'Квадратичная',quadratic_time:'Квадратичная с корреляцией'}
  out.innerHTML=(c?table(['Калибровка','Значение'],[
   ['Повторы для оценки / проверки',c.train_count+' / '+c.test_count],
   ['Опорная точка, см⁻¹',num(c.pivot_cm,6)],
@@ -50,6 +51,11 @@ function render(result,out){
   d.lines.map(x=>[x.reference_cm,num(x.input_centre_rms_cm,7),num(x.centre_fit_sigma_cm,7),
     num(x.repeatability_sigma_cm,7),num(x.drift_cm_per_h,7)]))+
  '<button type="button" id="ap-standard-drift-csv">Дрейф по повторам CSV</button> <button type="button" id="ap-standard-components-csv">Компоненты по линиям CSV</button> <button type="button" id="ap-standard-repeatability-apply">Подставить только повторяемость</button>':'')+
+ (t?.models?table(['Временная модель','τ, с','RMSE нуля, см⁻¹','RMSE наклона, ppm','Внутри 95% нуль','Внутри 95% наклон'],
+  Object.entries(t.models).map(([k,v])=>[titles[k],num(v.tau_s,5)+(v.tau_at_search_edge?' · граница поиска':''),
+   num(v.rmse[0],8),num(v.rmse[1],5),v.coverage[0]+'/'+t.test_count,v.coverage[1]+'/'+t.test_count]))+
+  '<button type="button" id="ap-standard-time-export">Сравнение прогнозов CSV</button> <button type="button" id="ap-standard-time-apply">Подставить повторяемость квадратичной модели</button>':
+  d?'<p>'+esc(t?.error||'Для проверки временной модели нужно не менее 12 повторов.')+'</p>':'')+
  (n?table(['Шум','Значение'],[
   ['Повторы для оценки / проверки',n.train_count+' / '+n.test_count],['Оценённая корреляция соседей',num(n.rho,5)],
   ['Разброс / стандартная неопределённость · проверка',num(n.scale_test,5)],
@@ -63,9 +69,15 @@ function render(result,out){
  $('ap-standard-json').onclick=()=>download('spectral-standard.json',JSON.stringify(result,null,2))
  if(c)$('ap-standard-centres-csv').onclick=()=>csv('standard-calibration',
   ['repeat','group','zero_cm','slope_ppm'],c.repeats.map(x=>[x.repeat,x.group,x.zero_cm,x.slope_ppm]))
- if(d){
-  $('ap-standard-repeatability-apply').onclick=()=>{
-   const cov=d.repeatability_covariance
+ if(t?.models){
+  $('ap-standard-time-export').onclick=()=>csv('standard-temporal-forecast',
+  ['model','repeat','time_s','observed_zero_cm','observed_slope_ppm','trend_zero_cm','trend_slope_ppm',
+   'predicted_zero_cm','predicted_slope_ppm','prediction_sigma_zero_cm','prediction_sigma_slope_ppm','tau_s'],
+  Object.entries(t.models).flatMap(([key,r])=>d.repeats.slice(t.train_count).map((p,i)=>
+   [key,p.repeat,p.time_s,p.zero_cm,p.slope_ppm,...r.trend[t.train_count+i],...r.prediction[i],...r.standard_uncertainty[i],r.tau_s])))
+  $('ap-standard-time-apply').onclick=()=>applyRepeatability(t.models.quadratic_time.repeatability_covariance)
+ }
+ function applyRepeatability(cov){
    const zero=Math.sqrt(Math.max(0,cov[0][0])),slope=Math.sqrt(Math.max(0,cov[1][1]))
    if(zero>1e8||slope>1e6){
     $('ap-standard-status').textContent='Оценки выходят за допустимые пределы модели прибора.'
@@ -76,7 +88,9 @@ function render(result,out){
    $('ap-gas_detector_pivot_cm').value=String(d.pivot_cm)
    $('ap-gas_detector_calibration_rho').value=String(zero&&slope?Math.max(-1,Math.min(1,cov[0][1]/(zero*slope))):0)
    $('ap-standard-status').textContent='Подставлена остаточная повторяемость нуля и наклона.'
-  }
+ }
+ if(d){
+  $('ap-standard-repeatability-apply').onclick=()=>applyRepeatability(d.repeatability_covariance)
   $('ap-standard-drift-csv').onclick=()=>csv('standard-drift',
    ['repeat','time_s','zero_cm','slope_ppm','trend_zero_cm','trend_slope_ppm','residual_zero_cm','residual_slope_ppm'],
    d.repeats.map(x=>[x.repeat,x.time_s,x.zero_cm,x.slope_ppm,x.drift_zero_cm,x.drift_slope_ppm,x.residual_zero_cm,x.residual_slope_ppm]))
