@@ -2,8 +2,8 @@
 import numpy as np
 
 
-def frames(rows,noise=False):
-    width,limit = (4,256) if noise else (3,32)
+def frames(rows,noise=False,line_width=3):
+    width,limit = (4,256) if noise else (line_width,32)
     if not isinstance(rows,list) or not 1<=len(rows)<=128*limit:
         raise ValueError('Проверьте размер таблицы повторных измерений.')
     series = {}
@@ -19,6 +19,8 @@ def frames(rows,noise=False):
                 raise ValueError('Проверьте индекс отсчёта, число фотонов и его ненулевую неопределённость.')
         elif not (0<x<=1.e9 and 0<y<=1.e9):
             raise ValueError('Волновые числа стандарта должны быть положительными и не более 10⁹ см⁻¹.')
+        if not noise and line_width>=4 and (abs(extra[0])>1.e12 or line_width==5 and not 1.e-9<=extra[1]<=1.e6):
+            raise ValueError('Проверьте время в секундах и положительную неопределённость центра в см⁻¹.')
         frame = series.setdefault(int(scan),{})
         if x in frame:
             raise ValueError('В повторе дублируется линия или отсчёт.')
@@ -46,7 +48,10 @@ def heldout_line_error(x,y):
 
 
 def calibration(rows,pivot,instrument):
-    ids,reference,data = frames(rows)
+    width = len(rows[0]) if isinstance(rows,list) and rows and isinstance(rows[0],list) else 3
+    if width not in (3,4,5):
+        raise ValueError('Для линий стандарта допустимы три, четыре или пять столбцов.')
+    ids,reference,data = frames(rows,line_width=width)
     if pivot is None:
         pivot = .5*(reference[0]+reference[-1])
     span = reference[-1]-reference[0]
@@ -72,13 +77,17 @@ def calibration(rows,pivot,instrument):
         return int(np.count_nonzero(abs(residual)<=width))
     expected = coverage(instrument[0],instrument[1],instrument[2])
     fitted = coverage(sigma[0],sigma[1],rho)
-    return dict(pivot_cm=float(pivot),train_count=len(train),test_count=len(params[1::2]),
+    result = dict(pivot_cm=float(pivot),train_count=len(train),test_count=len(params[1::2]),
                 mean_zero_cm=float(mean[0]),mean_slope_ppm=float(mean[1]),
                 zero_sigma_cm=float(sigma[0]),slope_sigma_ppm=float(sigma[1]),rho=float(rho),
                 covariance=cov.tolist(),offset_only_rmse_cm=before,affine_rmse_cm=after,
                 configured_in_95=expected,fitted_in_95=fitted,test_lines=residual.size,
                 repeats=[dict(repeat=k,group='train' if j%2==0 else 'test',zero_cm=float(p[0]),slope_ppm=float(p[1]))
                          for j,(k,p) in enumerate(zip(ids,params))])
+    if width>=4:
+        from spectrometer_repeatability import decompose
+        result['decomposition'] = decompose(ids,reference,data,pivot)
+    return result
 
 
 def noise_statistics(indices,data):
