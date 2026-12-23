@@ -108,7 +108,7 @@ class Spectrum:
         from line_transfer import widths
         from spectral_uncertainty import settings
         self.detector = settings(s,covariance)
-        self.centre_covariance = covariance if self.detector else None
+        self.centre_covariance = covariance if self.detector and '_gas_line_shift_cm' not in s else None
         self.centroid_sigma = np.zeros(len(edges))
         if s.get('gas_cov_spectrum'):
             from scipy.constants import e
@@ -121,6 +121,12 @@ class Spectrum:
         self.angle = s.get('gas_angle',0.)
         self.directions = 6 if self.angle else 1
         self.centres = np.array([row[3] for row in edges])/UNIT
+        self.centre_shift = np.asarray(s.get('_gas_line_shift_cm',np.zeros(len(edges))),dtype=float)
+        if self.centre_shift.shape!=self.centres.shape or not np.isfinite(self.centre_shift).all():
+            raise ValueError('Недопустимый сдвиг спектральных центров.')
+        self.centres += self.centre_shift
+        if self.centre_shift.any() and np.any(self.centres<=4*np.linalg.norm(self.laboratory_widths,axis=1)):
+            raise ValueError('Сдвиг выводит спектральное окно за нулевую частоту.')
         self.species = [row[0] for row in edges]
         self.nodes = s.get('gas_nodes',17)
         self.bins = self.nodes*self.directions
@@ -322,6 +328,12 @@ class Spectrum:
                 self.bounds[:,[1,3,4,5]] = np.maximum(self.bounds[:,[1,3,4,5]],bounds[:,[1,3,4,5]])
         if self.prd:
             self.previous = True if card else self.history.sum(axis=(2,3))
+        if self.centre_shift.any():
+            # Transport profiles measure detuning from the sampled radiative
+            # centre. CR populations still carry their nominal level energy.
+            offset = self.centre_shift*UNIT
+            thermal += received*offset
+            values[:,2] += source*offset
         self.emission = values[:,2].sum(axis=0)
         thermal -= values[:,2]
         self.transfer += matrix

@@ -93,6 +93,9 @@ def estimate(kind,d,nbytes=0):
                                 windows = series.get('shots',1)
                                 ram += bins**2*(128+512*windows)+512*bins*len(series.get('gas_lines',[]))
                                 disk += 64*bins**2*windows
+                                if series.get('gas_cov_samples'):
+                                    ram += 128*bins**2*(1+windows)
+                                    disk += 64*bins**2*windows
                             covariance = series.get('gas_cov_matrix')
                             if series.get('gas_cov_spectrum') and series.get('gas_local'):
                                 ram += 128*leaves*len(series.get('gas_lines',[]))
@@ -194,6 +197,9 @@ def estimate(kind,d,nbytes=0):
                             disk += 8*MiB + leaves*2304
                     disk += 8*MiB + voxels*512
                 disk += 48*MiB
+                if controls.get('series',{}).get('gas_cov_samples'):
+                    # Nominal and one member may be live concurrently, with one OpenCL allocation.
+                    ram += 4*disk
             elif options.get('effects'):
                 from surface import parameters
                 modes = parameters(options, layers)

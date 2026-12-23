@@ -143,6 +143,9 @@ def evaporate(mass, energy, carriers, boil, vapor):
 def solve(spec, options, report):
     if 'coupled' in options:
         from coupled import solve as coupled
+        if options['coupled'].get('series',{}).get('gas_cov_samples'):
+            from spectral_ensemble import run
+            return run(coupled,spec,options,report)
         return coupled(spec, options, report)
     cfg, layers = options['laser'], spec['layers']
     if not 1 <= len(layers) <= MAX_LAYERS or any(l['shape'] != 'film' for l in layers):

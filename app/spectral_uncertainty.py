@@ -28,8 +28,8 @@ def settings(s,covariance):
 def evaluate(edges,sigma,nodes,photons,covariance):
     # Derivatives of cumulative counts at shared bin edges.
     counts = np.zeros(len(edges)-1)
-    slope = np.zeros((len(edges),len(covariance['lines'])))
-    sources = {line-1:k for k,line in enumerate(covariance['lines'])}
+    sources = {} if covariance is None else {line-1:k for k,line in enumerate(covariance['lines'])}
+    slope = np.zeros((len(edges),len(sources)))
     for line,(centres,weights) in enumerate(zip(nodes,photons)):
         if not weights.any():
             continue
@@ -40,6 +40,10 @@ def evaluate(edges,sigma,nodes,photons,covariance):
         counts += np.sum(probability*weights,axis=1)
         if line in sources:
             slope[:,sources[line]] = -np.sum(np.exp(-.5*z*z)*weights,axis=1)/(sigma*np.sqrt(2*np.pi))
+    if not np.isfinite(counts).all():
+        raise ArithmeticError('Переполнение при расчёте спектра.')
+    if covariance is None:
+        return dict(photons=counts.tolist())
     jacobian = np.diff(slope,axis=0)
     centre_cov = np.asarray(covariance['matrix_eV2'])*(e/(100*h*c))**2
     counts_cov = jacobian @ centre_cov @ jacobian.T

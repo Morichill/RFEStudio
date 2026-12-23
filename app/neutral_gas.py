@@ -82,6 +82,11 @@ def validate(s,cfg):
     if (type(s.get('gas_cov_spectrum',False))!=bool or s.get('gas_cov_spectrum') and
         (not covariance or not covariance['lines'] or not (s.get('gas_widths') or s.get('gas_auto')))):
         raise ValueError('Для спектра с ковариацией задайте профиль линии и матрицу для обоих её уровней.')
+    if 'gas_cov_samples' in s or 'gas_cov_seed' in s:
+        from spectral_ensemble import validate
+        samples,_ = validate(s)
+        if samples and not all(s.get(flag) for flag in ('maxwell','leaf_wave','pic','mcc')):
+            raise ValueError('Ансамбль спектров требует связанного переноса с PIC-MCC на AMR.')
     if 'gas_cov_detector' in s:
         from spectral_uncertainty import settings
         settings(s,covariance)
