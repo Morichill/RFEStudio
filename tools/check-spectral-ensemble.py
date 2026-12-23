@@ -1,6 +1,7 @@
 """Compare CPU and device transport for overlapping, shifted resonance lines."""
 import argparse
 import csv
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -19,7 +20,7 @@ def reference_rows(path):
         return [[float(x) for x in row] for row in reader]
 
 
-def compare(adapter,standard=False,repeatability=False,temporal=False,rolling=False):
+def compare(adapter,standard=False,repeatability=False,temporal=False,rolling=False,decision=None):
     from capacity import Scheduler
     from particle_gpu import GPU,RESERVE
     buffers = dict(amr_active=4,amr_prev=40*27,amr_csr=8*(1+26*27),
@@ -51,12 +52,14 @@ def compare(adapter,standard=False,repeatability=False,temporal=False,rolling=Fa
                 d = c['decomposition']
                 model = d['temporal']['models']['quadratic_time'] if temporal else d
                 if rolling:
-                    windows = analyze(dict(lines=reference_rows(examples/lines),pivot=c['pivot_cm']),
-                                      windows=((1,4,8,16),32))['calibration']['decomposition']['windows']
+                    horizon,train_n,pivot,name = decision or (16,32,c['pivot_cm'],'quadratic_time')
+                    windows = analyze(dict(lines=reference_rows(examples/lines),pivot=pivot),
+                                      windows=((horizon,),train_n))['calibration']['decomposition']['windows']
                     fold = next(windows)
-                    model = fold['models']['quadratic_time']
+                    model = fold['models'][name]
+                    s['gas_detector_pivot_cm'] = pivot
                     print('Rolling temporal origin: train repeats',fold['train_count'],
-                          'tau_s',model['tau_s'])
+                          'horizon',horizon,'model',name,'tau_s',model['tau_s'])
                 cov = np.asarray(model['repeatability_covariance'])
                 if temporal:
                     print('Held-out temporal models:',
@@ -109,7 +112,20 @@ if __name__=='__main__':
     parser.add_argument('--repeatability',action='store_true')
     parser.add_argument('--temporal',action='store_true')
     parser.add_argument('--rolling',action='store_true',help='use residual covariance from the first rolling origin')
+    parser.add_argument('--policy-report',type=Path,help='use a selected model from an independent-series report')
+    parser.add_argument('--policy-horizon',type=int,default=16)
     args = parser.parse_args()
     if args.rolling and (args.standard or args.repeatability or args.temporal):
         parser.error('--rolling selects its own calibration mode.')
-    compare(args.gpu,args.standard,args.repeatability,args.temporal,args.rolling)
+    decision = None
+    if args.policy_report:
+        if not args.rolling:
+            parser.error('--policy-report requires --rolling.')
+        try:
+            report = json.loads(args.policy_report.read_text(encoding='utf-8'))
+            horizon = args.policy_horizon
+            name = report['policy'][str(horizon)]['model']
+            decision = horizon,report['min_train_n'],report['series'][0]['pivot_cm'],name
+        except (OSError,ValueError,TypeError,KeyError,IndexError) as exc:
+            parser.error(f'Не удалось прочитать правило выбора для горизонта {args.policy_horizon}: {exc}')
+    compare(args.gpu,args.standard,args.repeatability,args.temporal,args.rolling,decision)
