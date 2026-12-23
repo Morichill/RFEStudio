@@ -104,6 +104,9 @@ export function seriesInput(cfg,val,check){
  <label>Реализаций спектра · 0 отключает ансамбль<input id="ap-gas_cov_samples" type="number" step="1" min="0" max="64" value="${esc(s?.gas_cov_samples??0)}"></label>
  <label>Начальное число ансамбля<input id="ap-gas_cov_seed" type="number" step="1" min="0" max="4294967295" value="${esc(s?.gas_cov_seed??271828)}"></label>
  <label>Спектрометр · начало, конец, число интервалов и σ (см⁻¹)<input id="ap-gas_cov_detector" placeholder="7900 8100 64 1.5" value="${esc((s?.gas_cov_detector||[]).join(' '))}"></label>
+ <label>Измеренный спектр CSV<input type="file" id="ap-measured-file" accept=".csv,.tsv,.txt"></label><small id="ap-measured-status"></small>
+ <label>Измерения · окно, границы в см⁻¹, фотоны и стандартная неопределённость<textarea id="ap-gas_measured_spectrum" rows="3">${esc((s?.gas_measured_spectrum||[]).map(r=>r.join(' ')).join('\n'))}</textarea></label>
+ <label>Стандартная неопределённость калибровки шкалы, см⁻¹<input id="ap-gas_detector_calibration_cm" type="number" min="0" step="any" value="${esc(s?.gas_detector_calibration_cm??0)}"></label>
  <label>Матрица ковариаций уровней · JSON<textarea id="ap-gas_cov_matrix" placeholder='{"levels":[[1,0],[1,8000]],"matrix":[[0.04,0.01],[0.01,0.01]]}'>${esc(s?.gas_cov_matrix?JSON.stringify(s.gas_cov_matrix):'')}</textarea></label>
  <label>Корреляция · E₀ g₀ E₁ g₁, энергии в эВ<input id="ap-gas_corr_curve" value="${esc((s?.gas_corr_curve||[]).join(' '))}"></label>
  <label>Ковариации · № перехода, u нижнего и верхнего уровней (см⁻¹), cov (см⁻²)<textarea id="ap-gas_line_cov">${esc((s?.gas_line_cov||[]).map(r=>r.join(' ')).join('\n'))}</textarea></label>
@@ -223,7 +226,7 @@ export function readSeries(c,read){
   if(![3,9].includes(v.length)||!v.map(Number).every(Number.isFinite))throw Error('Введите имя, массу, пропорцию и заряд иона.')
   return [name,...v.map(Number)]
  })
- for(const [name,width] of [['gas_velocity',3],['gas_lines',7],['gas_cascade',3],['gas_partial_dcs',3],['gas_line_cov',4],['gas_corr_table',2],['gas_corr_gases',3]]){
+ for(const [name,width] of [['gas_velocity',3],['gas_lines',7],['gas_cascade',3],['gas_partial_dcs',3],['gas_line_cov',4],['gas_corr_table',2],['gas_measured_spectrum',5],['gas_corr_gases',3]]){
   const rows=$('ap-'+name).value.trim()
   if(rows)s[name]=rows.split(/\n+/).map(line=>{
    const values=line.trim().split(/\s+/).map(Number)
@@ -297,6 +300,9 @@ export function readSeries(c,read){
  if(samples){s.gas_cov_samples=samples;s.gas_cov_seed=covSeed}
  const detector=$('ap-gas_cov_detector').value.trim()
  if(detector)s.gas_cov_detector=detector.split(/\s+/).map(Number)
+ const calibration=$('ap-gas_detector_calibration_cm').valueAsNumber
+ if(!Number.isFinite(calibration)||calibration<0)throw Error('Проверьте неопределённость калибровки шкалы.')
+ if(calibration)s.gas_detector_calibration_cm=calibration
  const matrix=$('ap-gas_cov_matrix').value.trim()
  if(matrix){
   try{s.gas_cov_matrix=JSON.parse(matrix)}
@@ -442,6 +448,11 @@ export function seriesSummary({series:s}){
  return b?.components?[[i+1,fmt(b.absorbed_J*1e15),fmt(b.radiation_J*1e15),fmt(b.exchange_J*1e15),b.starved]]:[]
  }))+
  table(['№','Строка каскада','Заселено атомов'],s.records.flatMap(({maxwell:m},i)=>(m?.neutrals?.cascade_atoms||[]).map((x,j)=>[i+1,j+1,fmt(x)])))+
+ table(['Окно','Измеренных интервалов','Внутри 95%','Реализаций','Калибровка, см⁻¹','Примечание'],s.records.flatMap((r,i)=>{
+  const d=r.maxwell?.neutrals?.redistribution?.detector?.comparison
+  return d?[[i+1,d.bins,d.covered,d.samples,d.calibration_sigma_cm,
+   [d.samples<40?'Малая выборка для оценки хвостов':'',d.calibration_linear_warning?'Калибровочная ошибка велика для линейной поправки':''].filter(Boolean).join('. ')||'—']]:[]
+ }))+
  table(['№','Линия CR','σ окна, см⁻¹','γ окна, см⁻¹','u центра, см⁻¹'],s.records.flatMap(({maxwell:m},i)=>(m?.neutrals?.redistribution?.widths_cm||[]).map((v,j)=>[i+1,j+1,...v.map(x=>x.toPrecision(5)),m.neutrals.redistribution.centroid_sigma_cm?.[j]?.toPrecision(5)??'—'])))+
  table(['№','Линия','Узлов в конце','Смен сетки частот','Шагов с нехваткой узлов'],s.records.flatMap(({maxwell:m},i)=>{
   const r=m?.neutrals?.redistribution
@@ -550,6 +561,7 @@ export function seriesSummary({series:s}){
  ${s.records.some(r=>r.maxwell?.neutrals?.electrons?.frames)?'<button id="ap-eedf-export" type="button">Электроны AMR CSV</button>':''}
  ${s.records.some(r=>r.maxwell?.neutrals?.photo_hist?.length)?'<button id="ap-photo-export" type="button">Фотоэлектроны CSV</button>':''}
  ${s.records.some(r=>r.maxwell?.neutrals?.redistribution?.spectrum)?'<button id="ap-spectrum-export" type="button">Спектр газа CSV</button>':''}
+ ${s.records.some(r=>r.maxwell?.neutrals?.redistribution?.detector?.comparison)?'<button id="ap-measured-export" type="button">Сверка с измерениями CSV</button>':''}
  ${s.records.some(r=>r.maxwell?.neutrals?.redistribution?.detector)?'<button id="ap-detector-export" type="button">Ковариации спектрометра CSV</button>':''}
  ${s.records.some(r=>r.maxwell?.neutrals?.transition_covariance?.lines.length)?'<button id="ap-cov-export" type="button">Ковариации переходов CSV</button>':''}
  ${s.records.some(r=>r.maxwell?.neutrals?.leaf_trials)?'<button id="ap-leaf-export" type="button">Карта листьев CR · 3D CSV</button>':''}
@@ -628,6 +640,11 @@ export function seriesPlots({series:s,cloud:n,wave3d:w}){
      'ensemble-sigma-'+(j+1),['wavenumber_cm_inverse','linear_sigma_photons','ensemble_sigma_photons'],
      d.photons.map((_,k)=>[centre(k),d.uncertainty_photons[k],e.uncertainty_photons[k]]),[0,1,2]])
    }
+   if(dist?.detector?.comparison){
+    const rows=dist.detector.comparison.rows.map(r=>[(r.lo_cm+r.hi_cm)/2,r.observed,r.mean,r.lower,r.upper])
+    list.push(['Сверка спектра · окно '+(j+1),'см⁻¹',['Измерение','Среднее ансамбля','Граница 2,5%','Граница 97,5%'],
+      'measured-'+(j+1),['wavenumber_cm_inverse','measured_photons','ensemble_mean','lower_95','upper_95'],rows,[0,1,2,3,4]])
+   }
    if(dist?.nodes)for(let i=0;i<dist.transfer.length;i++){
     const rows=lineRows(dist,i)
     list.push(['Выход фотонов · окно '+(j+1)+' · линия '+(i+1),'см⁻¹',['Фотонов на узел'],
@@ -686,6 +703,10 @@ export function seriesMaps({series:s,cloud:n}){
    sets.push([(s.records[i].timeline.length?'Серия':'Импульс '+(i+1))+' · '+name,unit,rows,col,['ix','iy','thickness_nm','R','T','A'],n.step_um])
   }
  })
+ if($('ap-measured-export'))$('ap-measured-export').onclick=()=>csv('measured-spectrum-comparison',
+  ['window','bin','lo_cm','hi_cm','observed_photons','measurement_sigma','ensemble_mean','ensemble_lower_95','ensemble_upper_95','predictive_lower_95','predictive_upper_95','inside'],
+  s.records.flatMap((r,i)=>(r.maxwell?.neutrals?.redistribution?.detector?.comparison?.rows||[])
+   .map(d=>[i+1,d.bin,d.lo_cm,d.hi_cm,d.observed,d.measurement_sigma,d.mean,d.raw_lo,d.raw_hi,d.lower,d.upper,Number(d.inside)])))
  if($('ap-detector-export'))$('ap-detector-export').onclick=()=>csv('detector-covariance',
   ['window','bin_i','bin_j','i_lo_cm','i_hi_cm','j_lo_cm','j_hi_cm','covariance_photons2','ensemble_covariance_photons2'],
   s.records.flatMap((r,i)=>{

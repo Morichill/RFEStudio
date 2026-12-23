@@ -34,8 +34,31 @@ export function parseDCS(text){
  return rows
 }
 
+export function parseMeasuredSpectrum(text){
+ const lines=text.replace(/^\uFEFF/,'').split(/\r?\n/).map(x=>x.trim()).filter(x=>x&&!x.startsWith('#'))
+ const fields=line=>(line.includes(';')?line.split(';'):line.includes(',')?line.split(','):line.split(/\s+/)).map(x=>x.trim())
+ const header=fields(lines[0]||'').join(',')
+ const wavelengths=header==='window,lo_nm,hi_nm,photons,u_photons'
+ if(wavelengths||header==='window,lo_cm,hi_cm,photons,u_photons')lines.shift()
+ const rows=lines.map(line=>fields(line).map(x=>x===''?NaN:Number(x)))
+ if(!rows.length||rows.length>8192||rows.some(r=>r.length!==5||!r.every(Number.isFinite)||r[2]<=r[1]||r[1]<0||r[4]<0||!Number.isInteger(r[0])||r[0]<1||wavelengths&&r[1]<=0))
+  throw Error('Нужны строки «окно, нижняя и верхняя границы, фотоны, стандартная неопределённость».')
+ return wavelengths?rows.map(([w,lo,hi,y,u])=>[w,1e7/hi,1e7/lo,y,u]):rows
+}
+
 if(typeof document!=='undefined')document.addEventListener('change',async event=>{
  const input=event.target
+ if(input.id==='ap-measured-file'&&input.files.length){
+  const status=document.getElementById('ap-measured-status')
+  try{
+   if(input.files[0].size>2097152)throw Error('Размер таблицы превышает 2 МиБ.')
+   const rows=parseMeasuredSpectrum(await input.files[0].text())
+   document.getElementById('ap-gas_measured_spectrum').value=rows.map(r=>r.join(' ')).join('\n')
+   status.textContent='Загружено строк — '+rows.length
+  }catch(e){status.textContent=e.message}
+  finally{input.value=''}
+  return
+ }
  if(input.id==='ap-partial-file'&&input.files.length){
   const status=document.getElementById('ap-partial-status')
   try{
