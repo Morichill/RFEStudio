@@ -20,7 +20,8 @@ def reference_rows(path):
         return [[float(x) for x in row] for row in reader]
 
 
-def compare(adapter,standard=False,repeatability=False,temporal=False,rolling=False,decision=None,policy_standard=None):
+def compare(adapter,standard=False,repeatability=False,temporal=False,rolling=False,decision=None,policy_standard=None,
+            monitor=None):
     from capacity import Scheduler
     from particle_gpu import GPU,RESERVE
     buffers = dict(amr_active=4,amr_prev=40*27,amr_csr=8*(1+26*27),
@@ -53,16 +54,27 @@ def compare(adapter,standard=False,repeatability=False,temporal=False,rolling=Fa
                 model = d['temporal']['models']['quadratic_time'] if temporal else d
                 if rolling:
                     horizon,train_n,pivot,name,routes = decision or (16,32,c['pivot_cm'],'quadratic_time',None)
-                    windows = analyze(dict(lines=reference_rows(policy_standard or examples/lines),pivot=pivot),
-                                      windows=((horizon,),train_n,routes is not None))['calibration']['decomposition']['windows']
-                    fold = next(windows)
-                    if routes is not None:
-                        name = routes[fold['regime']]['model']
-                        print('Detected regime:',fold['regime'],'change after repeats',fold['change_start'])
-                    model = fold['models'][name]
+                    if monitor is not None:
+                        path,origin,horizon = monitor
+                        windows = analyze(dict(lines=reference_rows(path),pivot=pivot),
+                                          windows=((horizon,),24),monitor=True)['calibration']['decomposition']['windows']
+                        fold = next((f for f in windows if f['n']==origin),None)
+                        if fold is None or 'multiple' not in fold['predictions']:
+                            raise ValueError('Недоступная точка онлайн-прогноза.')
+                        model = fold['predictions']['multiple']
+                        print('Online temporal origin:',origin,'active after repeats',fold['starts']['multiple'],
+                              'horizon',horizon,'tau_s',model['tau_s'])
+                    else:
+                        windows = analyze(dict(lines=reference_rows(policy_standard or examples/lines),pivot=pivot),
+                                          windows=((horizon,),train_n,routes is not None))['calibration']['decomposition']['windows']
+                        fold = next(windows)
+                        if routes is not None:
+                            name = routes[fold['regime']]['model']
+                            print('Detected regime:',fold['regime'],'change after repeats',fold['change_start'])
+                        model = fold['models'][name]
+                        print('Rolling temporal origin: train repeats',fold['train_count'],
+                              'horizon',horizon,'model',name,'tau_s',model['tau_s'])
                     s['gas_detector_pivot_cm'] = pivot
-                    print('Rolling temporal origin: train repeats',fold['train_count'],
-                          'horizon',horizon,'model',name,'tau_s',model['tau_s'])
                 cov = np.asarray(model['repeatability_covariance'])
                 if temporal:
                     print('Held-out temporal models:',
@@ -119,12 +131,16 @@ if __name__=='__main__':
     parser.add_argument('--policy-report',type=Path,help='use a selected model from an independent-series report')
     parser.add_argument('--policy-horizon',type=int,default=16)
     parser.add_argument('--policy-standard',type=Path,help='dated CSV to refit a policy decision for the GPU check')
+    parser.add_argument('--monitor-standard',type=Path,help='dated CSV to replay a multiple-change stream')
+    parser.add_argument('--monitor-origin',type=int,default=80)
     args = parser.parse_args()
     if args.rolling and (args.standard or args.repeatability or args.temporal):
         parser.error('--rolling selects its own calibration mode.')
     decision = None
     if args.policy_standard and not args.policy_report:
         parser.error('--policy-standard requires --policy-report.')
+    if args.monitor_standard and (not args.rolling or args.policy_report or args.policy_horizon<1):
+        parser.error('--monitor-standard requires --rolling and a positive --policy-horizon.')
     if args.policy_report:
         if not args.rolling:
             parser.error('--policy-report requires --rolling.')
@@ -136,4 +152,5 @@ if __name__=='__main__':
             decision = horizon,report['min_train_n'],report['series'][0]['pivot_cm'],name,routes
         except (OSError,ValueError,TypeError,KeyError,IndexError) as exc:
             parser.error(f'Не удалось прочитать правило выбора для горизонта {args.policy_horizon}: {exc}')
-    compare(args.gpu,args.standard,args.repeatability,args.temporal,args.rolling,decision,args.policy_standard)
+    monitor = (args.monitor_standard,args.monitor_origin,args.policy_horizon) if args.monitor_standard else None
+    compare(args.gpu,args.standard,args.repeatability,args.temporal,args.rolling,decision,args.policy_standard,monitor)

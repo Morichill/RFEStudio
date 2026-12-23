@@ -1,0 +1,62 @@
+"""Causality, exact structural shifts and delayed feedback."""
+import math
+import unittest
+
+import numpy as np
+
+from spectrometer_online import ChangeTracker,OnlineScale,intervals,match_events,replay
+
+
+class OnlineDrift(unittest.TestCase):
+    def test_exact_changes_are_emitted_once(self):
+        clock = np.arange(93)*60.
+        values = np.zeros((len(clock),2))
+        cuts = [27,49,71]
+        for i,cut in enumerate(cuts):
+            values[cut:] += [-.1,.18] if i%2 else [.15,-.08]
+        variance = np.zeros((len(clock),2,2))
+        for multiple,expected in ((False,cuts[:1]),(True,cuts)):
+            tracker = ChangeTracker(multiple)
+            alarms = []
+            for n in range(24 if multiple else 37,len(clock)+1):
+                event = tracker.update(clock[:n],values[:n],variance[:n])
+                if event is not None:
+                    alarms.append(event)
+            matched = match_events(alarms,cuts,clock)
+            self.assertEqual([event['truth_after_n'] for event in matched],expected)
+            for event,cut in zip(matched,expected):
+                self.assertLessEqual(abs(event['change_after_n']-cut),5)
+                self.assertEqual(event['delay_s'],60.*event['delay_repeats'])
+
+    def test_predictions_do_not_use_unseen_targets(self):
+        clock = 60.*np.arange(44)
+        values = np.column_stack((clock/1.e5,-clock/1.e5))
+        variance = np.zeros((len(clock),2,2))
+        changed = values.copy()
+        changed[24:] += 1.
+        def first(x):
+            return next(replay(clock,x,variance,np.eye(2),(1,4,16),24))
+        self.assertEqual(first(values),first(changed))
+
+    def test_update_only_on_target_arrival(self):
+        live = OnlineScale(1.)
+        self.assertEqual(live.issue(8,0.,1.),(-1.,1.))
+        live.observe(7,3.)
+        self.assertEqual(live.resolved,0)
+        live.observe(8,3.)
+        next_bounds = live.issue(9,0.,1.)
+        self.assertAlmostEqual(next_bounds[1],math.exp(.25*.95))
+        live.observe(8,3.)
+        self.assertEqual(live.resolved,1)
+        live.observe(9,0.)
+        self.assertEqual(live.resolved,2)
+        self.assertAlmostEqual(live.issue(10,0.,1.)[1],math.exp(.25*.90))
+
+    def test_feedback_count_respects_each_horizon(self):
+        repeats = [dict(repeat=i+1,time_s=60.*i,zero_cm=1.,slope_ppm=1.) for i in range(26)]
+        folds = [dict(n=n,steps=[1,4],events={},starts={'multiple':0},predictions={'multiple':
+                      dict(prediction=[[0.,0.],[0.,0.]],standard_uncertainty=[[1.,1.],[1.,1.]])})
+                 for n in range(20,23)]
+        initial = {(h,q):1. for h in (1,4) for q in ('zero_cm','slope_ppm')}
+        last,_ = list(intervals(repeats,folds,initial))[-1]
+        self.assertEqual([r['feedback_n'] for r in last if r['model']=='multiple_online'],[2,2,0,0])

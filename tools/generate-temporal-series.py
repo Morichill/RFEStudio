@@ -10,27 +10,31 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'app'))
 from capacity import Scheduler
 
 
-def generate(rng,change=None):
-    time = np.r_[0,np.cumsum(rng.integers(30,91,63))]
+def generate(rng,change=None,*,multiple=None):
+    count = 96 if multiple is not None else 64
+    time = np.r_[0,np.cumsum(rng.integers(30,91,count-1))]
     clock = time/time[-1]
     drift = clock[:,None]*rng.uniform(-.15,.15,2)
     if rng.random()<.5:
         drift += clock[:,None]**2*rng.uniform(.14,.36,2)*rng.choice([-1,1],2)
     tau = rng.uniform(100.,520.)
     amplitude = rng.uniform(.006,.021)
-    if change is not None:
+    noise = np.full(count,amplitude)
+    for cut in multiple if multiple is not None else (() if change is None else (change,)):
         # A step at the first new repeat and a new slope in scaled spectral coordinates.
         directions = rng.choice([-1,1],2)
-        drift[change:] += directions*(rng.uniform(.055,.15,2)
-                                     +(clock[change:,None]-clock[change])*rng.uniform(.16,.42,2))
-    innovations = rng.normal(size=(64,2)) @ np.array([[1.,.35],[0.,np.sqrt(1.-.35**2)]])
+        drift[cut:] += directions*(rng.uniform(.055,.15,2)
+                                  +(clock[cut:,None]-clock[cut])*rng.uniform(.16,.42,2))
+        if multiple is not None:
+            noise[cut:] = amplitude*rng.uniform(.8,2.4)
+    innovations = rng.normal(size=(count,2)) @ np.array([[1.,.35],[0.,np.sqrt(1.-.35**2)]])
     state = amplitude*innovations[0]
     reference = np.array([7150.,7550.,7900.,8300.,8660.,9180.])
     sigma = rng.uniform(.006,.016,len(reference))
     for i,innovation in enumerate(innovations):
         if i:
             alpha = np.exp(-(time[i]-time[i-1])/tau)
-            state = alpha*state+amplitude*np.sqrt(1.-alpha**2)*innovation
+            state = alpha*state+noise[i]*np.sqrt(1.-alpha**2)*innovation
         zero,scaled_tilt = drift[i]+state
         response = reference+zero+scaled_tilt*(reference-8000.)/2000.+sigma*rng.normal(size=len(reference))
         for line,value,width in zip(reference,response,sigma):
@@ -40,15 +44,20 @@ def generate(rng,change=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out',type=Path,required=True)
-    parser.add_argument('--regime-shifts',action='store_true')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--regime-shifts',action='store_true')
+    modes.add_argument('--multiple-shifts',action='store_true')
     args = parser.parse_args()
     sizes = dict(selection=64,calibration=119,test=192) if args.regime_shifts else dict(selection=48,calibration=79,test=192)
+    if args.multiple_shifts:
+        sizes = dict(calibration=48,test=48)
     args.out.mkdir(parents=True,exist_ok=True)
     scheduler = Scheduler(args.out)
     _,ticket = scheduler.check(dict(kind='spectral-standard',ram=8*2**20,disk=sum(sizes.values())*64*1024,
                                     vram=0,limits=[]),hold=True)
     try:
-        seeds = np.random.SeedSequence(620719 if args.regime_shifts else 246037).spawn(len(sizes))
+        seed_key = 794381 if args.multiple_shifts else 620719 if args.regime_shifts else 246037
+        seeds = np.random.SeedSequence(seed_key).spawn(len(sizes))
         manifest = []
         for (role,count),seed in zip(sizes.items(),seeds):
             folder = args.out/role
@@ -61,13 +70,18 @@ def main():
                     writer.writerow(('repeat','reference_cm','observed_cm','time_s','u_center_cm'))
                     rng = np.random.default_rng(child)
                     change = int(rng.integers(14,26)) if args.regime_shifts and rng.random()<.5 else None
-                    writer.writerows(generate(rng,change))
+                    changes = None
+                    if args.multiple_shifts:
+                        changes = [int(rng.integers(start,start+7)) for start in (27,48,69)] if rng.random()<.75 else []
+                    writer.writerows(generate(rng,change,multiple=changes))
                     if args.regime_shifts:
                         manifest.append((role,Path(stream.name).name,change))
-        if args.regime_shifts:
+                    if args.multiple_shifts:
+                        manifest.append((role,Path(stream.name).name,' '.join(map(str,changes))))
+        if args.regime_shifts or args.multiple_shifts:
             with (args.out/'truth.csv').open('x',encoding='utf-8',newline='') as stream:
                 writer = csv.writer(stream)
-                writer.writerow(('role','file','change_after_n'))
+                writer.writerow(('role','file','changes_after_n' if args.multiple_shifts else 'change_after_n'))
                 writer.writerows(manifest)
     finally:
         scheduler.release(ticket)

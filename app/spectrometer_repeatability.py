@@ -2,7 +2,7 @@
 import numpy as np
 
 
-def decompose(ids,reference,data,pivot,windows=None):
+def decompose(ids,reference,data,pivot,windows=None,*,monitor=False):
     time = data[:,0,1]
     if np.any(data[:,:,1]!=time[:,None]) or len(np.unique(time))!=len(time):
         raise ValueError('У линий одного повтора время должно совпадать, у разных повторов различаться.')
@@ -57,11 +57,15 @@ def decompose(ids,reference,data,pivot,windows=None):
         from spectrometer_temporal import rolling
         horizons,min_train = windows[:2]
         adaptive = len(windows)>2 and windows[2]
+        if monitor:
+            from spectrometer_online import replay
+            folds = replay(time,fits,fit_covariance,transform,horizons,min_train,centre_variance)
+        else:
+            folds = rolling(time,fits,fit_covariance,transform,horizons,min_train,centre_variance,adaptive=adaptive)
         return dict(pivot_cm=float(pivot),duration_s=float(span),
                     repeats=[dict(repeat=ids[k],time_s=float(tm),zero_cm=float(p[0]),slope_ppm=float(p[1]))
                              for k,tm,p in zip(order,time,fits@transform.T)],
-                    windows=rolling(time,fits,fit_covariance,transform,horizons,min_train,centre_variance,
-                                    adaptive=adaptive))
+                    windows=folds)
     mean = fits.mean(axis=0)
     tt = t@t
     drift = t@fits/tt

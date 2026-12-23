@@ -11,6 +11,7 @@ import numpy as np
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'app'))
 from capacity import Scheduler,estimate
+from spectrometer_online import intervals,match_events
 import spectrometer_policy as policy
 from spectral_standard import analyze
 
@@ -124,9 +125,9 @@ def summarize(rows,step):
     return result
 
 
-def write_csv(path,rows):
+def write_csv(path,rows,fields=None):
     with path.open('w',encoding='utf-8-sig',newline='') as stream:
-        writer = csv.DictWriter(stream,fieldnames=list(rows[0]))
+        writer = csv.DictWriter(stream,fieldnames=fields or list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)
 
@@ -165,6 +166,85 @@ def collect(cohorts,scheduler,pivot,windows):
     return results,metrics,records
 
 
+def online_report(cohorts,scheduler,pivot,windows,truth_path):
+    seen = set()
+    initial_rows = []
+    calibration_series = []
+    for path in cohorts['calibration']:
+        calibrated = run_series(path,scheduler,pivot,windows,single_origin=True)
+        digest = calibrated['source_sha256']
+        if digest in seen:
+            raise ValueError(f'{path.name} — повтор калибровочной серии.')
+        seen.add(digest)
+        calibration_series.append(dict(file=path.name,source_sha256=digest))
+        initial_rows.extend(row for row in calibrated['forecasts'] if row['model']=='linear_time')
+    initial = {(h,q):policy.conformal_scale(rows) for (h,_,q),rows in policy.groups(initial_rows).items()}
+    truth = None
+    if truth_path is not None:
+        with truth_path.open(encoding='utf-8-sig',newline='') as stream:
+            truth = {}
+            try:
+                for row in csv.DictReader(stream):
+                    if row['role']=='test':
+                        if row['file'] in truth:
+                            raise ValueError(f'Дублируется разметка {row["file"]}.')
+                        truth[row['file']] = [int(value) for value in row['changes_after_n'].split()]
+            except (KeyError,AttributeError) as exc:
+                raise ValueError('В разметке нужны столбцы role, file и changes_after_n.') from exc
+    records,alarms,series = [],[],[]
+    for index,path in enumerate(cohorts['test'],1):
+        data,raw = load(path)
+        digest = hashlib.sha256(raw).hexdigest()
+        if digest in seen:
+            raise ValueError(f'{path.name} — содержимое серии повторяется.')
+        seen.add(digest)
+        options = dict(lines=data,pivot=pivot)
+        _,ticket = scheduler.check(estimate('spectral-standard',options,len(raw)),True)
+        key = dict(series=index,file=path.name)
+        try:
+            fitted = analyze(options,windows=windows,monitor=True)['calibration']['decomposition']
+            repeats = fitted['repeats']
+            events = {'single':[],'multiple':[]}
+            for rows,new_alarms in intervals(repeats,fitted['windows'],initial):
+                records.extend(dict(key,**row) for row in rows)
+                for name,event in new_alarms.items():
+                    events[name].append(event)
+            changes = None if truth is None else truth.get(path.name)
+            clock = [repeat['time_s'] for repeat in repeats]
+            if truth is not None and (changes is None or changes!=sorted(set(changes))
+                                      or any(not windows[1]<=cut<len(clock) for cut in changes)):
+                raise ValueError(f'Некорректная разметка смен или имя серии: {path.name}.')
+            for name,events_for_model in events.items():
+                scored = match_events(events_for_model,changes,clock) if truth is not None else events_for_model
+                alarms.extend(dict(key,detector=name,**row) for row in scored)
+            series.append(dict(key,source_sha256=digest,monitored_repeats=len(clock)-windows[1]+1,
+                               changes_after_n=changes))
+        finally:
+            scheduler.release(ticket)
+    stats = [summarize(group,step) for (step,_,_),group in policy.groups(records).items()]
+    detection = {}
+    for name in ('single','multiple'):
+        selected = [a for a in alarms if a['detector']==name]
+        detection[name] = dict(alarms=len(selected))
+        if truth is not None:
+            matches = [a for a in selected if a['truth_after_n'] is not None]
+            total = sum(len(s['changes_after_n']) for s in series)
+            false = len(selected)-len(matches)
+            exposure = sum(s['monitored_repeats'] for s in series)
+            stable = {s['series'] for s in series if not s['changes_after_n']}
+            first = {s['series']:s['changes_after_n'][0] for s in series if s['changes_after_n']}
+            first_matches = [a for a in matches if a['truth_after_n']==first[a['series']]]
+            detection[name].update(matched=len(matches),missed=total-len(matches),false_alarms=false,
+                                   false_per_1000_repeats=1000*false/exposure,
+                                   stable_with_alarms=len({a['series'] for a in selected}&stable),
+                                   stable_series=len(stable),first_matched=len(first_matches),first_changes=len(first),
+                                   first_median_delay_s=float(np.median([a['delay_s'] for a in first_matches])) if first_matches else None,
+                                   median_delay_repeats=float(np.median([a['delay_repeats'] for a in matches])) if matches else None,
+                                   median_delay_s=float(np.median([a['delay_s'] for a in matches])) if matches else None)
+    scales = {str(h):{q:initial[h,q] for q in policy.QUANTITIES} for h in windows[0]}
+    return series,stats,records,alarms,detection,scales,calibration_series
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('csv',type=Path,nargs='+')
@@ -177,10 +257,16 @@ def main():
     parser.add_argument('--select',type=Path,nargs='+',help='independent model-selection CSV files or directories')
     parser.add_argument('--calibrate',type=Path,nargs='+',help='independent interval-calibration CSV files or directories')
     parser.add_argument('--adaptive',action='store_true',help='detect a change and calibrate by the detected regime')
+    parser.add_argument('--online',action='store_true',help='replay multiple changes and delayed interval feedback')
+    parser.add_argument('--truth',type=Path,help='synthetic multiple-change manifest for detection scoring')
     args = parser.parse_args()
     if not args.rolling and (args.horizons is not None or args.min_train is not None):
         parser.error('--horizons and --min-train require --rolling.')
-    automatic = args.select is not None or args.calibrate is not None
+    automatic = not args.online and (args.select is not None or args.calibrate is not None)
+    if args.online and (not args.rolling or not args.calibrate or args.pivot is None or args.select or args.adaptive):
+        parser.error('--online requires --rolling, --calibrate and --pivot.')
+    if args.truth is not None and (not args.online or args.kind!='synthetic'):
+        parser.error('--truth requires --online and --kind synthetic.')
     if automatic and not (args.rolling and args.select and args.calibrate and args.pivot is not None):
         parser.error('Для автоматического режима нужны --rolling, --select, --calibrate и общий --pivot.')
     if args.adaptive and not automatic:
@@ -188,24 +274,32 @@ def main():
     windows = None
     if args.rolling:
         horizons = args.horizons or [1,4,8,16]
-        min_train = 32 if args.min_train is None else args.min_train
-        if not 9<=min_train<128 or len(horizons)>16 or len(set(horizons))!=len(horizons) or any(
+        min_train = (24 if args.online else 32) if args.min_train is None else args.min_train
+        if not (20 if args.online else 9)<=min_train<128 or len(horizons)>16 or len(set(horizons))!=len(horizons) or any(
                 not 1<=step<=128-min_train for step in horizons):
-            parser.error('Укажите 9–127 обучающих повторов и до 16 разных положительных горизонтов в пределах 128 повторов.')
+            parser.error('Укажите минимум 20 начальных повторов в онлайн-режиме или 9 в обычном '
+                         'и до 16 разных положительных горизонтов в пределах 128 повторов.')
         windows = sorted(horizons),min_train,args.adaptive
     try:
         cohorts = {'test':source_paths(args.csv)}
         if automatic:
             cohorts = dict(selection=source_paths(args.select),calibration=source_paths(args.calibrate),**cohorts)
+        if args.online:
+            cohorts['calibration'] = source_paths(args.calibrate)
     except ValueError as exc:
         parser.error(str(exc))
     sources = [file for files in cohorts.values() for file in files]
     if len(set(sources))!=len(sources):
         parser.error('Одна и та же серия указана несколько раз.')
-    if automatic and len(cohorts['calibration'])<19:
+    if (automatic or args.online) and len(cohorts['calibration'])<19:
         parser.error('Для конечного 95% интервала нужны не менее 19 калибровочных серий.')
     targets = [args.out/name for name in ('report.json','metrics.csv','forecasts.csv')]
-    if any(p.resolve() in sources for p in targets):
+    if args.online:
+        targets.append(args.out/'alarms.csv')
+    protected = set(sources)
+    if args.truth:
+        protected.add(args.truth.resolve())
+    if any(p.resolve() in protected for p in targets):
         parser.error('Папка отчёта должна сохранять исходные CSV.')
     args.out.mkdir(parents=True,exist_ok=True)
     scheduler = Scheduler(args.out)
@@ -219,6 +313,21 @@ def main():
     except ValueError as exc:
         parser.error(str(exc))
     try:
+        if args.online:
+            series,metrics,forecasts,alarms,detection,initial,calibration_series = online_report(
+                cohorts,scheduler,args.pivot,windows,args.truth)
+            metadata = dict(data_kind=args.kind,validation='online_replay',nominal_coverage=.95,
+                            min_train_n=windows[1],horizons_repeats=windows[0],pivot_cm=args.pivot,
+                            calibration_n=len(calibration_series),calibration_series=calibration_series,
+                            series=series,detection=detection,initial_scale=initial)
+            targets[0].write_text(json.dumps(metadata,ensure_ascii=False,indent=2,allow_nan=False)+'\n',encoding='utf-8')
+            write_csv(targets[1],metrics)
+            write_csv(targets[2],forecasts)
+            fields = ('series','file','detector','change_after_n','alarm_at_n','change_time_s',
+                      'alarm_time_s','score','truth_after_n','delay_repeats','delay_s')
+            write_csv(targets[3],alarms,fields)
+            print(f'{len(series)} online test series · {args.out}')
+            return
         results,metrics,records = collect(cohorts,scheduler,args.pivot,windows)
         forecasts = records['test']
         metadata = dict(data_kind=args.kind,nominal_coverage=.95,series=results)
