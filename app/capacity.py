@@ -359,6 +359,11 @@ def estimate(kind,d,nbytes=0):
         label='PIN';ram+=64*MiB+(_count(d.get('count',1001))+_count(d.get('steps',501)))*8192
     elif kind=='doping':
         label='Легирование';ram+=100*MiB+_count(d.get('count',121))*_count(d.get('cells',200))*400
+    elif kind=='spectral-standard':
+        counts = [_count(len(d.get(key,[])),0,limit) for key,limit in (('lines',4096),('noise',32768))]
+        ram += 32*MiB+sum(counts)*1024
+        disk += sum(counts)*128
+        label = 'Повторные измерения спектрального стандарта'
     elif kind in LOCAL:
         label={'ec':'ЭХ-окно','ec-grid':'Карта ЭХ-окна','glazing':'Стеклопакет','calibration':'После лазера'}[kind]
         ram+=_count(d.get('points',1))*512

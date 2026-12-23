@@ -12,7 +12,14 @@ from octree import Octree
 from tests.test_spectral_ensemble import ensemble,fixture
 
 
-def compare(adapter):
+def reference_rows(path):
+    with path.open(encoding='utf-8') as stream:
+        reader = csv.reader(line for line in stream if not line.startswith('#'))
+        next(reader)
+        return [[float(x) for x in row] for row in reader]
+
+
+def compare(adapter,standard=False):
     from capacity import Scheduler
     from particle_gpu import GPU,RESERVE
     buffers = dict(amr_active=4,amr_prev=40*27,amr_csr=8*(1+26*27),
@@ -22,14 +29,20 @@ def compare(adapter):
     amount = RESERVE+sum(buffers.values())
     _,token = scheduler.check(dict(kind='processing',ram=amount+64*2**20,vram=amount,disk=2**20,limits=[]),hold=True)
     try:
-        reference = Path(__file__).resolve().parents[1]/'examples'/'spectral-measurement-synthetic.csv'
-        with reference.open(encoding='utf-8') as stream:
-            reader = csv.reader(line for line in stream if not line.startswith('#'))
-            next(reader)
-            measurements = [[float(x) for x in row] for row in reader]
+        examples = Path(__file__).resolve().parents[1]/'examples'
+        measurements = reference_rows(examples/'spectral-measurement-synthetic.csv')
         s = dict(fixture(8.),gas_cov_samples=32,gas_measured_spectrum=measurements,
                  gas_detector_calibration_cm=.2,gas_detector_slope_ppm=10000.,
                  gas_detector_pivot_cm=7900.,gas_detector_calibration_rho=.45,gas_detector_noise_rho=.6)
+        if standard:
+            from spectral_standard import analyze
+            fitted = analyze(dict(lines=reference_rows(examples/'standard-lines-synthetic.csv'),
+                                  noise=reference_rows(examples/'standard-noise-synthetic.csv')))
+            c,n = fitted['calibration'],fitted['noise']
+            s.update(gas_detector_calibration_cm=c['zero_sigma_cm'],
+                     gas_detector_slope_ppm=c['slope_sigma_ppm'],gas_detector_pivot_cm=c['pivot_cm'],
+                     gas_detector_calibration_rho=c['rho'],gas_detector_noise_rho=n['rho'])
+            print('Standard calibration and noise:',c['zero_sigma_cm'],c['slope_sigma_ppm'],n['rho'])
         cpu = ensemble(s)
         card = GPU(adapter,27,True,True,True,buffers)
         try:
@@ -66,4 +79,6 @@ def compare(adapter):
 if __name__=='__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--gpu',type=int,required=True)
-    compare(parser.parse_args().gpu)
+    parser.add_argument('--standard',action='store_true')
+    args = parser.parse_args()
+    compare(args.gpu,args.standard)

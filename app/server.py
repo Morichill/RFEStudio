@@ -186,6 +186,13 @@ def selftest():
 
 def api(k,d,nbytes=0):
     # The server repeats measurement on admission. A UI estimate is never a permit.
+    if k=='spectral-standard':
+        from spectral_standard import analyze
+        check,ticket = scheduler.check(capacity.estimate(k,d,nbytes),True)
+        try:
+            return dict(analyze(d),__capacity=check)
+        finally:
+            scheduler.release(ticket)
     if k=='lxcat-import':
         import lxcat
         _,ticket = scheduler.check(capacity.estimate('atomic-import',d,nbytes),True)
