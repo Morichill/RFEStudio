@@ -1,6 +1,7 @@
 import {$,csv,esc,table} from './common.js'
 
 import './stark.js'
+import {standardControls} from './spectralStandard.js'
 import {parseDCS} from './dcs.js'
 import {ensemble} from './ensemble.js'
 import {lxControls} from './lxcat.js'
@@ -111,6 +112,7 @@ export function seriesInput(cfg,val,check){
  <label>Опорное волновое число, см⁻¹ · по умолчанию середина диапазона<input id="ap-gas_detector_pivot_cm" type="number" min="0" step="any" value="${esc(s?.gas_detector_pivot_cm??'')}"></label>
  <label>Корреляция нуля и наклона шкалы<input id="ap-gas_detector_calibration_rho" type="number" min="-1" max="1" step="any" value="${esc(s?.gas_detector_calibration_rho??0)}"></label>
  <label>Корреляция шума соседних отсчётов<input id="ap-gas_detector_noise_rho" type="number" min="-0.99" max="0.99" step="any" value="${esc(s?.gas_detector_noise_rho??0)}"></label>
+ ${standardControls}
  <label>Матрица ковариаций уровней · JSON<textarea id="ap-gas_cov_matrix" placeholder='{"levels":[[1,0],[1,8000]],"matrix":[[0.04,0.01],[0.01,0.01]]}'>${esc(s?.gas_cov_matrix?JSON.stringify(s.gas_cov_matrix):'')}</textarea></label>
  <label>Корреляция · E₀ g₀ E₁ g₁, энергии в эВ<input id="ap-gas_corr_curve" value="${esc((s?.gas_corr_curve||[]).join(' '))}"></label>
  <label>Ковариации · № перехода, u нижнего и верхнего уровней (см⁻¹), cov (см⁻²)<textarea id="ap-gas_line_cov">${esc((s?.gas_line_cov||[]).map(r=>r.join(' ')).join('\n'))}</textarea></label>
