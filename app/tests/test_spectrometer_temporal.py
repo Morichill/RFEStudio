@@ -1,7 +1,7 @@
 """Exact quadratic drift and irregular-time holdout checks."""
 import unittest
 import numpy as np
-from spectrometer_temporal import analyze,kernel,rolling,split_count
+from spectrometer_temporal import analyze,detect_change,kernel,rolling,split_count
 
 
 def fixture(noisy=True):
@@ -77,3 +77,27 @@ class TemporalDrift(unittest.TestCase):
                 self.assertEqual(model[key],next_right[name][key])
         self.assertNotEqual(next(left)['models']['linear']['prediction'],
                             next(right)['models']['linear']['prediction'])
+
+    def test_exact_change_and_causal_suffix_forecast(self):
+        clock,path = fixture(False)
+        cut,origin = 17,32
+        t = (clock-clock[cut])/(clock[-1]-clock[0])
+        variance = np.zeros((len(clock),2,2))
+        self.assertIsNone(detect_change(clock[:origin],path[:origin],variance[:origin])[0])
+        shifted = path.copy()
+        shifted[cut:] += np.array([.15,-.08])+t[cut:,None]*np.array([.03,.12])
+        before = next(rolling(clock,shifted,variance,np.eye(2),(1,4,16),cut,adaptive=True))
+        self.assertEqual(before['regime'],'stable')
+
+        def first(data):
+            return next(rolling(clock,data,variance,np.eye(2),(1,4,16),origin,adaptive=True))
+        result = first(shifted)
+        self.assertEqual((result['regime'],result['change_start']),('changed',cut))
+        models = result['models']
+        expected = shifted[origin-1+np.array([1,4,16])]
+        np.testing.assert_allclose(models['recent_quadratic']['prediction'],expected,atol=1.e-13)
+        altered = shifted.copy()
+        altered[origin:] += .9
+        self.assertEqual(first(altered)['change_start'],cut)
+        self.assertEqual(first(altered)['models']['recent_quadratic']['prediction'],
+                         models['recent_quadratic']['prediction'])

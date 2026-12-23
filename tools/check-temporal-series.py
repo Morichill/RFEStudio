@@ -87,6 +87,9 @@ def compare(result,windows,single_origin=False):
                         row.update(horizon_repeats=step,origin_repeat=origin['repeat'],
                                    origin_time_s=origin['time_s']-first_time,train_n=cutoff,
                                    tau_s=model['tau_s'],tau_at_search_edge=model['tau_at_search_edge'])
+                    if 'regime' in fold:
+                        row.update(regime=fold['regime'],change_after_n=fold['change_start'],
+                                   change_score=fold['change_score'])
                     groups[name,quantity,step if windows is not None else None].append(row)
     metrics = [summarize(group,step) for (_,_,step),group in groups.items()]
     forecasts = [row for group in groups.values() for row in group]
@@ -98,6 +101,8 @@ def compare(result,windows,single_origin=False):
                        first_horizon_s=forecasts[0]['horizon_s'],last_horizon_s=forecasts[len(steps)-1]['horizon_s'])
     else:
         summary = dict(min_train_n=windows[1],max_train_n=cutoff,origins=cutoff-windows[1]+1)
+        if 'regime' in fold:
+            summary.update(regime=fold['regime'],change_after_n=fold['change_start'],change_score=fold['change_score'])
     return dict(summary,metrics=metrics,forecasts=forecasts)
 
 
@@ -171,12 +176,15 @@ def main():
     parser.add_argument('--min-train',type=int,help='initial count of training repeats (default: 32)')
     parser.add_argument('--select',type=Path,nargs='+',help='independent model-selection CSV files or directories')
     parser.add_argument('--calibrate',type=Path,nargs='+',help='independent interval-calibration CSV files or directories')
+    parser.add_argument('--adaptive',action='store_true',help='detect a change and calibrate by the detected regime')
     args = parser.parse_args()
     if not args.rolling and (args.horizons is not None or args.min_train is not None):
         parser.error('--horizons and --min-train require --rolling.')
     automatic = args.select is not None or args.calibrate is not None
     if automatic and not (args.rolling and args.select and args.calibrate and args.pivot is not None):
         parser.error('Для автоматического режима нужны --rolling, --select, --calibrate и общий --pivot.')
+    if args.adaptive and not automatic:
+        parser.error('--adaptive requires the independent selection and calibration cohorts.')
     windows = None
     if args.rolling:
         horizons = args.horizons or [1,4,8,16]
@@ -184,7 +192,7 @@ def main():
         if not 9<=min_train<128 or len(horizons)>16 or len(set(horizons))!=len(horizons) or any(
                 not 1<=step<=128-min_train for step in horizons):
             parser.error('Укажите 9–127 обучающих повторов и до 16 разных положительных горизонтов в пределах 128 повторов.')
-        windows = sorted(horizons),min_train
+        windows = sorted(horizons),min_train,args.adaptive
     try:
         cohorts = {'test':source_paths(args.csv)}
         if automatic:
@@ -203,7 +211,8 @@ def main():
     scheduler = Scheduler(args.out)
     # Bound accumulated report records as well as each fit's workspace.
     fields = len(windows[0]) if windows is not None else 1
-    rows = len(sources)*(12 if automatic else 128*8)*fields
+    records_per_horizon = 24 if args.adaptive else 12
+    rows = len(sources)*(records_per_horizon if automatic else 128*8)*fields
     try:
         _,batch_ticket = scheduler.check(dict(kind='spectral-standard',ram=rows*4096,disk=rows*1024,
                                              vram=0,limits=[]),True)
@@ -218,11 +227,19 @@ def main():
         if automatic:
             horizons = windows[0]
             fitted = policy.fit(records['selection'],records['calibration'],horizons)
-            forecasts = [dict(row,source_model=row['model']) for row in forecasts]
+            forecasts = [dict(row,source_model=row['model']) for row in forecasts if row['model'] in policy.MODELS]
             forecasts.extend(policy.apply(fitted,records['test']))
             metrics = [summarize(group,step) for (step,_,_),group in policy.groups(forecasts).items()]
             metadata.update(validation='independent_series',policy=fitted,
                             series_counts={role:len(files) for role,files in cohorts.items()})
+            if args.adaptive:
+                adaptive = policy.fit_adaptive(records['selection'],records['calibration'],horizons,fitted)
+                forecasts.extend(policy.apply(adaptive,records['test'],adaptive=True))
+                metrics = [dict(summarize(group,step),regime=regime)
+                           for regime in ('all',*policy.REGIMES)
+                           for (step,_,_),group in policy.groups(
+                               row for row in forecasts if regime=='all' or row['regime']==regime).items()]
+                metadata.update(validation='adaptive_regime',adaptive_policy=adaptive)
         targets[0].write_text(json.dumps(metadata,ensure_ascii=False,indent=2,allow_nan=False)+'\n',encoding='utf-8')
         write_csv(targets[1],metrics)
         write_csv(targets[2],forecasts)

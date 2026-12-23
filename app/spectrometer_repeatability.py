@@ -55,10 +55,13 @@ def decompose(ids,reference,data,pivot,windows=None):
     fit_covariance = np.asarray(fit_covariance)
     if windows is not None:
         from spectrometer_temporal import rolling
+        horizons,min_train = windows[:2]
+        adaptive = len(windows)>2 and windows[2]
         return dict(pivot_cm=float(pivot),duration_s=float(span),
                     repeats=[dict(repeat=ids[k],time_s=float(tm),zero_cm=float(p[0]),slope_ppm=float(p[1]))
                              for k,tm,p in zip(order,time,fits@transform.T)],
-                    windows=rolling(time,fits,fit_covariance,transform,*windows,centre_variance))
+                    windows=rolling(time,fits,fit_covariance,transform,horizons,min_train,centre_variance,
+                                    adaptive=adaptive))
     mean = fits.mean(axis=0)
     tt = t@t
     drift = t@fits/tt

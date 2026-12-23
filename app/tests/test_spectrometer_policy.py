@@ -1,7 +1,7 @@
 """Independent fixtures for model choice and finite-sample interval ranks."""
 import unittest
 
-from spectrometer_policy import apply,conformal_scale,fit
+from spectrometer_policy import MODELS,QUANTITIES,apply,conformal_scale,fit,fit_adaptive
 
 
 def record(model,horizon,quantity,observed,predicted=0.,radius=1.):
@@ -31,3 +31,24 @@ class ModelPolicy(unittest.TestCase):
         self.assertEqual([original['inside_95'],calibrated['inside_95']],[False,True])
         self.assertEqual(original['prediction'],calibrated['prediction'])
         self.assertEqual(calibrated['upper_95'],2.)
+
+    def test_adaptive_choice_and_sparse_calibration(self):
+        selection,calibration = [],[]
+        for regime in ('stable','changed'):
+            candidates = MODELS if regime=='stable' else MODELS+tuple('recent_'+name for name in MODELS)
+            for name in candidates:
+                for quantity in QUANTITIES:
+                    best = 'linear' if regime=='stable' else 'recent_linear'
+                    selection.extend(dict(record(name,1,quantity,0.,float(name!=best)),regime=regime) for _ in range(8))
+                    calibration.extend(dict(record(name,1,quantity,2. if regime=='stable' else 5.),
+                                            regime=regime,series=i) for i in range(19))
+        baseline = {1:{'model':'linear'}}
+        policy = fit_adaptive(selection,calibration,[1],baseline)
+        self.assertEqual(policy[1]['changed']['model'],'recent_linear')
+        self.assertEqual(policy[1]['changed']['interval_scale']['zero_cm'],5.)
+        self.assertEqual(policy[1]['stable']['interval_scale']['zero_cm'],2.)
+        sparse = [row for row in calibration if row['regime']=='stable' or row['series']!=0]
+        pooled = fit_adaptive(selection,sparse,[1],baseline)
+        for regime in ('stable','changed'):
+            self.assertEqual(pooled[1][regime]['interval_scope'],'pooled')
+            self.assertEqual(pooled[1][regime]['interval_scale']['zero_cm'],5.)

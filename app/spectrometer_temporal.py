@@ -2,6 +2,9 @@
 import numpy as np
 from scipy.linalg import block_diag,cho_factor,cho_solve
 
+MIN_REGIME = 10
+CHANGE_SCORE = 8.
+
 
 def split_count(n):
     return min(n-3,3*n//4)
@@ -96,7 +99,35 @@ def analyze(clock,y,covariances,transform):
     return forecast(clock,y,covariances,transform,split_count(len(clock)))
 
 
-def rolling(clock,y,covariances,transform,horizons,min_train,centre_variance=None):
+def detect_change(clock,y,covariances):
+    """Scan for a step and slope change over a shared smooth trend."""
+    n = len(clock)
+    if n<2*MIN_REGIME:
+        return None,None
+    t = (clock-clock[0])/(clock[-1]-clock[0])
+    smooth = design(t,2)
+    residual = y-smooth@np.linalg.lstsq(smooth,y,rcond=None)[0]
+    null_error = np.sum(residual**2,axis=0)
+    variation = np.sum((y-y.mean(axis=0))**2,axis=0)
+    floor = np.maximum(np.diagonal(covariances,axis1=1,axis2=2).sum(axis=0),1.e-14*variation)
+    floor = np.maximum(floor,np.finfo(float).tiny)
+    cuts = range(MIN_REGIME,n-MIN_REGIME+1)
+    penalty = 4*np.log(n)+2*np.log(len(cuts))
+    best_cut,best_score = None,-np.inf
+    for cut in cuts:
+        after = np.arange(n)>=cut
+        shifted = np.column_stack((smooth,after,after*(t-t[cut])))
+        coefficients,_,rank,_ = np.linalg.lstsq(shifted,y,rcond=None)
+        if rank<shifted.shape[1]:
+            continue
+        error = np.sum((y-shifted@coefficients)**2,axis=0)
+        score = n*np.log((null_error+floor)/(error+floor)).sum()-penalty
+        if score>best_score:
+            best_cut,best_score = cut,float(score)
+    return (best_cut if best_score>CHANGE_SCORE else None), (best_score if best_cut is not None else None)
+
+
+def rolling(clock,y,covariances,transform,horizons,min_train,centre_variance=None,*,adaptive=False):
     """Refit at each origin with all requested horizons available."""
     steps = np.asarray(horizons,dtype=int)
     if min_train<9 or not len(steps) or np.any(steps<1) or np.any(np.diff(steps)<=0):
@@ -112,4 +143,17 @@ def rolling(clock,y,covariances,transform,horizons,min_train,centre_variance=Non
         fold = forecast(clock[indices],y[indices],covariance,transform,n)
         if 'error' in fold:
             raise ValueError(f'После {n} повторов: {fold["error"]}')
+        if adaptive:
+            cut,score = detect_change(clock[:n],y[:n],covariance[:n])
+            if cut is not None:
+                # The unknown centre variance is re-estimated on the active segment.
+                active_covariance = covariances[indices[cut:]]
+                if centre_variance is not None:
+                    active_covariance *= centre_variance[cut:n].mean()
+                active = forecast(clock[indices[cut:]],y[indices[cut:]],active_covariance,transform,n-cut)
+                if 'error' in active:
+                    cut = None
+                else:
+                    fold['models'].update({f'recent_{name}':value for name,value in active['models'].items()})
+            fold.update(regime='changed' if cut is not None else 'stable',change_start=cut,change_score=score)
         yield fold
