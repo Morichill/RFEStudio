@@ -4,12 +4,48 @@ import unittest
 
 import numpy as np
 
-from spectrometer_online import (ChangeTracker,OnlineScale,TwoStageTracker,intervals,match_events,
-                                 multiscale_null_peaks,null_peak,replay,threshold_quantile)
-from spectrometer_weak_change import MULTISCALE_WINDOWS,WeakEvidence
+from spectrometer_online import (ChangeTracker,OnlineScale,SmoothSwitch,TwoStageTracker,blend_forecasts,intervals,
+                                 match_events,multiscale_null_peaks,null_peak,replay,threshold_quantile)
+from spectrometer_weak_change import MULTISCALE_WINDOWS,WeakEvidence,WindowWeights
 
 
 class OnlineDrift(unittest.TestCase):
+    def test_window_weights_learn_from_arrived_measurements(self):
+        clock = np.arange(60)*60.
+        values = np.zeros((len(clock),2))
+        values[:26] = np.array([-.10,.14])
+        variance = np.broadcast_to(np.eye(2)*1.e-6,(len(clock),2,2))
+        weighting = WindowWeights((16,48))
+        self.assertEqual(weighting.update(clock[:16],values[:16],variance[:16],0),{0:1.})
+        for n in range(17,48):
+            weighting.update(clock[:n],values[:n],variance[:n],0)
+        self.assertGreater(weighting.weights[0],weighting.weights[1])
+        self.assertAlmostEqual(weighting.weights.sum(),1.)
+        self.assertGreaterEqual(weighting.weights.min(),.175)
+        weighting.reset()
+        np.testing.assert_array_equal(weighting.weights,[.5,.5])
+
+    def test_smooth_switch_preserves_previous_model_and_handles_another_alarm(self):
+        switch = SmoothSwitch()
+        self.assertEqual(switch.components(39),[(1.,0,39)])
+        switch.switch(40,29)
+        self.assertEqual(switch.components(40),[(1.,0,39)])
+        midpoint = switch.components(43)
+        self.assertEqual(midpoint,[(.5,0,39),(.5,29,43)])
+        switch.switch(44,34)
+        self.assertEqual(switch.components(44),midpoint)
+        self.assertEqual(switch.components(50),[(1.,34,50)])
+
+    def test_mixture_variance_includes_disagreement(self):
+        start = dict(prediction=[[1.,1.]],standard_uncertainty=[[2.,2.]],tau_s=30.,
+                     repeatability_covariance=[[4.,0.],[0.,4.]])
+        end = dict(prediction=[[5.,5.]],standard_uncertainty=[[3.,3.]],tau_s=70.,
+                   repeatability_covariance=[[9.,0.],[0.,9.]])
+        blended = blend_forecasts([(.75,start),(.25,end)])
+        np.testing.assert_allclose(blended['prediction'],[[2.,2.]])
+        np.testing.assert_allclose(np.square(blended['standard_uncertainty']),[[8.25,8.25]])
+        np.testing.assert_allclose(blended['repeatability_covariance'],np.eye(2)*5.25)
+
     def test_multiscale_does_not_count_identical_short_windows_twice(self):
         clock = np.arange(32)*60.
         values = np.zeros((len(clock),2))

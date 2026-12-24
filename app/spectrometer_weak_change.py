@@ -9,8 +9,51 @@ SINGLE_WINDOW = (48,)
 MULTISCALE_WINDOWS = (24,36,48,64)
 
 
+class WindowWeights:
+    """Weight windows by exponentially smoothed, one-repeat prediction error."""
+    def __init__(self,windows):
+        self.windows = windows
+        self.reset()
+
+    def reset(self):
+        self.loss = np.zeros(len(self.windows))
+        self.pending = {}
+        self.weights = np.full(len(self.windows),1./len(self.windows))
+        self.previous_time = None
+
+    def update(self,clock,values,noise,begin):
+        n = len(clock)
+        starts = [max(begin,n-window) for window in self.windows]
+        for i,(centre,slope,scale) in self.pending.items():
+            expected = centre+slope*(clock[-1]-self.previous_time)
+            error = np.mean(((values[-1]-expected)/scale)**2)
+            self.loss[i] = .8*self.loss[i]+.2*min(float(error),9.)
+        strength = np.exp(-1.5*(self.loss-self.loss.min()))
+        self.weights = .65*strength/strength.sum()+.35/len(strength)
+
+        # Forecast the next observation as a function of its eventual timestamp.
+        fits = {}
+        for start in sorted(set(starts)):
+            if n-start<16:
+                continue
+            time = clock[start:]-clock[-1]
+            scale_t = -time[0]
+            design = np.column_stack((np.ones(len(time)),time/scale_t))
+            y = values[start:]
+            coef = np.linalg.lstsq(design,y,rcond=None)[0]
+            residual = y-design@coef
+            variance = np.mean(residual**2,axis=0)+np.diagonal(noise[-1])
+            # Compare noisy and noiseless series without a singular loss.
+            fits[start] = coef[0],coef[1]/scale_t,np.sqrt(np.maximum(variance,1.e-24))
+        self.pending = {i:fits[start] for i,start in enumerate(starts) if start in fits}
+        self.previous_time = clock[-1]
+        grouped = {start:float(np.mean(self.weights[np.asarray(starts)==start])) for start in sorted(set(starts))}
+        total = sum(grouped.values())
+        return {start:weight*len(grouped)/total for start,weight in grouped.items()}
+
+
 class WeakEvidence:
-    def __init__(self,clock,values,windows=SINGLE_WINDOW):
+    def __init__(self,clock,values,windows=SINGLE_WINDOW,*,adaptive=False):
         t = (clock-clock[0])/(clock[-1]-clock[0])
         design = np.column_stack((np.ones(len(t)),t,t*t))
         residual = values-design@np.linalg.lstsq(design,values,rcond=None)[0]
@@ -20,6 +63,7 @@ class WeakEvidence:
         self.reference_gap = float(np.median(np.diff(clock)))
         self.history = deque(maxlen=CONFIRM_REPEATS)
         self.windows = windows
+        self.weighting = WindowWeights(windows) if adaptive else None
 
     def candidates(self,clock,values,noise,begin):
         n = len(clock)
@@ -57,6 +101,8 @@ class WeakEvidence:
     def update(self,clock,values,noise,begin,scans=None):
         # Truncated windows with the same start contain exactly the same data.
         starts = sorted({max(begin,len(clock)-window) for window in self.windows})
+        weights = (self.weighting.update(clock,values,noise,begin) if self.weighting is not None
+                   else dict.fromkeys(starts,1.))
         if scans is None:
             scans = {}
         scores,support = {},{}
@@ -64,7 +110,7 @@ class WeakEvidence:
             if start not in scans:
                 scans[start] = self.candidates(clock[start:],values[start:],noise[start:],start)
             for key,score in scans[start].items():
-                scores[key] = scores.get(key,0.)+score
+                scores[key] = scores.get(key,0.)+weights[start]*score
                 support[key] = support.get(key,0)+1
         minimum_support = 2 if len(self.windows)>1 else 1
         current = {key:score for key,score in scores.items() if support[key]>=minimum_support}
@@ -76,3 +122,8 @@ class WeakEvidence:
             return None,-np.inf
         score,cut,_ = max((sum(frame[key] for frame in self.history)/CONFIRM_REPEATS,*key) for key in stable)
         return cut,score
+
+    def reset(self):
+        self.history.clear()
+        if self.weighting is not None:
+            self.weighting.reset()

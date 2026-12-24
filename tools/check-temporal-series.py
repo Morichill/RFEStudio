@@ -12,7 +12,7 @@ import numpy as np
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'app'))
 from capacity import Scheduler,estimate
-from spectrometer_online import intervals,match_events,threshold_quantile
+from spectrometer_online import TRANSITION_REPEATS,intervals,match_events,threshold_quantile
 from spectrometer_weak_change import MULTISCALE_WINDOWS
 import spectrometer_policy as policy
 from spectral_standard import analyze
@@ -168,7 +168,7 @@ def collect(cohorts,scheduler,pivot,windows):
     return results,metrics,records
 
 
-def calibrate_alarm(paths,scheduler,pivot,windows,seen,percent,two_stage=False,multiscale=False):
+def calibrate_alarm(paths,scheduler,pivot,windows,seen,percent,two_stage=False,multiscale=False,adaptive_windows=False):
     examples = []
     for path in paths:
         rows,raw = load(path)
@@ -179,7 +179,8 @@ def calibrate_alarm(paths,scheduler,pivot,windows,seen,percent,two_stage=False,m
         options = dict(lines=rows,pivot=pivot)
         _,ticket = scheduler.check(estimate('spectral-standard',options,len(raw)),True)
         try:
-            mode = 'null_multiscale' if multiscale else 'null_weak' if two_stage else 'null'
+            mode = ('null_adaptive_windows' if adaptive_windows else 'null_multiscale' if multiscale
+                    else 'null_weak' if two_stage else 'null')
             fitted = analyze(options,windows=windows,monitor=mode)['calibration']['decomposition']
         finally:
             scheduler.release(ticket)
@@ -191,14 +192,18 @@ def calibrate_alarm(paths,scheduler,pivot,windows,seen,percent,two_stage=False,m
     if not multiscale:
         threshold,rank = threshold_quantile([row['peak'] for row in examples],percent)
         result.update(threshold=threshold,rank=rank,calibration_with_alarm=sum(row['peak']>threshold for row in examples))
-    if two_stage:
+    if two_stage and not adaptive_windows:
         weak_threshold,rank = threshold_quantile([row['weak_peak'] for row in examples],percent,minimum=0.)
         result.update(two_stage_threshold=weak_threshold,rank=rank,
                       two_stage_calibration_with_alarm=sum(row['weak_peak']>weak_threshold for row in examples))
     if multiscale:
-        threshold,_ = threshold_quantile([row['multiscale_peak'] for row in examples],percent,minimum=0.)
-        result.update(multiscale_threshold=threshold,multiscale_windows=MULTISCALE_WINDOWS,
+        threshold,rank = threshold_quantile([row['multiscale_peak'] for row in examples],percent,minimum=0.)
+        result.update(multiscale_threshold=threshold,rank=rank,multiscale_windows=MULTISCALE_WINDOWS,
                       multiscale_calibration_with_alarm=sum(row['multiscale_peak']>threshold for row in examples))
+    if adaptive_windows:
+        threshold,_ = threshold_quantile([row['adaptive_peak'] for row in examples],percent,minimum=0.)
+        result.update(adaptive_threshold=threshold,transition_repeats=TRANSITION_REPEATS,
+                      adaptive_calibration_with_alarm=sum(row['adaptive_peak']>threshold for row in examples))
     return result
 
 
@@ -214,7 +219,8 @@ def merge_online_metrics(parts):
                 **{field:sum(p['test_n']*p[field] for p in parts)/count for field in mean_fields})
 
 
-def online_report(cohorts,scheduler,pivot,windows,truth_path,percent,forecast_stream,two_stage=False,multiscale=False):
+def online_report(cohorts,scheduler,pivot,windows,truth_path,percent,forecast_stream,two_stage=False,multiscale=False,
+                  adaptive_windows=False):
     seen = set()
     initial_rows = []
     calibration_series = []
@@ -230,12 +236,15 @@ def online_report(cohorts,scheduler,pivot,windows,truth_path,percent,forecast_st
     tuning = None
     names = ('single','multiple')
     if 'threshold' in cohorts:
-        tuning = calibrate_alarm(cohorts['threshold'],scheduler,pivot,windows,seen,percent,two_stage,multiscale)
+        tuning = calibrate_alarm(cohorts['threshold'],scheduler,pivot,windows,seen,percent,two_stage,multiscale,
+                                 adaptive_windows)
         names += ('multiple_tuned',)
     if two_stage:
         names += ('two_stage',)
     if multiscale:
         names = ('two_stage','multiscale')
+    if adaptive_windows:
+        names = ('multiscale','adaptive_windows')
     truth = None
     if truth_path is not None:
         with truth_path.open(encoding='utf-8-sig',newline='') as stream:
@@ -262,11 +271,13 @@ def online_report(cohorts,scheduler,pivot,windows,truth_path,percent,forecast_st
         key = dict(series=index,file=path.name)
         try:
             threshold = None if tuning is None else tuning.get('threshold')
-            weak_threshold = tuning['two_stage_threshold'] if two_stage else None
+            weak_threshold = tuning.get('two_stage_threshold') if two_stage else None
             multiscale_threshold = tuning['multiscale_threshold'] if multiscale else None
+            adaptive_threshold = tuning['adaptive_threshold'] if adaptive_windows else None
             audit = role=='stable_audit'
             fitted = analyze(options,windows=windows,monitor='audit' if audit else True,alarm_threshold=threshold,
-                             weak_threshold=weak_threshold,multiscale_threshold=multiscale_threshold
+                             weak_threshold=weak_threshold,multiscale_threshold=multiscale_threshold,
+                             adaptive_threshold=adaptive_threshold
                              )['calibration']['decomposition']
             repeats = fitted['repeats']
             if tuning is not None and len(repeats)!=tuning['repeats']:
@@ -285,7 +296,14 @@ def online_report(cohorts,scheduler,pivot,windows,truth_path,percent,forecast_st
                     writer.writeheader()
                 writer.writerows(records)
                 for group_key,group in policy.groups(records).items():
-                    parts[group_key].append(summarize(group,group_key[0]))
+                    summary = summarize(group,group_key[0])
+                    if adaptive_windows:
+                        summary['scope'] = 'all'
+                    parts[group_key].append(summary)
+                if adaptive_windows:
+                    transitioning = {row['origin_n'] for row in records if row['transition_weight']<1.}
+                    for group_key,group in policy.groups(row for row in records if row['origin_n'] in transitioning).items():
+                        parts[(*group_key,'transition')].append(dict(summarize(group,group_key[0]),scope='transition'))
             changes = [] if audit else None if truth is None else truth.get(path.name)
             clock = [repeat['time_s'] for repeat in repeats]
             if truth is not None and (changes is None or changes!=sorted(set(changes))
@@ -329,9 +347,10 @@ def online_report(cohorts,scheduler,pivot,windows,truth_path,percent,forecast_st
     if multiscale and truth is not None:
         matched = {name:{(a['series'],a['truth_after_n']):a['delay_s'] for a in alarms
                          if a['detector']==name and a['truth_after_n'] is not None} for name in names}
-        prior,new = matched['two_stage'],matched['multiscale']
+        prior,new = (matched[name] for name in names)
         shared = prior.keys() & new.keys()
-        tuning['paired_multiscale'] = dict(shared_matches=len(shared),
+        key = 'paired_adaptive' if adaptive_windows else 'paired_multiscale'
+        tuning[key] = dict(shared_matches=len(shared),
             median_extra_delay_s=float(np.median([new[key]-prior[key] for key in shared])) if shared else None)
     elif tuning is not None and truth is not None:
         matched = {name:{(a['series'],a['truth_after_n']):a for a in alarms
@@ -370,8 +389,11 @@ def main():
     parser.add_argument('--false-alarm-percent',type=int,default=10,help='target probability per stable series (default 10)')
     parser.add_argument('--two-stage',action='store_true',help='screen and confirm weak changes at the same false alarm target')
     parser.add_argument('--multiscale',action='store_true',help='compare one-window and multiwindow weak detectors')
+    parser.add_argument('--adaptive-windows',action='store_true',help='compare adaptive window weights and smooth switching')
     parser.add_argument('--stable-audit',type=Path,nargs='+',help='independent stable series for an alarm-only audit')
     args = parser.parse_args()
+    if args.adaptive_windows:
+        args.multiscale = True
     if args.multiscale:
         args.two_stage = True
     if args.stable_audit and not args.multiscale:
@@ -430,7 +452,8 @@ def main():
     # Bound accumulated report records as well as each fit's workspace.
     fields = len(windows[0]) if windows is not None else 1
     records_per_horizon = 24 if args.adaptive else 12
-    records_per_origin = 8 if args.multiscale else 14 if args.two_stage else 10 if args.alarm_calibrate else 6
+    records_per_origin = (12 if args.adaptive_windows else 8 if args.multiscale else
+                          14 if args.two_stage else 10 if args.alarm_calibrate else 6)
     if args.online:
         origins = sum(129-windows[1]-step for step in windows[0])
         rows = len(cohorts['test'])*records_per_origin*origins
@@ -452,7 +475,7 @@ def main():
                 with staged.open('w',encoding='utf-8-sig',newline='') as stream:
                     series,metrics,alarms,detection,initial,calibration_series,tuning = online_report(
                         cohorts,scheduler,args.pivot,windows,args.truth,args.false_alarm_percent,stream,
-                        args.two_stage,args.multiscale)
+                        args.two_stage,args.multiscale,args.adaptive_windows)
                 staged.replace(targets[2])
             metadata = dict(data_kind=args.kind,validation='online_replay',nominal_coverage=.95,
                             min_train_n=windows[1],horizons_repeats=windows[0],pivot_cm=args.pivot,

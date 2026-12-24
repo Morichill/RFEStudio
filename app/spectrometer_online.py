@@ -9,6 +9,7 @@ from spectrometer_weak_change import MULTISCALE_WINDOWS,SINGLE_WINDOW,WeakEviden
 
 DETECTOR_WINDOW = 48
 MODEL = (1,True)
+TRANSITION_REPEATS = 6
 
 
 def scan(clock,values,noise,begin):
@@ -46,9 +47,12 @@ def null_peak(clock,values,covariances,min_train,centre_variance=None,*,two_stag
     return float(peak)
 
 
-def multiscale_null_peaks(clock,values,covariances,min_train,centre_variance=None):
-    detectors = {name:WeakEvidence(clock[:min_train],values[:min_train],windows)
-                 for name,windows in (('weak_peak',SINGLE_WINDOW),('multiscale_peak',MULTISCALE_WINDOWS))}
+def multiscale_null_peaks(clock,values,covariances,min_train,centre_variance=None,*,adaptive=False):
+    detectors = {'multiscale_peak':WeakEvidence(clock[:min_train],values[:min_train],MULTISCALE_WINDOWS)}
+    if adaptive:
+        detectors['adaptive_peak'] = WeakEvidence(clock[:min_train],values[:min_train],MULTISCALE_WINDOWS,adaptive=True)
+    else:
+        detectors['weak_peak'] = WeakEvidence(clock[:min_train],values[:min_train],SINGLE_WINDOW)
     peaks = dict.fromkeys(detectors,0.)
     for n in range(min_train,len(clock)+1):
         noise = prefix_noise(covariances,centre_variance,n)
@@ -96,9 +100,9 @@ class ChangeTracker:
 
 
 class TwoStageTracker:
-    def __init__(self,clock,values,threshold,windows=SINGLE_WINDOW):
+    def __init__(self,clock,values,threshold,windows=SINGLE_WINDOW,*,adaptive=False):
         self.start = 0
-        self.evidence = WeakEvidence(clock,values,windows)
+        self.evidence = WeakEvidence(clock,values,windows,adaptive=adaptive)
         self.threshold = threshold
 
     def update(self,clock,values,covariances,scans=None):
@@ -107,7 +111,7 @@ class TwoStageTracker:
         if cut is None or score<=self.threshold:
             return None
         self.start = cut
-        self.evidence.history.clear()
+        self.evidence.reset()
         return dict(change_after_n=cut,alarm_at_n=n,change_time_s=float(clock[cut]),
                     alarm_time_s=float(clock[-1]),score=score)
 
@@ -134,8 +138,59 @@ class OnlineScale:
         return bounds
 
 
+class SmoothSwitch:
+    def __init__(self):
+        self.start = 0
+        self.alarm = None
+        self.anchor = []
+
+    def weight(self,n):
+        if self.alarm is None:
+            return 1.
+        age = min(1.,max(0.,(n-self.alarm)/TRANSITION_REPEATS))
+        return age*age*(3.-2.*age)
+
+    def components(self,n):
+        weight = self.weight(n)
+        parts = [(p*(1.-weight),start,end) for p,start,end in self.anchor if weight<1.]
+        if weight>0.:
+            parts.append((weight,self.start,n))
+        return parts
+
+    def switch(self,n,cut):
+        self.anchor = self.components(n-1)
+        self.alarm,self.start = n,cut
+
+
+def blend_forecasts(parts):
+    means = [np.asarray(fit['prediction']) for _,fit in parts]
+    centre = sum(p*mean for (p,_),mean in zip(parts,means))
+    variance = sum(p*(np.asarray(fit['standard_uncertainty'])**2+(mean-centre)**2)
+                   for (p,fit),mean in zip(parts,means))
+    # The spectrum consumes within-regime repeatability, not the differing trend means.
+    covariance = sum(p*np.asarray(fit['repeatability_covariance']) for p,fit in parts)
+    return dict(prediction=centre.tolist(),standard_uncertainty=np.sqrt(variance).tolist(),
+                tau_s=sum(p*fit['tau_s'] for p,fit in parts),repeatability_covariance=covariance.tolist())
+
+
+def fit_segment(clock,values,covariances,transform,targets,start,end,centre_variance):
+    selected = np.r_[np.arange(start,end),targets]
+    times = clock[selected]
+    t = (times-times[0])/(clock[end-1]-times[0])
+    uncertainty = covariances[selected]
+    if centre_variance is not None:
+        uncertainty *= centre_variance[start:end].mean()
+    fit_values = np.vstack((values[start:end],np.zeros((len(targets),2))))
+    try:
+        fitted = model(t,times,fit_values,uncertainty,transform,end-start,*MODEL)
+    except np.linalg.LinAlgError as exc:
+        raise ValueError(f'Неустойчивая подгонка после {end} повторов.') from exc
+    return {key:fitted[key] for key in ('prediction','standard_uncertainty','tau_s','repeatability_covariance')}
+
+
 def replay(clock,values,covariances,transform,horizons,min_train,centre_variance=None,*,
-           alarm_threshold=None,weak_threshold=None,multiscale_threshold=None,alarms_only=False):
+           alarm_threshold=None,weak_threshold=None,multiscale_threshold=None,adaptive_threshold=None,
+           alarms_only=False):
     """Advance both trackers one observed repeat at a time."""
     if min_train<20 or min_train+(0 if alarms_only else max(horizons))>len(clock):
         raise ValueError('Онлайн-проверке нужны минимум 20 начальных повторов и доступные цели.')
@@ -148,12 +203,24 @@ def replay(clock,values,covariances,transform,horizons,min_train,centre_variance
         trackers['two_stage'] = TwoStageTracker(clock[:min_train],values[:min_train],weak_threshold)
     if multiscale_threshold is not None:
         trackers['multiscale'] = TwoStageTracker(clock[:min_train],values[:min_train],multiscale_threshold,MULTISCALE_WINDOWS)
+    smooth = None
+    if adaptive_threshold is not None:
+        trackers['adaptive_windows'] = TwoStageTracker(clock[:min_train],values[:min_train],adaptive_threshold,
+                                                      MULTISCALE_WINDOWS,adaptive=True)
+        if not alarms_only:
+            smooth = SmoothSwitch()
     for n in range(min_train,len(clock)+1):
         steps = [] if alarms_only else [h for h in horizons if n+h<=len(clock)]
         targets = np.asarray([n-1+h for h in steps],dtype=int)
         # Detection uses only the newly available prefix.
         noise = prefix_noise(covariances,centre_variance,n)
         predictions,events,starts,cache,scans,weak_scans = {},{},{},{},{},{}
+        def segment(start,end):
+            key = start,end
+            if key not in cache:
+                cache[key] = fit_segment(clock,values,covariances,transform,targets,start,end,centre_variance)
+            return cache[key]
+
         for name,tracker in trackers.items():
             scores = weak_scans if isinstance(tracker,TwoStageTracker) else scans
             event = tracker.update(clock[:n],values[:n],noise,scores)
@@ -161,28 +228,24 @@ def replay(clock,values,covariances,transform,horizons,min_train,centre_variance
                 events[name] = event
             start = tracker.start
             starts[name] = start
-            if not steps:
-                continue
-            if start not in cache:
-                selected = np.r_[np.arange(start,n),targets]
-                times = clock[selected]
-                t = (times-times[0])/(clock[n-1]-times[0])
-                uncertainty = covariances[selected]
-                if centre_variance is not None:
-                    uncertainty *= centre_variance[start:n].mean()
-                fit_values = np.vstack((values[start:n],np.zeros((len(steps),2))))
-                try:
-                    fitted = model(t,times,fit_values,uncertainty,transform,n-start,*MODEL)
-                except np.linalg.LinAlgError as exc:
-                    raise ValueError(f'Неустойчивая подгонка после {n} повторов.') from exc
-                cache[start] = {key:fitted[key] for key in ('prediction','standard_uncertainty',
-                                                            'tau_s','repeatability_covariance')}
-            predictions[name] = cache[start]
-        yield dict(n=n,steps=steps,predictions=predictions,events=events,starts=starts)
+            if steps:
+                predictions[name] = segment(start,n)
+        fold = dict(n=n,steps=steps,predictions=predictions,events=events,starts=starts)
+        if smooth is not None:
+            if 'adaptive_windows' in events:
+                smooth.switch(n,starts['adaptive_windows'])
+            if steps:
+                pieces = [(p,segment(start,end)) for p,start,end in smooth.components(n)]
+                predictions['adaptive_smooth'] = pieces[0][1] if len(pieces)==1 else blend_forecasts(pieces)
+                starts['adaptive_smooth'] = smooth.start
+                fold.update(transition_weight=smooth.weight(n),
+                            window_weights=trackers['adaptive_windows'].evidence.weighting.weights.tolist())
+        yield fold
 
 
 def intervals(repeats,folds,initial):
-    states = {(name,step,q):OnlineScale(scale) for name in ('multiple','multiple_tuned','two_stage','multiscale')
+    states = {(name,step,q):OnlineScale(scale)
+              for name in ('multiple','multiple_tuned','two_stage','multiscale','adaptive_windows','adaptive_smooth')
               for (step,q),scale in initial.items()}
     for fold in folds:
         n = fold['n']
@@ -204,11 +267,16 @@ def intervals(repeats,folds,initial):
                     if live is not None:
                         versions[online] = live.issue(n+step,centre,radius)
                     for version,(low,high) in versions.items():
-                        rows.append(dict(model=version,quantity=q,horizon_repeats=step,origin_n=n,target_n=n+step,
+                        row = dict(model=version,quantity=q,horizon_repeats=step,origin_n=n,target_n=n+step,
                                          active_after_n=fold['starts'][name],origin_repeat=origin['repeat'],
                                          repeat=target['repeat'],horizon_s=target['time_s']-origin['time_s'],
                                          observed=target[q],prediction=centre,lower_95=low,upper_95=high,
-                                         inside_95=low<=target[q]<=high,feedback_n=live.resolved if version==online else 0))
+                                         inside_95=low<=target[q]<=high,feedback_n=live.resolved if version==online else 0)
+                        if 'window_weights' in fold:
+                            row['transition_weight'] = fold['transition_weight'] if name=='adaptive_smooth' else 1.
+                            weights = fold['window_weights'] if name.startswith('adaptive') else [None]*len(MULTISCALE_WINDOWS)
+                            row.update({f'window_weight_{window}':w for window,w in zip(MULTISCALE_WINDOWS,weights)})
+                        rows.append(row)
         yield rows,fold['events']
 
 

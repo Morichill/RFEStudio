@@ -56,22 +56,25 @@ def main():
     modes.add_argument('--alarm-calibration',action='store_true',help='include independent stable threshold series')
     modes.add_argument('--weak-shifts',action='store_true',help='generate independent weak-change and stable threshold series')
     modes.add_argument('--multiscale-shifts',action='store_true',help='generate weak changes and a separate stable audit')
+    modes.add_argument('--adaptive-window-shifts',action='store_true',help='generate an independent weak-change comparison')
     args = parser.parse_args()
-    weak_shifts = args.weak_shifts or args.multiscale_shifts
+    stable_audit = args.multiscale_shifts or args.adaptive_window_shifts
+    weak_shifts = args.weak_shifts or stable_audit
     multiple_shifts = args.multiple_shifts or args.alarm_calibration or weak_shifts
     sizes = dict(selection=64,calibration=119,test=192) if args.regime_shifts else dict(selection=48,calibration=79,test=192)
     if multiple_shifts:
         sizes = dict(calibration=48,test=48)
     if args.alarm_calibration or weak_shifts:
         sizes['threshold'] = 96
-    if args.multiscale_shifts:
+    if stable_audit:
         sizes.update(threshold=128,stable_audit=128)
     args.out.mkdir(parents=True,exist_ok=True)
     scheduler = Scheduler(args.out)
     _,ticket = scheduler.check(dict(kind='spectral-standard',ram=8*2**20,disk=sum(sizes.values())*64*1024,
                                     vram=0,limits=[]),hold=True)
     try:
-        seed_key = (836907 if args.multiscale_shifts else 210489 if args.weak_shifts else 528491 if args.alarm_calibration else
+        seed_key = (419837 if args.adaptive_window_shifts else 836907 if args.multiscale_shifts else
+                    210489 if args.weak_shifts else 528491 if args.alarm_calibration else
                     794381 if multiple_shifts else 620719 if args.regime_shifts else 246037)
         seeds = np.random.SeedSequence(seed_key).spawn(len(sizes))
         manifest = []
@@ -90,7 +93,7 @@ def main():
                     if multiple_shifts:
                         changes = []
                         if role not in ('threshold','stable_audit') and (
-                                args.multiscale_shifts and role=='test' or rng.random()<.75):
+                                stable_audit and role=='test' or rng.random()<.75):
                             changes = [int(rng.integers(start,start+7)) for start in (27,48,69)]
                     writer.writerows(generate(rng,change,multiple=changes,weak=weak_shifts))
                     if args.regime_shifts:
