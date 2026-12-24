@@ -7,11 +7,34 @@ import numpy as np
 from spectrometer_online import (ChangeTracker,OnlineScale,SmoothSwitch,TwoStageTracker,blend_forecasts,intervals,
                                  match_events,multiscale_null_peaks,null_peak,replay,threshold_quantile)
 from spectrometer_weak_change import MULTISCALE_WINDOWS,WeakEvidence,WindowWeights
-from spectrometer_transition import (DURATIONS,SWITCH_THRESHOLDS,duration_model,fit_switch_policy,fit_transition_policy,
-                                     hybrid_duration,selected_duration,switch_candidate,tuned_hybrid_duration)
+from spectrometer_transition import (DURATIONS,NOISE_SWITCH,SWITCH_THRESHOLDS,SwitchNoise,duration_model,
+                                     fit_switch_policy,fit_transition_policy,hybrid_duration,local_noise_scale,
+                                     selected_duration,switch_candidate,tuned_hybrid_duration,tuned_switch_threshold)
 
 
 class OnlineDrift(unittest.TestCase):
+    def test_switch_noise_scales_with_noise_and_cancels_irregular_linear_drift(self):
+        clock = np.cumsum(np.resize([30.,89.],80))
+        pattern = np.resize([-1.,1.],80)
+        amplitude = np.repeat([1.,2.,.5,1.], [24,24,24,8])
+        values = (pattern*amplitude)[:,None]*[.02,120.]
+        values += clock[:,None]*[.001,1.5]
+        tracker = SwitchNoise(clock,values,24,NOISE_SWITCH)
+        self.assertEqual(tracker.at(26),(1.,1.))
+        np.testing.assert_allclose(tracker.at(50),(2.,math.sqrt(2.)),rtol=1.e-12)
+        np.testing.assert_allclose(tracker.at(74),(.5,.75),rtol=1.e-12)
+        np.testing.assert_allclose(local_noise_scale(clock,clock[:,None]*[2.,3.]),0.,atol=1.e-12)
+        altered = values.copy()
+        altered[48:] += 1.e6
+        self.assertEqual(SwitchNoise(clock,altered,24,NOISE_SWITCH).at(50),tracker.at(50))
+
+    def test_noise_cutoff_stays_in_detector_domain_and_preserves_always_smooth(self):
+        plan = dict(hybrid_switch=dict(kind='slope',min_ratio=1.4),
+                    switch_policy={'horizons':{'4':{'step':{'min_ratio':None},'slope':{'min_ratio':1.2}}}})
+        self.assertIsNone(tuned_switch_threshold(plan,4,'step',1.6))
+        self.assertEqual(tuned_switch_threshold(plan,4,'slope',.75),1.)
+        self.assertAlmostEqual(tuned_switch_threshold(plan,4,'slope',1.6),1.92)
+
     def test_switch_thresholds_fit_by_kind_and_horizon_with_sparse_fallback(self):
         rows = []
         for horizon,kind in ((1,'step'),(16,'slope')):
@@ -86,6 +109,7 @@ class OnlineDrift(unittest.TestCase):
         bands = ('near','moderate','high')
         kind_durations = {'step':3,'slope':6}
         plan = dict(alarm_kinds=list(kind_durations),hybrid_switch=dict(kind='slope',min_ratio=1.),
+                    noise_switch=dict(NOISE_SWITCH),
                     switch_policy={'horizons':{str(h):{kind:{'min_ratio':1.}
                                                      for kind in kind_durations} for h in (1,4)}},
                     horizons={str(h):dict(
@@ -108,6 +132,8 @@ class OnlineDrift(unittest.TestCase):
         duration = 0 if actual=='slope' else kind_durations[actual]
         self.assertEqual(alarm['transition_durations']['hybrid_tuned'],dict.fromkeys((1,4),duration))
         self.assertEqual(alarm['transition_durations']['hybrid_auto'],{1:0,4:0})
+        self.assertEqual(alarm['transition_durations']['hybrid_noise'],{1:0,4:0})
+        self.assertEqual(alarm['alarm_switch_thresholds']['hybrid_noise'],{1:1.,4:1.})
         self.assertEqual(tuned_hybrid_duration(plan,4,1.05,actual),0)
         if duration==0:
             self.assertEqual(alarm['transition_weights']['hybrid_tuned'],{1:1.,4:1.})

@@ -2,6 +2,8 @@
 from collections import defaultdict
 import math
 
+import numpy as np
+
 TRANSITION_REPEATS = 6
 DURATIONS = (0,3,6,9,12)
 SMOOTH_DURATIONS = DURATIONS[1:]
@@ -11,6 +13,34 @@ CONFIDENCE_EDGES = (1.15,1.40)
 ALARM_KINDS = ('step','slope')
 MIN_SERIES = 6
 SWITCH_THRESHOLDS = (None,2.,1.7,1.4,1.15,1.)
+NOISE_SWITCH = dict(window_repeats=16,lag_repeats=2,min_multiplier=.75,max_multiplier=1.6)
+
+
+def local_noise_scale(clock,values):
+    """MAD of three-point residuals with unit white-noise gain."""
+    dt = np.diff(clock)
+    fraction = (dt[:-1]/(dt[:-1]+dt[1:]))[:,None]
+    residual = ((values[1:-1]-values[:-2])-fraction*(values[2:]-values[:-2]))
+    residual /= np.sqrt(1.+fraction**2+(1.-fraction)**2)
+    return np.median(np.abs(residual-np.median(residual,axis=0)),axis=0)
+
+
+class SwitchNoise:
+    def __init__(self,clock,values,min_train,config):
+        self.reference = local_noise_scale(clock[:min_train],values[:min_train])
+        self.clock,self.values,self.min_train,self.config = clock,values,min_train,config
+
+    def at(self,n):
+        end = n-self.config['lag_repeats']
+        if end<=self.min_train:
+            return 1.,1.
+        start = end-self.config['window_repeats']-2
+        scale = local_noise_scale(self.clock[start:end],self.values[start:end])
+        relative = np.divide(scale,self.reference,out=np.ones_like(scale),
+                             where=self.reference>np.finfo(float).eps)
+        ratio = float(np.hypot(*relative)/math.sqrt(2.))
+        multiplier = min(self.config['max_multiplier'],max(self.config['min_multiplier'],math.sqrt(ratio)))
+        return ratio,multiplier
 
 
 def confidence_band(ratio):
@@ -51,10 +81,16 @@ def threshold_duration(policy,horizon,ratio,kind,threshold):
 
 
 def tuned_hybrid_duration(policy,horizon,ratio,kind):
+    return threshold_duration(policy,horizon,ratio,kind,tuned_switch_threshold(policy,horizon,kind))
+
+
+def tuned_switch_threshold(policy,horizon,kind,multiplier=1.):
     entry = policy['switch_policy']['horizons'][str(horizon)].get(kind)
-    if entry is None:
-        return hybrid_duration(policy,horizon,ratio,kind)
-    return threshold_duration(policy,horizon,ratio,kind,entry['min_ratio'])
+    fallback = policy['hybrid_switch']
+    base = fallback['min_ratio'] if kind==fallback['kind'] else None
+    if entry is not None:
+        base = entry['min_ratio']
+    return None if base is None else max(1.,base*multiplier)
 
 
 def fit_switch_policy(rows,horizons):

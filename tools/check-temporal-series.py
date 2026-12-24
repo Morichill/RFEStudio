@@ -14,7 +14,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'app'))
 from capacity import Scheduler,estimate
 from spectrometer_online import TRANSITION_REPEATS,intervals,match_events,threshold_quantile
 from spectrometer_weak_change import MULTISCALE_WINDOWS
-from spectrometer_transition import (ALARM_KINDS,CONFIDENCE_EDGES,DURATIONS,POST_ALARM_REPEATS,SWITCH_THRESHOLDS,
+from spectrometer_transition import (ALARM_KINDS,CONFIDENCE_EDGES,DURATIONS,NOISE_SWITCH,POST_ALARM_REPEATS,SWITCH_THRESHOLDS,
                                      confidence_band,fit_switch_policy,fit_transition_policy)
 import spectrometer_policy as policy
 from spectral_standard import analyze
@@ -256,7 +256,7 @@ def transition_samples(paths,scheduler,pivot,windows,tuning,initial,seen,plan='c
 
 
 def online_report(cohorts,scheduler,pivot,windows,truth_path,percent,forecast_stream,two_stage=False,multiscale=False,
-                  adaptive_windows=False,typed_transitions=False,hybrid_transitions=False):
+                  adaptive_windows=False,typed_transitions=False,hybrid_transitions=False,noise_adaptive_switch=False):
     seen = set()
     initial_rows = []
     calibration_series = []
@@ -293,6 +293,8 @@ def online_report(cohorts,scheduler,pivot,windows,truth_path,percent,forecast_st
             samples,examples = transition_samples(cohorts['switch_tune'],scheduler,pivot,windows,tuning,initial,
                                                    seen,dict(transition_plan,switch_grid=True))
             transition_plan['switch_policy'] = fit_switch_policy(samples,windows[0])
+            if noise_adaptive_switch:
+                transition_plan['noise_switch'] = dict(NOISE_SWITCH)
             tuning['switch_series'] = examples
             del samples
     truth = None
@@ -472,8 +474,11 @@ def main():
     parser.add_argument('--hybrid-transitions',action='store_true',
                         help='switch immediately after strong slope breaks and smooth the other transitions')
     parser.add_argument('--switch-tune',type=Path,nargs='+',help='independent series for the immediate-switch thresholds')
+    parser.add_argument('--noise-adaptive-switch',action='store_true',help='compare online noise adaptation with tuned thresholds')
     parser.add_argument('--stable-audit',type=Path,nargs='+',help='independent stable series for an alarm-only audit')
     args = parser.parse_args()
+    if args.noise_adaptive_switch and not args.switch_tune:
+        parser.error('--noise-adaptive-switch requires --switch-tune.')
     if args.switch_tune:
         args.hybrid_transitions = True
     if args.hybrid_transitions:
@@ -546,7 +551,7 @@ def main():
     # Bound accumulated report records as well as each fit's workspace.
     fields = len(windows[0]) if windows is not None else 1
     records_per_horizon = 24 if args.adaptive else 12
-    records_per_origin = (28 if args.switch_tune else 24 if args.hybrid_transitions else
+    records_per_origin = (32 if args.noise_adaptive_switch else 28 if args.switch_tune else 24 if args.hybrid_transitions else
                           20 if args.typed_transitions else 16 if args.transition_tune else
                           12 if args.adaptive_windows else 8 if args.multiscale else
                           14 if args.two_stage else 10 if args.alarm_calibrate else 6)
@@ -577,7 +582,8 @@ def main():
                 with staged.open('w',encoding='utf-8-sig',newline='') as stream:
                     series,metrics,alarms,detection,initial,calibration_series,tuning = online_report(
                         cohorts,scheduler,args.pivot,windows,args.truth,args.false_alarm_percent,stream,
-                        args.two_stage,args.multiscale,args.adaptive_windows,args.typed_transitions,args.hybrid_transitions)
+                        args.two_stage,args.multiscale,args.adaptive_windows,args.typed_transitions,args.hybrid_transitions,
+                        args.noise_adaptive_switch)
                 staged.replace(targets[2])
             metadata = dict(data_kind=args.kind,validation='online_replay',nominal_coverage=.95,
                             min_train_n=windows[1],horizons_repeats=windows[0],pivot_cm=args.pivot,

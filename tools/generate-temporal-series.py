@@ -10,7 +10,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'app'))
 from capacity import Scheduler
 
 
-def generate(rng,change=None,*,multiple=None,weak=False,typed=None,count=None):
+def generate(rng,change=None,*,multiple=None,weak=False,typed=None,count=None,noise_shifts=()):
     count = count or (96 if multiple is not None else 64)
     time = np.r_[0,np.cumsum(rng.integers(30,91,count-1))]
     clock = time/time[-1]
@@ -37,6 +37,8 @@ def generate(rng,change=None,*,multiple=None,weak=False,typed=None,count=None):
                                       +(clock[cut:,None]-clock[cut])*rng.uniform(.16,.42,2))
         if multiple is not None and not weak:
             noise[cut:] = amplitude*rng.uniform(.8,2.4)
+    for cut,factor in noise_shifts:
+        noise[cut:] = amplitude*factor
     innovations = rng.normal(size=(count,2)) @ np.array([[1.,.35],[0.,np.sqrt(1.-.35**2)]])
     state = amplitude*innovations[0]
     reference = np.array([7150.,7550.,7900.,8300.,8660.,9180.])
@@ -65,8 +67,10 @@ def main():
     modes.add_argument('--typed-transition-shifts',action='store_true',help='generate independent strong steps and slope breaks')
     modes.add_argument('--hybrid-transition-shifts',action='store_true',help='generate a new control for hybrid switching')
     modes.add_argument('--switch-threshold-shifts',action='store_true',help='generate independent immediate-switch tuning data')
+    modes.add_argument('--noise-switch-shifts',action='store_true',help='stress switching on independent noise regimes')
     args = parser.parse_args()
-    typed_shifts = args.typed_transition_shifts or args.hybrid_transition_shifts or args.switch_threshold_shifts
+    typed_shifts = (args.typed_transition_shifts or args.hybrid_transition_shifts or
+                    args.switch_threshold_shifts or args.noise_switch_shifts)
     stable_audit = args.multiscale_shifts or args.adaptive_window_shifts or args.transition_shifts or typed_shifts
     weak_shifts = args.weak_shifts or stable_audit
     multiple_shifts = args.multiple_shifts or args.alarm_calibration or weak_shifts
@@ -81,14 +85,15 @@ def main():
         sizes['transition_tune'] = 64
     if typed_shifts:
         sizes.update(test=64,threshold=96,stable_audit=64,transition_tune=128)
-    if args.switch_threshold_shifts:
+    if args.switch_threshold_shifts or args.noise_switch_shifts:
         sizes['switch_tune'] = 80
     args.out.mkdir(parents=True,exist_ok=True)
     scheduler = Scheduler(args.out)
     _,ticket = scheduler.check(dict(kind='spectral-standard',ram=8*2**20,disk=sum(sizes.values())*64*1024,
                                     vram=0,limits=[]),hold=True)
     try:
-        seed_key = (894217 if args.switch_threshold_shifts else 560739 if args.hybrid_transition_shifts else
+        seed_key = (282709 if args.noise_switch_shifts else
+                    894217 if args.switch_threshold_shifts else 560739 if args.hybrid_transition_shifts else
                     879143 if args.typed_transition_shifts else
                     190673 if args.transition_shifts else
                     419837 if args.adaptive_window_shifts else 836907 if args.multiscale_shifts else
@@ -109,28 +114,44 @@ def main():
                     change = int(rng.integers(14,26)) if args.regime_shifts and rng.random()<.5 else None
                     changes = None
                     typed = None
+                    noise_shifts = []
                     if typed_shifts:
                         changes = []
                         if role in ('test','transition_tune','switch_tune'):
                             typed = 'step' if index%2 else 'slope'
                             changes = [int(rng.integers(27,35))]
+                        if args.noise_switch_shifts and role in ('test','stable_audit'):
+                            # Cross noise direction with change type and restore baseline later.
+                            factor = rng.uniform(2.2,3.8) if (index-1)%4<2 else rng.uniform(.25,.55)
+                            noise_shifts = [(int(rng.integers(24,28)),factor),(int(rng.integers(56,62)),1.)]
+                            if role=='test':
+                                changes = [int(rng.integers(38,46))]
                     elif multiple_shifts:
                         changes = []
                         if role not in ('threshold','stable_audit') and (
                                 stable_audit and role in ('test','transition_tune') or rng.random()<.75):
                             changes = [int(rng.integers(start,start+7)) for start in (27,48,69)]
                     writer.writerows(generate(rng,change,multiple=changes,weak=weak_shifts,typed=typed,
-                                              count=80 if typed_shifts else None))
+                                              count=80 if typed_shifts else None,noise_shifts=noise_shifts))
                     if args.regime_shifts:
                         manifest.append((role,Path(stream.name).name,change))
                     if multiple_shifts:
                         row = role,Path(stream.name).name,' '.join(map(str,changes))
-                        manifest.append((*row,typed or '') if typed_shifts else row)
+                        if typed_shifts:
+                            row = (*row,typed or '')
+                        if args.noise_switch_shifts:
+                            row = (*row,' '.join(str(cut) for cut,_ in noise_shifts),
+                                   ' '.join(f'{factor:.9g}' for _,factor in noise_shifts))
+                        manifest.append(row)
         if args.regime_shifts or multiple_shifts:
             with (args.out/'truth.csv').open('x',encoding='utf-8',newline='') as stream:
                 writer = csv.writer(stream)
                 fields = ('role','file','changes_after_n' if multiple_shifts else 'change_after_n')
-                writer.writerow((*fields,'change_kinds') if typed_shifts else fields)
+                if typed_shifts:
+                    fields = (*fields,'change_kinds')
+                if args.noise_switch_shifts:
+                    fields = (*fields,'noise_after_n','noise_factors')
+                writer.writerow(fields)
                 writer.writerows(manifest)
     finally:
         scheduler.release(ticket)
