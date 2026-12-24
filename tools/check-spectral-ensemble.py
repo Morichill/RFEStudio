@@ -56,25 +56,31 @@ def compare(adapter,standard=False,repeatability=False,temporal=False,rolling=Fa
                     horizon,train_n,pivot,name,routes = decision or (16,32,c['pivot_cm'],'quadratic_time',None)
                     if monitor is not None:
                         path,origin,horizon,report = monitor
-                        warmup,threshold,weak_threshold,name = 24,None,None,'multiple'
+                        warmup,threshold,weak_threshold,multiscale_threshold,name = 24,None,None,None,'multiple'
                         if report is not None:
                             warmup,pivot = report['min_train_n'],report['pivot_cm']
-                            threshold = report['alarm_calibration']['threshold']
+                            settings = report['alarm_calibration']
+                            threshold = settings.get('threshold')
                             name = 'multiple_tuned'
-                            if 'two_stage_threshold' in report['alarm_calibration']:
-                                weak_threshold = report['alarm_calibration']['two_stage_threshold']
+                            if 'two_stage_threshold' in settings:
+                                weak_threshold = settings['two_stage_threshold']
                                 name = 'two_stage'
+                            if 'multiscale_threshold' in settings:
+                                multiscale_threshold = settings['multiscale_threshold']
+                                name = 'multiscale'
                         windows = analyze(dict(lines=reference_rows(path),pivot=pivot),
                                           windows=((horizon,),warmup),monitor=True,
-                                          alarm_threshold=threshold,weak_threshold=weak_threshold
+                                          alarm_threshold=threshold,weak_threshold=weak_threshold,
+                                          multiscale_threshold=multiscale_threshold
                                           )['calibration']['decomposition']['windows']
                         fold = next((f for f in windows if f['n']==origin),None)
                         if fold is None or name not in fold['predictions']:
                             raise ValueError('Недоступная точка онлайн-прогноза.')
                         model = fold['predictions'][name]
+                        selected_threshold = {'multiple_tuned':threshold,'two_stage':weak_threshold,
+                                              'multiscale':multiscale_threshold}.get(name)
                         print('Online temporal origin:',origin,'active after repeats',fold['starts'][name],
-                              'horizon',horizon,'detector',name,
-                              'threshold',weak_threshold if weak_threshold is not None else threshold,'tau_s',model['tau_s'])
+                              'horizon',horizon,'detector',name,'threshold',selected_threshold,'tau_s',model['tau_s'])
                     else:
                         windows = analyze(dict(lines=reference_rows(policy_standard or examples/lines),pivot=pivot),
                                           windows=((horizon,),train_n,routes is not None))['calibration']['decomposition']['windows']
@@ -170,7 +176,8 @@ if __name__=='__main__':
             parser.error('--monitor-report requires --monitor-standard.')
         try:
             monitor_report = json.loads(args.monitor_report.read_text(encoding='utf-8'))
-            float(monitor_report['alarm_calibration']['threshold'])
+            settings = monitor_report['alarm_calibration']
+            float(settings['multiscale_threshold'] if 'multiscale_threshold' in settings else settings['threshold'])
         except (OSError,ValueError,TypeError,KeyError) as exc:
             parser.error(f'Не удалось прочитать порог онлайн-детектора: {exc}')
     monitor = ((args.monitor_standard,args.monitor_origin,args.policy_horizon,monitor_report)

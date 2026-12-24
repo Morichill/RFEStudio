@@ -4,11 +4,37 @@ import unittest
 
 import numpy as np
 
-from spectrometer_online import (ChangeTracker,OnlineScale,TwoStageTracker,intervals,match_events,null_peak,
-                                 replay,threshold_quantile)
+from spectrometer_online import (ChangeTracker,OnlineScale,TwoStageTracker,intervals,match_events,
+                                 multiscale_null_peaks,null_peak,replay,threshold_quantile)
+from spectrometer_weak_change import MULTISCALE_WINDOWS,WeakEvidence
 
 
 class OnlineDrift(unittest.TestCase):
+    def test_multiscale_does_not_count_identical_short_windows_twice(self):
+        clock = np.arange(32)*60.
+        values = np.zeros((len(clock),2))
+        variance = np.zeros((len(clock),2,2))
+        evidence = WeakEvidence(clock[:20],values[:20],MULTISCALE_WINDOWS)
+        evidence.candidates = lambda *args: {(13,0):3.}
+        for n in range(20,27):
+            self.assertIsNone(evidence.update(clock[:n],values[:n],variance[:n],0)[0])
+        self.assertEqual(evidence.update(clock[:27],values[:27],variance[:27],0),(13,6.))
+
+    def test_multiscale_peak_matches_first_alarm_rule(self):
+        clock = np.cumsum(np.resize([56.,64.,47.,72.],62))
+        values = np.zeros((len(clock),2))
+        values[28:] += np.array([.021,-.016])
+        variance = np.broadcast_to(np.eye(2)*1.e-6,(len(clock),2,2))
+        peak = multiscale_null_peaks(clock,values,variance,24)['multiscale_peak']
+        self.assertGreater(peak,0.)
+        for threshold,expect_alarm in ((peak,False),(np.nextafter(peak,-np.inf),True)):
+            tracker = TwoStageTracker(clock[:24],values[:24],threshold,MULTISCALE_WINDOWS)
+            alarms = [a for n in range(24,len(clock)+1)
+                      if (a:=tracker.update(clock[:n],values[:n],variance[:n])) is not None]
+            self.assertEqual(bool(alarms),expect_alarm)
+            if expect_alarm:
+                self.assertLessEqual(abs(alarms[0]['change_after_n']-28),2)
+
     def test_two_stage_detects_weak_changes_and_calibrates_first_alarm(self):
         clock = np.cumsum(np.resize([47.,63.,56.,72.],62))
         variance = np.broadcast_to(np.eye(2)*1.e-6,(len(clock),2,2))

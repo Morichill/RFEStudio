@@ -5,10 +5,12 @@ import numpy as np
 
 MIN_SIDE = 8
 CONFIRM_REPEATS = 3
+SINGLE_WINDOW = (48,)
+MULTISCALE_WINDOWS = (24,36,48,64)
 
 
 class WeakEvidence:
-    def __init__(self,clock,values):
+    def __init__(self,clock,values,windows=SINGLE_WINDOW):
         t = (clock-clock[0])/(clock[-1]-clock[0])
         design = np.column_stack((np.ones(len(t)),t,t*t))
         residual = values-design@np.linalg.lstsq(design,values,rcond=None)[0]
@@ -17,6 +19,7 @@ class WeakEvidence:
         self.rho = float(np.clip(np.divide(cross,energy,out=np.zeros_like(cross),where=energy>0).mean(),0.,.9))
         self.reference_gap = float(np.median(np.diff(clock)))
         self.history = deque(maxlen=CONFIRM_REPEATS)
+        self.windows = windows
 
     def candidates(self,clock,values,noise,begin):
         n = len(clock)
@@ -51,8 +54,20 @@ class WeakEvidence:
         return {(int(cut)+begin,kind):float(s) for kind,segment in enumerate(np.split(score,2))
                 for cut,s in zip(cuts,segment) if s>0.}
 
-    def update(self,clock,values,noise,begin):
-        current = self.candidates(clock[begin:],values[begin:],noise[begin:],begin)
+    def update(self,clock,values,noise,begin,scans=None):
+        # Truncated windows with the same start contain exactly the same data.
+        starts = sorted({max(begin,len(clock)-window) for window in self.windows})
+        if scans is None:
+            scans = {}
+        scores,support = {},{}
+        for start in starts:
+            if start not in scans:
+                scans[start] = self.candidates(clock[start:],values[start:],noise[start:],start)
+            for key,score in scans[start].items():
+                scores[key] = scores.get(key,0.)+score
+                support[key] = support.get(key,0)+1
+        minimum_support = 2 if len(self.windows)>1 else 1
+        current = {key:score for key,score in scores.items() if support[key]>=minimum_support}
         self.history.append(current)
         if len(self.history)<CONFIRM_REPEATS:
             return None,-np.inf

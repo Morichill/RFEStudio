@@ -2,7 +2,8 @@
 import numpy as np
 
 
-def decompose(ids,reference,data,pivot,windows=None,*,monitor=False,alarm_threshold=None,weak_threshold=None):
+def decompose(ids,reference,data,pivot,windows=None,*,monitor=False,alarm_threshold=None,weak_threshold=None,
+              multiscale_threshold=None):
     time = data[:,0,1]
     if np.any(data[:,:,1]!=time[:,None]) or len(np.unique(time))!=len(time):
         raise ValueError('У линий одного повтора время должно совпадать, у разных повторов различаться.')
@@ -57,6 +58,9 @@ def decompose(ids,reference,data,pivot,windows=None,*,monitor=False,alarm_thresh
         from spectrometer_temporal import rolling
         horizons,min_train = windows[:2]
         adaptive = len(windows)>2 and windows[2]
+        if monitor=='null_multiscale':
+            from spectrometer_online import multiscale_null_peaks
+            return dict(repeats=len(time),**multiscale_null_peaks(time,fits,fit_covariance,min_train,centre_variance))
         if monitor in ('null','null_weak'):
             from spectrometer_online import null_peak
             if monitor=='null_weak':
@@ -66,7 +70,8 @@ def decompose(ids,reference,data,pivot,windows=None,*,monitor=False,alarm_thresh
         if monitor:
             from spectrometer_online import replay
             folds = replay(time,fits,fit_covariance,transform,horizons,min_train,centre_variance,
-                           alarm_threshold=alarm_threshold,weak_threshold=weak_threshold)
+                           alarm_threshold=alarm_threshold,weak_threshold=weak_threshold,
+                           multiscale_threshold=multiscale_threshold,alarms_only=monitor=='audit')
         else:
             folds = rolling(time,fits,fit_covariance,transform,horizons,min_train,centre_variance,adaptive=adaptive)
         return dict(pivot_cm=float(pivot),duration_s=float(span),

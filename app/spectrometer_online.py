@@ -5,7 +5,7 @@ import numpy as np
 
 from spectrometer_temporal import CHANGE_SCORE,detect_change,model
 from spectrometer_policy import QUANTITIES
-from spectrometer_weak_change import WeakEvidence
+from spectrometer_weak_change import MULTISCALE_WINDOWS,SINGLE_WINDOW,WeakEvidence
 
 DETECTOR_WINDOW = 48
 MODEL = (1,True)
@@ -39,11 +39,24 @@ def null_peak(clock,values,covariances,min_train,centre_variance=None,*,two_stag
         peak = max(peak,confirmed_score(previous,current))
         previous = current
         if weak is not None:
-            _,score = weak.update(clock[:n],values[:n],noise,begin)
+            _,score = weak.update(clock[:n],values[:n],noise,0)
             weak_peak = max(weak_peak,score)
     if two_stage:
         return dict(peak=float(peak),weak_peak=float(weak_peak))
     return float(peak)
+
+
+def multiscale_null_peaks(clock,values,covariances,min_train,centre_variance=None):
+    detectors = {name:WeakEvidence(clock[:min_train],values[:min_train],windows)
+                 for name,windows in (('weak_peak',SINGLE_WINDOW),('multiscale_peak',MULTISCALE_WINDOWS))}
+    peaks = dict.fromkeys(detectors,0.)
+    for n in range(min_train,len(clock)+1):
+        noise = prefix_noise(covariances,centre_variance,n)
+        scans = {}
+        for name,detector in detectors.items():
+            _,score = detector.update(clock[:n],values[:n],noise,0,scans)
+            peaks[name] = max(peaks[name],score)
+    return peaks
 
 
 def threshold_quantile(peaks,false_alarm_percent,*,minimum=CHANGE_SCORE):
@@ -83,14 +96,14 @@ class ChangeTracker:
 
 
 class TwoStageTracker:
-    def __init__(self,clock,values,threshold):
+    def __init__(self,clock,values,threshold,windows=SINGLE_WINDOW):
         self.start = 0
-        self.evidence = WeakEvidence(clock,values)
+        self.evidence = WeakEvidence(clock,values,windows)
         self.threshold = threshold
 
     def update(self,clock,values,covariances,scans=None):
         n = len(clock)
-        cut,score = self.evidence.update(clock,values,covariances,max(self.start,n-DETECTOR_WINDOW))
+        cut,score = self.evidence.update(clock,values,covariances,self.start,scans)
         if cut is None or score<=self.threshold:
             return None
         self.start = cut
@@ -122,23 +135,28 @@ class OnlineScale:
 
 
 def replay(clock,values,covariances,transform,horizons,min_train,centre_variance=None,*,
-           alarm_threshold=None,weak_threshold=None):
+           alarm_threshold=None,weak_threshold=None,multiscale_threshold=None,alarms_only=False):
     """Advance both trackers one observed repeat at a time."""
-    if min_train<20 or min_train+max(horizons)>len(clock):
+    if min_train<20 or min_train+(0 if alarms_only else max(horizons))>len(clock):
         raise ValueError('Онлайн-проверке нужны минимум 20 начальных повторов и доступные цели.')
-    trackers = {name:ChangeTracker(name=='multiple') for name in ('single','multiple')}
-    if alarm_threshold is not None:
+    trackers = {} if multiscale_threshold is not None else {
+        name:ChangeTracker(name=='multiple') for name in ('single','multiple')
+    }
+    if alarm_threshold is not None and multiscale_threshold is None:
         trackers['multiple_tuned'] = ChangeTracker(True,alarm_threshold)
     if weak_threshold is not None:
         trackers['two_stage'] = TwoStageTracker(clock[:min_train],values[:min_train],weak_threshold)
+    if multiscale_threshold is not None:
+        trackers['multiscale'] = TwoStageTracker(clock[:min_train],values[:min_train],multiscale_threshold,MULTISCALE_WINDOWS)
     for n in range(min_train,len(clock)+1):
-        steps = [h for h in horizons if n+h<=len(clock)]
+        steps = [] if alarms_only else [h for h in horizons if n+h<=len(clock)]
         targets = np.asarray([n-1+h for h in steps],dtype=int)
         # Detection uses only the newly available prefix.
         noise = prefix_noise(covariances,centre_variance,n)
-        predictions,events,starts,cache,scans = {},{},{},{},{}
+        predictions,events,starts,cache,scans,weak_scans = {},{},{},{},{},{}
         for name,tracker in trackers.items():
-            event = tracker.update(clock[:n],values[:n],noise,scans)
+            scores = weak_scans if isinstance(tracker,TwoStageTracker) else scans
+            event = tracker.update(clock[:n],values[:n],noise,scores)
             if event is not None:
                 events[name] = event
             start = tracker.start
@@ -164,7 +182,7 @@ def replay(clock,values,covariances,transform,horizons,min_train,centre_variance
 
 
 def intervals(repeats,folds,initial):
-    states = {(name,step,q):OnlineScale(scale) for name in ('multiple','multiple_tuned','two_stage')
+    states = {(name,step,q):OnlineScale(scale) for name in ('multiple','multiple_tuned','two_stage','multiscale')
               for (step,q),scale in initial.items()}
     for fold in folds:
         n = fold['n']
