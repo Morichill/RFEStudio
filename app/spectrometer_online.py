@@ -234,6 +234,8 @@ def replay(clock,values,covariances,transform,horizons,min_train,centre_variance
                     if 'noise_switch' in transition_plan:
                         tuned['hybrid_noise'] = {h:SmoothSwitch() for h in horizons}
                         switch_noise = SwitchNoise(clock,values,min_train,transition_plan['noise_switch'])
+                        if transition_plan.get('step_noise_switch'):
+                            tuned['hybrid_step_noise'] = {h:SmoothSwitch() for h in horizons}
     for n in range(min_train,len(clock)+1):
         if switch_search and alarm_n is not None and n-alarm_n>=POST_ALARM_REPEATS:
             break
@@ -282,6 +284,9 @@ def replay(clock,values,covariances,transform,horizons,min_train,centre_variance
                     alarm_switch_thresholds = {
                         name:{h:tuned_switch_threshold(transition_plan,h,alarm_kind,factor) for h in horizons}
                         for name,factor in (('hybrid_auto',1.),('hybrid_noise',multiplier))}
+                    if 'hybrid_step_noise' in tuned:
+                        alarm_switch_thresholds['hybrid_step_noise'] = (
+                            dict.fromkeys(horizons,1.) if alarm_kind=='slope' else alarm_switch_thresholds['hybrid_noise'])
                 smooth.switch(n,cut)
                 for d,switch in candidates.items():
                     switch.switch(n,cut,d)
@@ -332,7 +337,8 @@ def intervals(repeats,folds,initial):
     extra = {duration_model(d) for d in DURATIONS}-{duration_model(0),duration_model(TRANSITION_REPEATS)}
     states = {(name,step,q):OnlineScale(scale)
               for name in ('multiple','multiple_tuned','two_stage','multiscale','adaptive_windows','adaptive_smooth',
-                           'adaptive_tuned','typed_tuned','hybrid_tuned','hybrid_auto','hybrid_noise',*sorted(extra),
+                           'adaptive_tuned','typed_tuned','hybrid_tuned','hybrid_auto','hybrid_noise','hybrid_step_noise',
+                           *sorted(extra),
                            *(switch_candidate(i) for i in range(len(SWITCH_THRESHOLDS))))
               for (step,q),scale in initial.items()}
     for fold in folds:
@@ -363,8 +369,8 @@ def intervals(repeats,folds,initial):
                         if 'window_weights' in fold:
                             row['transition_weight'] = (fold['transition_weight'] if name=='adaptive_smooth' else
                                                         fold.get('transition_weights',{}).get(name,{}).get(step,1.))
-                            weights = (fold['window_weights'] if name.startswith('adaptive') or
-                                       name in ('typed_tuned','hybrid_tuned','hybrid_auto','hybrid_noise')
+                            weights = (fold['window_weights'] if name.startswith(('adaptive','hybrid_')) or
+                                       name=='typed_tuned'
                                        else [None]*len(MULTISCALE_WINDOWS))
                             row.update({f'window_weight_{window}':w for window,w in zip(MULTISCALE_WINDOWS,weights)})
                         if 'alarm_age' in fold:

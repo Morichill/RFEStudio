@@ -256,7 +256,8 @@ def transition_samples(paths,scheduler,pivot,windows,tuning,initial,seen,plan='c
 
 
 def online_report(cohorts,scheduler,pivot,windows,truth_path,percent,forecast_stream,two_stage=False,multiscale=False,
-                  adaptive_windows=False,typed_transitions=False,hybrid_transitions=False,noise_adaptive_switch=False):
+                  adaptive_windows=False,typed_transitions=False,hybrid_transitions=False,noise_adaptive_switch=False,
+                  step_noise_switch=False):
     seen = set()
     initial_rows = []
     calibration_series = []
@@ -295,6 +296,8 @@ def online_report(cohorts,scheduler,pivot,windows,truth_path,percent,forecast_st
             transition_plan['switch_policy'] = fit_switch_policy(samples,windows[0])
             if noise_adaptive_switch:
                 transition_plan['noise_switch'] = dict(NOISE_SWITCH)
+            if step_noise_switch:
+                transition_plan['step_noise_switch'] = True
             tuning['switch_series'] = examples
             del samples
     truth = None
@@ -475,8 +478,12 @@ def main():
                         help='switch immediately after strong slope breaks and smooth the other transitions')
     parser.add_argument('--switch-tune',type=Path,nargs='+',help='independent series for the immediate-switch thresholds')
     parser.add_argument('--noise-adaptive-switch',action='store_true',help='compare online noise adaptation with tuned thresholds')
+    parser.add_argument('--step-noise-switch',action='store_true',
+                        help='compare both noise policies, including adaptation only after step alarms')
     parser.add_argument('--stable-audit',type=Path,nargs='+',help='independent stable series for an alarm-only audit')
     args = parser.parse_args()
+    if args.step_noise_switch:
+        args.noise_adaptive_switch = True
     if args.noise_adaptive_switch and not args.switch_tune:
         parser.error('--noise-adaptive-switch requires --switch-tune.')
     if args.switch_tune:
@@ -551,7 +558,8 @@ def main():
     # Bound accumulated report records as well as each fit's workspace.
     fields = len(windows[0]) if windows is not None else 1
     records_per_horizon = 24 if args.adaptive else 12
-    records_per_origin = (32 if args.noise_adaptive_switch else 28 if args.switch_tune else 24 if args.hybrid_transitions else
+    records_per_origin = (36 if args.step_noise_switch else 32 if args.noise_adaptive_switch else
+                          28 if args.switch_tune else 24 if args.hybrid_transitions else
                           20 if args.typed_transitions else 16 if args.transition_tune else
                           12 if args.adaptive_windows else 8 if args.multiscale else
                           14 if args.two_stage else 10 if args.alarm_calibrate else 6)
@@ -583,7 +591,7 @@ def main():
                     series,metrics,alarms,detection,initial,calibration_series,tuning = online_report(
                         cohorts,scheduler,args.pivot,windows,args.truth,args.false_alarm_percent,stream,
                         args.two_stage,args.multiscale,args.adaptive_windows,args.typed_transitions,args.hybrid_transitions,
-                        args.noise_adaptive_switch)
+                        args.noise_adaptive_switch,args.step_noise_switch)
                 staged.replace(targets[2])
             metadata = dict(data_kind=args.kind,validation='online_replay',nominal_coverage=.95,
                             min_train_n=windows[1],horizons_repeats=windows[0],pivot_cm=args.pivot,

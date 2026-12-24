@@ -55,7 +55,7 @@ def compare(adapter,standard=False,repeatability=False,temporal=False,rolling=Fa
                 if rolling:
                     horizon,train_n,pivot,name,routes = decision or (16,32,c['pivot_cm'],'quadratic_time',None)
                     if monitor is not None:
-                        path,origin,horizon,report,fixed_switch = monitor
+                        path,origin,horizon,report,switch_override = monitor
                         warmup,threshold,weak_threshold,multiscale_threshold,adaptive_threshold,name = (
                             24,None,None,None,None,'multiple')
                         transition_plan = None
@@ -80,8 +80,12 @@ def compare(adapter,standard=False,repeatability=False,temporal=False,rolling=Fa
                                     name = 'hybrid_tuned'
                                 if 'switch_policy' in transition_plan:
                                     name = 'hybrid_auto'
-                                if 'noise_switch' in transition_plan and not fixed_switch:
+                                if 'noise_switch' in transition_plan:
                                     name = 'hybrid_noise'
+                                if transition_plan.get('step_noise_switch'):
+                                    name = 'hybrid_step_noise'
+                                if switch_override is not None:
+                                    name = switch_override
                         windows = analyze(dict(lines=reference_rows(path),pivot=pivot),
                                           windows=((horizon,),warmup),monitor=True,
                                           alarm_threshold=threshold,weak_threshold=weak_threshold,
@@ -96,7 +100,7 @@ def compare(adapter,standard=False,repeatability=False,temporal=False,rolling=Fa
                                               'multiscale':multiscale_threshold,'adaptive_smooth':adaptive_threshold,
                                               'adaptive_tuned':adaptive_threshold,'typed_tuned':adaptive_threshold,
                                               'hybrid_tuned':adaptive_threshold,'hybrid_auto':adaptive_threshold,
-                                              'hybrid_noise':adaptive_threshold}.get(name)
+                                              'hybrid_noise':adaptive_threshold,'hybrid_step_noise':adaptive_threshold}.get(name)
                         print('Online temporal origin:',origin,'active after repeats',fold['starts'][name],
                               'horizon',horizon,'detector',name,'threshold',selected_threshold,'tau_s',model['tau_s'])
                         if transition_plan is not None:
@@ -178,7 +182,11 @@ if __name__=='__main__':
     parser.add_argument('--monitor-standard',type=Path,help='dated CSV to replay a multiple-change stream')
     parser.add_argument('--monitor-origin',type=int,default=80)
     parser.add_argument('--monitor-report',type=Path,help='read the tuned detector threshold from an online report')
-    parser.add_argument('--monitor-fixed-switch',action='store_true',help='use the frozen cutoff from a noise-switch report')
+    switches = parser.add_mutually_exclusive_group()
+    switches.add_argument('--monitor-fixed-switch',dest='monitor_switch',action='store_const',const='hybrid_auto',
+                          help='use the frozen cutoff from a noise-switch report')
+    switches.add_argument('--monitor-noise-switch',dest='monitor_switch',action='store_const',const='hybrid_noise',
+                          help='use noise adaptation for both alarm kinds')
     args = parser.parse_args()
     if args.rolling and (args.standard or args.repeatability or args.temporal):
         parser.error('--rolling selects its own calibration mode.')
@@ -210,8 +218,8 @@ if __name__=='__main__':
                 raise ValueError('Горизонт отсутствует в настроенной политике перехода.')
         except (OSError,ValueError,TypeError,KeyError) as exc:
             parser.error(f'Не удалось прочитать порог онлайн-детектора: {exc}')
-    if args.monitor_fixed_switch and (monitor_report is None or 'noise_switch' not in settings.get('transition_policy',{})):
-        parser.error('--monitor-fixed-switch requires a report with --noise-adaptive-switch.')
-    monitor = ((args.monitor_standard,args.monitor_origin,args.policy_horizon,monitor_report,args.monitor_fixed_switch)
+    if args.monitor_switch and (monitor_report is None or 'noise_switch' not in settings.get('transition_policy',{})):
+        parser.error('Switch override requires a report with online noise adaptation.')
+    monitor = ((args.monitor_standard,args.monitor_origin,args.policy_horizon,monitor_report,args.monitor_switch)
                if args.monitor_standard else None)
     compare(args.gpu,args.standard,args.repeatability,args.temporal,args.rolling,decision,args.policy_standard,monitor)

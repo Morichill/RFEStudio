@@ -56,6 +56,7 @@ def generate(rng,change=None,*,multiple=None,weak=False,typed=None,count=None,no
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out',type=Path,required=True)
+    parser.add_argument('--seed',type=int,help='override the default seed for a fresh set of cohorts')
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--regime-shifts',action='store_true')
     modes.add_argument('--multiple-shifts',action='store_true')
@@ -69,6 +70,8 @@ def main():
     modes.add_argument('--switch-threshold-shifts',action='store_true',help='generate independent immediate-switch tuning data')
     modes.add_argument('--noise-switch-shifts',action='store_true',help='stress switching on independent noise regimes')
     args = parser.parse_args()
+    if args.seed is not None and args.seed<0:
+        parser.error('--seed must be nonnegative.')
     typed_shifts = (args.typed_transition_shifts or args.hybrid_transition_shifts or
                     args.switch_threshold_shifts or args.noise_switch_shifts)
     stable_audit = args.multiscale_shifts or args.adaptive_window_shifts or args.transition_shifts or typed_shifts
@@ -99,7 +102,7 @@ def main():
                     419837 if args.adaptive_window_shifts else 836907 if args.multiscale_shifts else
                     210489 if args.weak_shifts else 528491 if args.alarm_calibration else
                     794381 if multiple_shifts else 620719 if args.regime_shifts else 246037)
-        seeds = np.random.SeedSequence(seed_key).spawn(len(sizes))
+        seeds = np.random.SeedSequence(seed_key if args.seed is None else args.seed).spawn(len(sizes))
         manifest = []
         for (role,count),seed in zip(sizes.items(),seeds):
             folder = args.out/role

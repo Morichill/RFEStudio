@@ -1,6 +1,7 @@
 """Causality, exact structural shifts and delayed feedback."""
 import math
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -13,6 +14,42 @@ from spectrometer_transition import (DURATIONS,NOISE_SWITCH,SWITCH_THRESHOLDS,Sw
 
 
 class OnlineDrift(unittest.TestCase):
+    def test_step_noise_switch_uses_noise_only_for_steps(self):
+        clock = np.arange(53)*60.
+        values = np.zeros((len(clock),2))
+        values[24:] += [.13,-.09]
+        values[35:] += np.arange(len(clock)-35)[:,None]*[.02,.01]
+        variance = np.broadcast_to(np.eye(2)*1.e-6,(len(clock),2,2))
+        horizons = (1,4)
+        plan = dict(noise_switch=dict(NOISE_SWITCH),step_noise_switch=True,
+                    hybrid_switch=dict(kind='slope',min_ratio=1.4),
+                    switch_policy={'horizons':{str(h):dict(step=dict(min_ratio=1.2),slope=dict(min_ratio=1.))
+                                               for h in horizons}},
+                    horizons={str(h):dict(bands={band:dict(duration=3) for band in ('near','moderate','high')})
+                              for h in horizons})
+
+        def update(tracker,times,*_):
+            event = {30:(24,'step',15.),42:(35,'slope',13.)}.get(len(times))
+            if event is not None:
+                tracker.start,kind,score = event
+                return dict(change_kind=kind,score=score)
+            return None
+
+        with patch.object(TwoStageTracker,'update',update), patch.object(SwitchNoise,'at',return_value=(2.56,1.6)):
+            folds = {fold['n']:fold for fold in replay(clock,values,variance,np.eye(2),horizons,24,
+                     multiscale_threshold=15.,adaptive_threshold=10.,transition_plan=plan)}
+        for n in (30,31,32):
+            fold = folds[n]
+            self.assertEqual(fold['predictions']['hybrid_noise'],fold['predictions']['hybrid_step_noise'])
+            self.assertEqual(fold['transition_durations']['hybrid_step_noise'],{1:3,4:3})
+            self.assertEqual(fold['alarm_switch_thresholds']['hybrid_step_noise'],{1:1.92,4:1.92})
+        fold = folds[42]
+        self.assertEqual(fold['transition_durations']['hybrid_noise'],{1:3,4:3})
+        self.assertEqual(fold['transition_durations']['hybrid_step_noise'],{1:0,4:0})
+        self.assertEqual(fold['alarm_switch_thresholds']['hybrid_step_noise'],{1:1.,4:1.})
+        self.assertEqual(fold['predictions']['hybrid_step_noise'],fold['predictions']['adaptive_windows'])
+        np.testing.assert_allclose(fold['predictions']['hybrid_step_noise']['prediction'],[[.27,-.02],[.33,.01]],atol=1.e-9)
+
     def test_switch_noise_scales_with_noise_and_cancels_irregular_linear_drift(self):
         clock = np.cumsum(np.resize([30.,89.],80))
         pattern = np.resize([-1.,1.],80)

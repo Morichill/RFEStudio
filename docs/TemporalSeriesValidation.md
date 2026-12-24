@@ -495,3 +495,39 @@ RMSE нуля шкалы в см⁻¹ и покрытие 95%-го интерв�
 python tools/check-spectral-ensemble.py --gpu 0 --rolling --policy-horizon 4 --monitor-origin 51 --monitor-standard out/temporal-noise-switch-data/test/test-030.csv --monitor-report out/temporal-noise-switch-check/report.json
 python tools/check-spectral-ensemble.py --gpu 0 --rolling --policy-horizon 4 --monitor-origin 51 --monitor-standard out/temporal-noise-switch-data/test/test-030.csv --monitor-report out/temporal-noise-switch-check/report.json --monitor-fixed-switch
 ```
+
+## Шумовая адаптация только при скачках
+
+Флаг `--step-noise-switch` добавляет к фиксированному автопорогу (`hybrid_auto`) и шумовой адаптации обоих порогов (`hybrid_noise`) третью ветвь `hybrid_step_noise`. При подтверждённом переломе наклона она использует порог 1 для отношения балла тревоги к порогу детектора и сразу применяет новую модель на всех горизонтах. При подтверждённом скачке она использует тот же порог по горизонту, оценку MAD и таблицу плавных длительностей, что `hybrid_noise`. При постоянном плавном переходе, выбранном при подборе порога скачка, правило остаётся плавным. Все три ветви используют общий поток тревог. Интервалы каждой ветви калибруются по мере поступления её целевых наблюдений.
+
+Независимый контроль состоит из 64 новых серий с тем же синтетическим распределением шума и дрейфа, что в предыдущем опыте. Настройка использует другие группы того же прогона. По 128 и 80 серий выделено на длительности и пороги переключения, 96 на порог детектора, 48 на начальные интервалы и ещё 64 на аудит при переменном шуме без смены дрейфа. Сравнение попарное по одним сериям, временам и горизонтам. Подгруппы после скачков и переломов в `metrics.csv` используют тип подтверждённой тревоги. [Hall, Kay и Titterington, разностная оценка дисперсии](https://doi.org/10.1093/biomet/77.3.521) · [Tashman, проверка прогноза по скользящей точке отсечения](https://doi.org/10.1016/S0169-2070(00)00065-0) · [Gneiting и Raftery, оценка прогнозных интервалов](https://doi.org/10.1198/016214506000001437).
+
+```powershell
+python tools/generate-temporal-series.py --noise-switch-shifts --seed 638517 --out out/temporal-step-noise-data
+python tools/check-temporal-series.py out/temporal-step-noise-data/test --rolling --online --step-noise-switch --switch-tune out/temporal-step-noise-data/switch_tune --transition-tune out/temporal-step-noise-data/transition_tune --calibrate out/temporal-step-noise-data/calibration --alarm-calibrate out/temporal-step-noise-data/threshold --stable-audit out/temporal-step-noise-data/stable_audit --truth out/temporal-step-noise-data/truth.csv --pivot 8000 --kind synthetic --out out/temporal-step-noise-check
+```
+
+Автопорог на новых группах настройки составил 1,00 для обоих типов тревоги и всех горизонтов. На горизонте 4 фиксированная схема сразу переключилась при всех 64 тревогах с доступной целью. Полная адаптация выбрала плавный переход при 5 из 32 тревог типа «скачок» и при 14 из 32 тревог типа «перелом». Адаптация только при скачках сохранила эти 5 плавных переходов и сразу переключилась при всех 32 переломах.
+
+RMSE нуля шкалы в см⁻¹ и покрытие 95%-го интервала в первых 12 точках прогноза после тревоги.
+
+| Горизонт, повторы | Фиксированный автопорог | Адаптация обоих порогов | Адаптация только при скачках |
+|---:|---:|---:|---:|
+| 1 | 0,02187 · 753/765 | 0,02855 · 754/765 | 0,02213 · 754/765 |
+| 4 | 0,04662 · 755/760 | 0,05979 · 755/760 | 0,04730 · 755/760 |
+| 8 | 0,07520 · 752/755 | 0,09576 · 750/755 | 0,07565 · 752/755 |
+| 16 | 0,13071 · 724/735 | 0,16530 · 725/735 | 0,13096 · 725/735 |
+
+После тревог на горизонте 16 RMSE наклона составил соответственно 69,17, 86,07 и 69,02 ppm, покрытие — 735/735, 731/735 и 735/735. По всему контролю на этом горизонте RMSE нуля составил 0,22914, 0,23531 и 0,22918 см⁻¹, покрытие — 1591/2624, 1592/2624 и 1592/2624. Для посттревожного RMSE нуля разница новой схемы с полной адаптацией составила −0,03434 см⁻¹, с фиксированным автопорогом +0,00025 см⁻¹. Парный бутстрэп по целым сериям (10 000 выборок, начальное число 763021) дал 95%-е интервалы для этих разниц от −0,05428 до −0,01597 см⁻¹ и от −0,00019 до +0,00077 см⁻¹ соответственно. Это результат синтетического опыта. Соседние прогнозы одной серии зависимы.
+
+Порог и прогноз дрейфа рассчитываются на CPU. Для проверки спектрального ансамбля используются остаточные ковариации прогнозов с горизонтом 4. В серии 029 после скачка доля новой модели равна 0,259 при адаптации только для скачков и 1 у фиксированной схемы. В серии 001 после перелома эта доля равна 1 у новой схемы и 0,259 при адаптации обоих порогов. Все четыре расчёта на AMD gfx90c через OpenCL FP64 прошли сравнение спектров, ковариаций и интервалов с CPU в пределах численного допуска.
+
+```powershell
+$common = @('--gpu','0','--rolling','--policy-horizon','4','--monitor-report','out/temporal-step-noise-check/report.json')
+$step = @('--monitor-origin','54','--monitor-standard','out/temporal-step-noise-data/test/test-029.csv')
+$slope = @('--monitor-origin','55','--monitor-standard','out/temporal-step-noise-data/test/test-001.csv')
+python tools/check-spectral-ensemble.py @common @step
+python tools/check-spectral-ensemble.py @common @step --monitor-fixed-switch
+python tools/check-spectral-ensemble.py @common @slope
+python tools/check-spectral-ensemble.py @common @slope --monitor-noise-switch
+```
