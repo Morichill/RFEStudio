@@ -55,15 +55,21 @@ def compare(adapter,standard=False,repeatability=False,temporal=False,rolling=Fa
                 if rolling:
                     horizon,train_n,pivot,name,routes = decision or (16,32,c['pivot_cm'],'quadratic_time',None)
                     if monitor is not None:
-                        path,origin,horizon = monitor
+                        path,origin,horizon,report = monitor
+                        warmup,threshold,name = 24,None,'multiple'
+                        if report is not None:
+                            warmup,pivot = report['min_train_n'],report['pivot_cm']
+                            threshold = report['alarm_calibration']['threshold']
+                            name = 'multiple_tuned'
                         windows = analyze(dict(lines=reference_rows(path),pivot=pivot),
-                                          windows=((horizon,),24),monitor=True)['calibration']['decomposition']['windows']
+                                          windows=((horizon,),warmup),monitor=True,
+                                          alarm_threshold=threshold)['calibration']['decomposition']['windows']
                         fold = next((f for f in windows if f['n']==origin),None)
-                        if fold is None or 'multiple' not in fold['predictions']:
+                        if fold is None or name not in fold['predictions']:
                             raise ValueError('Недоступная точка онлайн-прогноза.')
-                        model = fold['predictions']['multiple']
-                        print('Online temporal origin:',origin,'active after repeats',fold['starts']['multiple'],
-                              'horizon',horizon,'tau_s',model['tau_s'])
+                        model = fold['predictions'][name]
+                        print('Online temporal origin:',origin,'active after repeats',fold['starts'][name],
+                              'horizon',horizon,'threshold',threshold,'tau_s',model['tau_s'])
                     else:
                         windows = analyze(dict(lines=reference_rows(policy_standard or examples/lines),pivot=pivot),
                                           windows=((horizon,),train_n,routes is not None))['calibration']['decomposition']['windows']
@@ -133,6 +139,7 @@ if __name__=='__main__':
     parser.add_argument('--policy-standard',type=Path,help='dated CSV to refit a policy decision for the GPU check')
     parser.add_argument('--monitor-standard',type=Path,help='dated CSV to replay a multiple-change stream')
     parser.add_argument('--monitor-origin',type=int,default=80)
+    parser.add_argument('--monitor-report',type=Path,help='read the tuned detector threshold from an online report')
     args = parser.parse_args()
     if args.rolling and (args.standard or args.repeatability or args.temporal):
         parser.error('--rolling selects its own calibration mode.')
@@ -152,5 +159,15 @@ if __name__=='__main__':
             decision = horizon,report['min_train_n'],report['series'][0]['pivot_cm'],name,routes
         except (OSError,ValueError,TypeError,KeyError,IndexError) as exc:
             parser.error(f'Не удалось прочитать правило выбора для горизонта {args.policy_horizon}: {exc}')
-    monitor = (args.monitor_standard,args.monitor_origin,args.policy_horizon) if args.monitor_standard else None
+    monitor_report = None
+    if args.monitor_report:
+        if not args.monitor_standard:
+            parser.error('--monitor-report requires --monitor-standard.')
+        try:
+            monitor_report = json.loads(args.monitor_report.read_text(encoding='utf-8'))
+            float(monitor_report['alarm_calibration']['threshold'])
+        except (OSError,ValueError,TypeError,KeyError) as exc:
+            parser.error(f'Не удалось прочитать порог онлайн-детектора: {exc}')
+    monitor = ((args.monitor_standard,args.monitor_origin,args.policy_horizon,monitor_report)
+               if args.monitor_standard else None)
     compare(args.gpu,args.standard,args.repeatability,args.temporal,args.rolling,decision,args.policy_standard,monitor)

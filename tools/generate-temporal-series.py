@@ -47,16 +47,20 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--regime-shifts',action='store_true')
     modes.add_argument('--multiple-shifts',action='store_true')
+    modes.add_argument('--alarm-calibration',action='store_true',help='include independent stable threshold series')
     args = parser.parse_args()
+    multiple_shifts = args.multiple_shifts or args.alarm_calibration
     sizes = dict(selection=64,calibration=119,test=192) if args.regime_shifts else dict(selection=48,calibration=79,test=192)
-    if args.multiple_shifts:
+    if multiple_shifts:
         sizes = dict(calibration=48,test=48)
+    if args.alarm_calibration:
+        sizes['threshold'] = 96
     args.out.mkdir(parents=True,exist_ok=True)
     scheduler = Scheduler(args.out)
     _,ticket = scheduler.check(dict(kind='spectral-standard',ram=8*2**20,disk=sum(sizes.values())*64*1024,
                                     vram=0,limits=[]),hold=True)
     try:
-        seed_key = 794381 if args.multiple_shifts else 620719 if args.regime_shifts else 246037
+        seed_key = 528491 if args.alarm_calibration else 794381 if multiple_shifts else 620719 if args.regime_shifts else 246037
         seeds = np.random.SeedSequence(seed_key).spawn(len(sizes))
         manifest = []
         for (role,count),seed in zip(sizes.items(),seeds):
@@ -71,17 +75,19 @@ def main():
                     rng = np.random.default_rng(child)
                     change = int(rng.integers(14,26)) if args.regime_shifts and rng.random()<.5 else None
                     changes = None
-                    if args.multiple_shifts:
-                        changes = [int(rng.integers(start,start+7)) for start in (27,48,69)] if rng.random()<.75 else []
+                    if multiple_shifts:
+                        changes = []
+                        if role!='threshold' and rng.random()<.75:
+                            changes = [int(rng.integers(start,start+7)) for start in (27,48,69)]
                     writer.writerows(generate(rng,change,multiple=changes))
                     if args.regime_shifts:
                         manifest.append((role,Path(stream.name).name,change))
-                    if args.multiple_shifts:
+                    if multiple_shifts:
                         manifest.append((role,Path(stream.name).name,' '.join(map(str,changes))))
-        if args.regime_shifts or args.multiple_shifts:
+        if args.regime_shifts or multiple_shifts:
             with (args.out/'truth.csv').open('x',encoding='utf-8',newline='') as stream:
                 writer = csv.writer(stream)
-                writer.writerow(('role','file','changes_after_n' if args.multiple_shifts else 'change_after_n'))
+                writer.writerow(('role','file','changes_after_n' if multiple_shifts else 'change_after_n'))
                 writer.writerows(manifest)
     finally:
         scheduler.release(ticket)

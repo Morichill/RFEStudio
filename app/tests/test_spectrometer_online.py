@@ -4,10 +4,26 @@ import unittest
 
 import numpy as np
 
-from spectrometer_online import ChangeTracker,OnlineScale,intervals,match_events,replay
+from spectrometer_online import ChangeTracker,OnlineScale,intervals,match_events,null_peak,replay,threshold_quantile
 
 
 class OnlineDrift(unittest.TestCase):
+    def test_alarm_quantile_and_replay_boundary(self):
+        self.assertEqual(threshold_quantile(list(range(9,18)),10),(17,9))
+        with self.assertRaises(ValueError):
+            threshold_quantile([12.]*8,10)
+        clock = np.arange(60)*60.
+        values = np.zeros((len(clock),2))
+        values[27:] += [.13,-.09]
+        variance = np.eye(2)[None,:,:]*np.full((len(clock),1,1),1.e-6)
+        peak = null_peak(clock,values,variance,24)
+        self.assertGreater(peak,8.)
+        for threshold,expect_alarm in ((peak,False),(np.nextafter(peak,-np.inf),True)):
+            tracker = ChangeTracker(True,threshold)
+            alarm = any(tracker.update(clock[:n],values[:n],variance[:n]) is not None
+                        for n in range(24,len(clock)+1))
+            self.assertEqual(alarm,expect_alarm)
+
     def test_exact_changes_are_emitted_once(self):
         clock = np.arange(93)*60.
         values = np.zeros((len(clock),2))

@@ -3,33 +3,72 @@ import math
 
 import numpy as np
 
-from spectrometer_temporal import detect_change,model
+from spectrometer_temporal import CHANGE_SCORE,detect_change,model
 from spectrometer_policy import QUANTITIES
 
 DETECTOR_WINDOW = 48
 MODEL = (1,True)
 
 
+def scan(clock,values,noise,begin):
+    cut,score = detect_change(clock[begin:],values[begin:],noise[begin:],threshold=-np.inf)
+    return (cut+begin,score) if cut is not None else (None,None)
+
+
+def confirmed_score(previous,current):
+    cut,score = current
+    return min(previous[1],score) if cut is not None and cut==previous[0] else -np.inf
+
+
+def prefix_noise(covariances,centre_variance,n):
+    noise = covariances[:n]
+    return noise if centre_variance is None else noise*centre_variance[:n].mean()
+
+
+def null_peak(clock,values,covariances,min_train,centre_variance=None):
+    """Maximum score that could cause a first alarm in this stable series."""
+    peak = CHANGE_SCORE
+    previous = None,None
+    for n in range(min_train,len(clock)+1):
+        noise = prefix_noise(covariances,centre_variance,n)
+        current = scan(clock[:n],values[:n],noise,max(0,n-DETECTOR_WINDOW))
+        peak = max(peak,confirmed_score(previous,current))
+        previous = current
+    return float(peak)
+
+
+def threshold_quantile(peaks,false_alarm_percent):
+    if not 1<=false_alarm_percent<100 or not all(math.isfinite(x) for x in peaks):
+        raise ValueError('Нужны конечные оценки и допустимый процент ложных тревог.')
+    rank = ((100-false_alarm_percent)*(len(peaks)+1)+99)//100
+    if rank>len(peaks):
+        raise ValueError('Недостаточно стабильных серий для выбранного процента ложных тревог.')
+    return max(CHANGE_SCORE,sorted(peaks)[rank-1]),rank
+
+
 class ChangeTracker:
-    def __init__(self,multiple):
+    def __init__(self,multiple,threshold=CHANGE_SCORE):
         self.multiple = multiple
         self.start = 0
-        self.pending = None
+        self.pending = None,None
+        self.threshold = threshold
 
-    def update(self,clock,values,covariances):
+    def update(self,clock,values,covariances,scans=None):
         n = len(clock)
         if self.start and not self.multiple:
             return None
         begin = max(self.start,n-DETECTOR_WINDOW) if self.multiple else 0
-        cut,score = detect_change(clock[begin:],values[begin:],covariances[begin:])
-        if cut is not None:
-            cut += begin
+        if scans is None:
+            scans = {}
+        if begin not in scans:
+            scans[begin] = scan(clock,values,covariances,begin)
+        cut,score = current = scans[begin]
         # A candidate moving with the right edge has not localized the change.
-        confirmed = cut is not None and (not self.multiple or cut==self.pending)
-        self.pending = cut
-        if not confirmed:
+        strength = confirmed_score(self.pending,current) if self.multiple else score
+        self.pending = current
+        if strength is None or strength<=self.threshold:
             return None
-        self.start,self.pending = cut,None
+        self.start,self.pending = cut,(None,None)
         return dict(change_after_n=cut,alarm_at_n=n,change_time_s=float(clock[cut]),
                     alarm_time_s=float(clock[-1]),score=score)
 
@@ -56,19 +95,21 @@ class OnlineScale:
         return bounds
 
 
-def replay(clock,values,covariances,transform,horizons,min_train,centre_variance=None):
+def replay(clock,values,covariances,transform,horizons,min_train,centre_variance=None,*,alarm_threshold=None):
     """Advance both trackers one observed repeat at a time."""
     if min_train<20 or min_train+max(horizons)>len(clock):
         raise ValueError('Онлайн-проверке нужны минимум 20 начальных повторов и доступные цели.')
     trackers = {name:ChangeTracker(name=='multiple') for name in ('single','multiple')}
+    if alarm_threshold is not None:
+        trackers['multiple_tuned'] = ChangeTracker(True,alarm_threshold)
     for n in range(min_train,len(clock)+1):
         steps = [h for h in horizons if n+h<=len(clock)]
         targets = np.asarray([n-1+h for h in steps],dtype=int)
         # Detection uses only the newly available prefix.
-        noise = covariances[:n] if centre_variance is None else covariances[:n]*centre_variance[:n].mean()
-        predictions,events,starts,cache = {},{},{},{}
+        noise = prefix_noise(covariances,centre_variance,n)
+        predictions,events,starts,cache,scans = {},{},{},{},{}
         for name,tracker in trackers.items():
-            event = tracker.update(clock[:n],values[:n],noise)
+            event = tracker.update(clock[:n],values[:n],noise,scans)
             if event is not None:
                 events[name] = event
             start = tracker.start
@@ -94,11 +135,12 @@ def replay(clock,values,covariances,transform,horizons,min_train,centre_variance
 
 
 def intervals(repeats,folds,initial):
-    states = {(step,q):OnlineScale(scale) for (step,q),scale in initial.items()}
+    states = {(name,step,q):OnlineScale(scale) for name in ('multiple','multiple_tuned')
+              for (step,q),scale in initial.items()}
     for fold in folds:
         n = fold['n']
         origin = repeats[n-1]
-        for (_,q),state in states.items():
+        for (_,_,q),state in states.items():
             state.observe(n,origin[q])
         rows = []
         for name,fit in fold['predictions'].items():
@@ -110,15 +152,16 @@ def intervals(repeats,folds,initial):
                     width = radius*initial[step,q]
                     frozen = centre-width,centre+width
                     versions = {f'{name}_frozen':frozen}
-                    live = states[step,q]
-                    if name=='multiple':
-                        versions['multiple_online'] = live.issue(n+step,centre,radius)
+                    live = states.get((name,step,q))
+                    online = f'{name}_online'
+                    if live is not None:
+                        versions[online] = live.issue(n+step,centre,radius)
                     for version,(low,high) in versions.items():
                         rows.append(dict(model=version,quantity=q,horizon_repeats=step,origin_n=n,target_n=n+step,
                                          active_after_n=fold['starts'][name],origin_repeat=origin['repeat'],
                                          repeat=target['repeat'],horizon_s=target['time_s']-origin['time_s'],
                                          observed=target[q],prediction=centre,lower_95=low,upper_95=high,
-                                         inside_95=low<=target[q]<=high,feedback_n=live.resolved if version=='multiple_online' else 0))
+                                         inside_95=low<=target[q]<=high,feedback_n=live.resolved if version==online else 0))
         yield rows,fold['events']
 
 

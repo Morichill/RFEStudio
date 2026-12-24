@@ -11,7 +11,7 @@ import numpy as np
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'app'))
 from capacity import Scheduler,estimate
-from spectrometer_online import intervals,match_events
+from spectrometer_online import intervals,match_events,threshold_quantile
 import spectrometer_policy as policy
 from spectral_standard import analyze
 
@@ -166,7 +166,30 @@ def collect(cohorts,scheduler,pivot,windows):
     return results,metrics,records
 
 
-def online_report(cohorts,scheduler,pivot,windows,truth_path):
+def calibrate_alarm(paths,scheduler,pivot,windows,seen,percent):
+    examples = []
+    for path in paths:
+        rows,raw = load(path)
+        digest = hashlib.sha256(raw).hexdigest()
+        if digest in seen:
+            raise ValueError(f'{path.name} — повтор серии для настройки порога.')
+        seen.add(digest)
+        options = dict(lines=rows,pivot=pivot)
+        _,ticket = scheduler.check(estimate('spectral-standard',options,len(raw)),True)
+        try:
+            fitted = analyze(options,windows=windows,monitor='null')['calibration']['decomposition']
+        finally:
+            scheduler.release(ticket)
+        examples.append(dict(file=path.name,source_sha256=digest,**fitted))
+    lengths = {row['repeats'] for row in examples}
+    if len(lengths)!=1 or next(iter(lengths))<windows[1]+max(windows[0]):
+        raise ValueError('Стабильные серии должны иметь одинаковое число повторов и доступные цели.')
+    threshold,rank = threshold_quantile([row['peak'] for row in examples],percent)
+    return dict(threshold=threshold,rank=rank,target_percent=percent,repeats=lengths.pop(),
+                calibration_with_alarm=sum(row['peak']>threshold for row in examples),series=examples)
+
+
+def online_report(cohorts,scheduler,pivot,windows,truth_path,percent):
     seen = set()
     initial_rows = []
     calibration_series = []
@@ -179,6 +202,11 @@ def online_report(cohorts,scheduler,pivot,windows,truth_path):
         calibration_series.append(dict(file=path.name,source_sha256=digest))
         initial_rows.extend(row for row in calibrated['forecasts'] if row['model']=='linear_time')
     initial = {(h,q):policy.conformal_scale(rows) for (h,_,q),rows in policy.groups(initial_rows).items()}
+    tuning = None
+    names = ('single','multiple')
+    if 'threshold' in cohorts:
+        tuning = calibrate_alarm(cohorts['threshold'],scheduler,pivot,windows,seen,percent)
+        names += ('multiple_tuned',)
     truth = None
     if truth_path is not None:
         with truth_path.open(encoding='utf-8-sig',newline='') as stream:
@@ -202,9 +230,12 @@ def online_report(cohorts,scheduler,pivot,windows,truth_path):
         _,ticket = scheduler.check(estimate('spectral-standard',options,len(raw)),True)
         key = dict(series=index,file=path.name)
         try:
-            fitted = analyze(options,windows=windows,monitor=True)['calibration']['decomposition']
+            threshold = None if tuning is None else tuning['threshold']
+            fitted = analyze(options,windows=windows,monitor=True,alarm_threshold=threshold)['calibration']['decomposition']
             repeats = fitted['repeats']
-            events = {'single':[],'multiple':[]}
+            if tuning is not None and len(repeats)!=tuning['repeats']:
+                raise ValueError(f'{path.name} — длина контрольной серии отличается от настройки порога.')
+            events = {name:[] for name in names}
             for rows,new_alarms in intervals(repeats,fitted['windows'],initial):
                 records.extend(dict(key,**row) for row in rows)
                 for name,event in new_alarms.items():
@@ -223,7 +254,7 @@ def online_report(cohorts,scheduler,pivot,windows,truth_path):
             scheduler.release(ticket)
     stats = [summarize(group,step) for (step,_,_),group in policy.groups(records).items()]
     detection = {}
-    for name in ('single','multiple'):
+    for name in names:
         selected = [a for a in alarms if a['detector']==name]
         detection[name] = dict(alarms=len(selected))
         if truth is not None:
@@ -241,8 +272,17 @@ def online_report(cohorts,scheduler,pivot,windows,truth_path):
                                    first_median_delay_s=float(np.median([a['delay_s'] for a in first_matches])) if first_matches else None,
                                    median_delay_repeats=float(np.median([a['delay_repeats'] for a in matches])) if matches else None,
                                    median_delay_s=float(np.median([a['delay_s'] for a in matches])) if matches else None)
+    if tuning is not None and truth is not None:
+        matched = {name:{(a['series'],a['truth_after_n']):a for a in alarms
+                         if a['detector']==name and a['truth_after_n'] is not None}
+                   for name in ('multiple','multiple_tuned')}
+        fixed,tuned = matched['multiple'],matched['multiple_tuned']
+        shared = fixed.keys() & tuned.keys()
+        tuning['paired_detection'] = dict(shared_matches=len(shared),
+            median_extra_delay_s=float(np.median([tuned[key]['delay_s']-fixed[key]['delay_s'] for key in shared]))
+            if shared else None)
     scales = {str(h):{q:initial[h,q] for q in policy.QUANTITIES} for h in windows[0]}
-    return series,stats,records,alarms,detection,scales,calibration_series
+    return series,stats,records,alarms,detection,scales,calibration_series,tuning
 
 
 def main():
@@ -259,6 +299,8 @@ def main():
     parser.add_argument('--adaptive',action='store_true',help='detect a change and calibrate by the detected regime')
     parser.add_argument('--online',action='store_true',help='replay multiple changes and delayed interval feedback')
     parser.add_argument('--truth',type=Path,help='synthetic multiple-change manifest for detection scoring')
+    parser.add_argument('--alarm-calibrate',type=Path,nargs='+',help='independent stable series for automatic alarm thresholds')
+    parser.add_argument('--false-alarm-percent',type=int,default=10,help='target probability per stable series (default 10)')
     args = parser.parse_args()
     if not args.rolling and (args.horizons is not None or args.min_train is not None):
         parser.error('--horizons and --min-train require --rolling.')
@@ -267,6 +309,8 @@ def main():
         parser.error('--online requires --rolling, --calibrate and --pivot.')
     if args.truth is not None and (not args.online or args.kind!='synthetic'):
         parser.error('--truth requires --online and --kind synthetic.')
+    if args.alarm_calibrate and (not args.online or not 1<=args.false_alarm_percent<100):
+        parser.error('--alarm-calibrate requires --online and a false alarm target of 1–99 percent.')
     if automatic and not (args.rolling and args.select and args.calibrate and args.pivot is not None):
         parser.error('Для автоматического режима нужны --rolling, --select, --calibrate и общий --pivot.')
     if args.adaptive and not automatic:
@@ -286,6 +330,8 @@ def main():
             cohorts = dict(selection=source_paths(args.select),calibration=source_paths(args.calibrate),**cohorts)
         if args.online:
             cohorts['calibration'] = source_paths(args.calibrate)
+        if args.alarm_calibrate:
+            cohorts['threshold'] = source_paths(args.alarm_calibrate)
     except ValueError as exc:
         parser.error(str(exc))
     sources = [file for files in cohorts.values() for file in files]
@@ -306,20 +352,24 @@ def main():
     # Bound accumulated report records as well as each fit's workspace.
     fields = len(windows[0]) if windows is not None else 1
     records_per_horizon = 24 if args.adaptive else 12
-    rows = len(sources)*(records_per_horizon if automatic else 128*8)*fields
+    rows = (len(cohorts['test'])*128*(10 if args.alarm_calibrate else 6)*fields if args.online
+            else len(sources)*(records_per_horizon if automatic else 128*8)*fields)
     try:
-        _,batch_ticket = scheduler.check(dict(kind='spectral-standard',ram=rows*4096,disk=rows*1024,
+        _,batch_ticket = scheduler.check(dict(kind='spectral-standard',ram=rows*(2048 if args.online else 4096),
+                                             disk=rows*1024,
                                              vram=0,limits=[]),True)
     except ValueError as exc:
         parser.error(str(exc))
     try:
         if args.online:
-            series,metrics,forecasts,alarms,detection,initial,calibration_series = online_report(
-                cohorts,scheduler,args.pivot,windows,args.truth)
+            series,metrics,forecasts,alarms,detection,initial,calibration_series,tuning = online_report(
+                cohorts,scheduler,args.pivot,windows,args.truth,args.false_alarm_percent)
             metadata = dict(data_kind=args.kind,validation='online_replay',nominal_coverage=.95,
                             min_train_n=windows[1],horizons_repeats=windows[0],pivot_cm=args.pivot,
                             calibration_n=len(calibration_series),calibration_series=calibration_series,
                             series=series,detection=detection,initial_scale=initial)
+            if tuning is not None:
+                metadata['alarm_calibration'] = tuning
             targets[0].write_text(json.dumps(metadata,ensure_ascii=False,indent=2,allow_nan=False)+'\n',encoding='utf-8')
             write_csv(targets[1],metrics)
             write_csv(targets[2],forecasts)

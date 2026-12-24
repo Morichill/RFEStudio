@@ -99,7 +99,7 @@ def analyze(clock,y,covariances,transform):
     return forecast(clock,y,covariances,transform,split_count(len(clock)))
 
 
-def detect_change(clock,y,covariances):
+def detect_change(clock,y,covariances,threshold=CHANGE_SCORE):
     """Scan for a step and slope change over a shared smooth trend."""
     n = len(clock)
     if n<2*MIN_REGIME:
@@ -124,7 +124,7 @@ def detect_change(clock,y,covariances):
         score = n*np.log((null_error+floor)/(error+floor)).sum()-penalty
         if score>best_score:
             best_cut,best_score = cut,float(score)
-    return (best_cut if best_score>CHANGE_SCORE else None), (best_score if best_cut is not None else None)
+    return (best_cut if best_score>threshold else None), (best_score if best_cut is not None else None)
 
 
 def rolling(clock,y,covariances,transform,horizons,min_train,centre_variance=None,*,adaptive=False):
