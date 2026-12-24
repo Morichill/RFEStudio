@@ -10,6 +10,7 @@ import numpy as np
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'app'))
 from octree import Octree
+from spectrometer_transition import noise_strength_at
 from tests.test_spectral_ensemble import ensemble,fixture
 
 
@@ -113,6 +114,10 @@ def compare(adapter,standard=False,repeatability=False,temporal=False,rolling=Fa
                             if 'local_noise_ratio' in fold:
                                 cutoff = fold['alarm_switch_thresholds'].get(name,{}).get(horizon)
                                 print('Local noise ratio:',fold['local_noise_ratio'],'switch threshold at alarm:',cutoff)
+                            if name=='hybrid_step_tuned' and fold.get('alarm_noise_band') and fold['alarm_kind']=='step':
+                                strength = noise_strength_at(transition_plan['noise_strength_policy'],horizon,
+                                                             fold['alarm_noise_ratio'])
+                                print('Noise band at alarm:',fold['alarm_noise_band'],'strength:',strength)
                         elif adaptive_threshold is not None:
                             print('New-model weight:',fold['transition_weight'])
                     else:

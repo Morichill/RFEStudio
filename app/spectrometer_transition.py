@@ -15,6 +15,9 @@ MIN_SERIES = 6
 SWITCH_THRESHOLDS = (None,2.,1.7,1.4,1.15,1.)
 NOISE_SWITCH = dict(window_repeats=16,lag_repeats=2,min_multiplier=.75,max_multiplier=1.6)
 NOISE_STRENGTHS = (0.,.25,.5,.75,1.,1.5,2.)
+NOISE_BANDS = ('low','nominal','high')
+NOISE_EDGES = (.9,1.3)
+MIN_NOISE_BAND_SERIES = 12
 
 
 def local_noise_scale(clock,values):
@@ -46,6 +49,10 @@ class SwitchNoise:
 
 def confidence_band(ratio):
     return CONFIDENCE_BANDS[sum(ratio>=edge for edge in CONFIDENCE_EDGES)]
+
+
+def noise_band(ratio,edges=NOISE_EDGES):
+    return NOISE_BANDS[sum(ratio>=edge for edge in edges)]
 
 
 def duration_model(duration):
@@ -106,7 +113,7 @@ def step_noise_threshold(policy,horizon,kind,multiplier,strength):
     return tuned_switch_threshold(policy,horizon,kind,effective)
 
 
-def fit_switch_policy(rows,horizons,*,noise_strength=False):
+def fit_switch_policy(rows,horizons,*,noise_strength=False,min_series=MIN_SERIES):
     """Score paired first-alarm forecasts for each candidate and horizon."""
     grid = NOISE_STRENGTHS if noise_strength else SWITCH_THRESHOLDS
     candidate_name = strength_candidate if noise_strength else switch_candidate
@@ -150,13 +157,36 @@ def fit_switch_policy(rows,horizons,*,noise_strength=False):
                 means = [math.fsum(values)/len(values) for values in losses[i].values()]
                 candidates.append({parameter:value,'score':math.fsum(means)/len(means) if means else None,
                                    'immediate_series':len(immediate[i])})
-            best = min(candidates,key=lambda x:(x['score'],x[parameter]!=baseline)) if count>=MIN_SERIES else None
+            best = min(candidates,key=lambda x:(x['score'],x[parameter]!=baseline)) if count>=min_series else None
             fallback = 'current_strength' if noise_strength else 'fixed_hybrid'
             entries[kind] = {parameter:best[parameter] if best is not None else baseline,'series_n':count,
                              'source':'tuned' if best is not None else fallback,'candidates':candidates}
         horizons_policy[str(h)] = entries
-    return dict(candidates=list(grid),min_series=MIN_SERIES,
+    return dict(candidates=list(grid),min_series=min_series,
                 post_alarm_repeats=POST_ALARM_REPEATS,horizons=horizons_policy)
+
+
+def fit_banded_noise_strength(rows,horizons):
+    pooled = fit_switch_policy(rows,horizons,noise_strength=True)
+    samples = defaultdict(list)
+    for row in rows:
+        samples[noise_band(row['alarm_noise_ratio'])].append(row)
+    for band in NOISE_BANDS:
+        fitted = fit_switch_policy(samples[band],horizons,noise_strength=True,min_series=MIN_NOISE_BAND_SERIES)
+        for horizon,entry in pooled['horizons'].items():
+            result = fitted['horizons'][horizon]['step']
+            if result['source']!='tuned':
+                result.update(strength=entry['step']['strength'],source='pooled')
+            entry['step'].setdefault('noise_bands',{})[band] = result
+    pooled.update(noise_edges=list(NOISE_EDGES),min_noise_band_series=MIN_NOISE_BAND_SERIES)
+    return pooled
+
+
+def noise_strength_at(policy,horizon,noise_ratio):
+    entry = policy['horizons'][str(horizon)]['step']
+    if 'noise_bands' in entry:
+        return entry['noise_bands'][noise_band(noise_ratio,policy['noise_edges'])]['strength']
+    return entry['strength']
 
 
 def fit_transition_policy(rows,horizons,*,by_kind=False):

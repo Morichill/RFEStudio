@@ -25,6 +25,8 @@ def generate(rng,change=None,*,multiple=None,weak=False,typed=None,count=None,no
         directions = rng.choice([-1,1],2)
         if typed=='step':
             drift[cut:] += directions*rng.uniform(.09,.22,2)
+        elif typed=='weak_step':
+            drift[cut:] += directions*rng.uniform(.035,.080,2)
         elif typed=='slope':
             drift[cut:] += directions*(clock[cut:,None]-clock[cut])*rng.uniform(1.8,3.4,2)
         elif weak:
@@ -70,11 +72,12 @@ def main():
     modes.add_argument('--switch-threshold-shifts',action='store_true',help='generate independent immediate-switch tuning data')
     modes.add_argument('--noise-switch-shifts',action='store_true',help='stress switching on independent noise regimes')
     parser.add_argument('--noise-strength-cohort',action='store_true',help='add noisy step series for tuning correction strength')
+    parser.add_argument('--weak-step-noise',action='store_true',help='expand the tuning and control cohorts of weak steps')
     args = parser.parse_args()
     if args.seed is not None and args.seed<0:
         parser.error('--seed must be nonnegative.')
-    if args.noise_strength_cohort and not args.noise_switch_shifts:
-        parser.error('--noise-strength-cohort requires --noise-switch-shifts.')
+    if (args.noise_strength_cohort or args.weak_step_noise) and not args.noise_switch_shifts:
+        parser.error('Noise-strength cohorts require --noise-switch-shifts.')
     typed_shifts = (args.typed_transition_shifts or args.hybrid_transition_shifts or
                     args.switch_threshold_shifts or args.noise_switch_shifts)
     stable_audit = args.multiscale_shifts or args.adaptive_window_shifts or args.transition_shifts or typed_shifts
@@ -95,6 +98,8 @@ def main():
         sizes['switch_tune'] = 80
     if args.noise_strength_cohort:
         sizes['noise_strength_tune'] = 96
+    if args.weak_step_noise:
+        sizes.update(noise_strength_tune=288,test=192,stable_audit=96)
     args.out.mkdir(parents=True,exist_ok=True)
     scheduler = Scheduler(args.out)
     _,ticket = scheduler.check(dict(kind='spectral-standard',ram=8*2**20,disk=sum(sizes.values())*64*1024,
@@ -129,8 +134,11 @@ def main():
                             typed = 'step' if index%2 else 'slope'
                             changes = [int(rng.integers(27,35))]
                         if args.noise_switch_shifts and role in ('test','stable_audit','noise_strength_tune'):
-                            # Cross noise direction with change type and restore baseline later.
-                            factor = rng.uniform(2.2,3.8) if (index-1)%4<2 else rng.uniform(.25,.55)
+                            if args.weak_step_noise:
+                                regime = ((.35,.65),(.85,1.2),(1.65,2.9))[(index-1)%3]
+                                factor = rng.uniform(*regime)
+                            else:
+                                factor = rng.uniform(2.2,3.8) if (index-1)%4<2 else rng.uniform(.25,.55)
                             noise_shifts = [(int(rng.integers(24,28)),factor),(int(rng.integers(56,62)),1.)]
                             if role=='noise_strength_tune':
                                 typed = 'step'
@@ -141,14 +149,16 @@ def main():
                         if role not in ('threshold','stable_audit') and (
                                 stable_audit and role in ('test','transition_tune') or rng.random()<.75):
                             changes = [int(rng.integers(start,start+7)) for start in (27,48,69)]
-                    writer.writerows(generate(rng,change,multiple=changes,weak=weak_shifts,typed=typed,
+                    weak_step = args.weak_step_noise and role in ('test','noise_strength_tune')
+                    writer.writerows(generate(rng,change,multiple=changes,weak=weak_shifts,
+                                              typed='weak_step' if weak_step else typed,
                                               count=80 if typed_shifts else None,noise_shifts=noise_shifts))
                     if args.regime_shifts:
                         manifest.append((role,Path(stream.name).name,change))
                     if multiple_shifts:
                         row = role,Path(stream.name).name,' '.join(map(str,changes))
                         if typed_shifts:
-                            row = (*row,typed or '')
+                            row = (*row,'step' if weak_step else typed or '')
                         if args.noise_switch_shifts:
                             row = (*row,' '.join(str(cut) for cut,_ in noise_shifts),
                                    ' '.join(f'{factor:.9g}' for _,factor in noise_shifts))

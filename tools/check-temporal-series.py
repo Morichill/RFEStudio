@@ -14,8 +14,9 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'app'))
 from capacity import Scheduler,estimate
 from spectrometer_online import TRANSITION_REPEATS,intervals,match_events,threshold_quantile
 from spectrometer_weak_change import MULTISCALE_WINDOWS
-from spectrometer_transition import (ALARM_KINDS,CONFIDENCE_EDGES,DURATIONS,NOISE_STRENGTHS,NOISE_SWITCH,POST_ALARM_REPEATS,
-                                     SWITCH_THRESHOLDS,confidence_band,fit_switch_policy,fit_transition_policy)
+from spectrometer_transition import (ALARM_KINDS,CONFIDENCE_EDGES,DURATIONS,NOISE_BANDS,NOISE_STRENGTHS,NOISE_SWITCH,
+                                     POST_ALARM_REPEATS,SWITCH_THRESHOLDS,confidence_band,fit_banded_noise_strength,
+                                     fit_switch_policy,fit_transition_policy)
 import spectrometer_policy as policy
 from spectral_standard import analyze
 
@@ -229,7 +230,7 @@ def transition_samples(paths,scheduler,pivot,windows,tuning,initial,seen,plan='c
         candidate_prefix = 'strength_candidate_' if plan.get('noise_strength_grid') else 'switch_candidate_'
         fields += ('alarm_index',)
     if candidate_prefix=='strength_candidate_':
-        fields += ('chosen_duration',)
+        fields += ('chosen_duration','alarm_noise_ratio')
     for index,path in enumerate(paths,1):
         rows,raw = load(path)
         digest = hashlib.sha256(raw).hexdigest()
@@ -260,7 +261,7 @@ def transition_samples(paths,scheduler,pivot,windows,tuning,initial,seen,plan='c
 
 def online_report(cohorts,scheduler,pivot,windows,truth_path,percent,forecast_stream,two_stage=False,multiscale=False,
                   adaptive_windows=False,typed_transitions=False,hybrid_transitions=False,noise_adaptive_switch=False,
-                  step_noise_switch=False):
+                  step_noise_switch=False,noise_strength_bands=False):
     seen = set()
     initial_rows = []
     calibration_series = []
@@ -306,7 +307,9 @@ def online_report(cohorts,scheduler,pivot,windows,truth_path,percent,forecast_st
         if 'noise_strength_tune' in cohorts:
             samples,examples = transition_samples(cohorts['noise_strength_tune'],scheduler,pivot,windows,tuning,initial,
                                                    seen,dict(transition_plan,noise_strength_grid=True))
-            transition_plan['noise_strength_policy'] = fit_switch_policy(samples,windows[0],noise_strength=True)
+            transition_plan['noise_strength_policy'] = (
+                fit_banded_noise_strength(samples,windows[0]) if noise_strength_bands else
+                fit_switch_policy(samples,windows[0],noise_strength=True))
             tuning['noise_strength_series'] = examples
             del samples
     truth = None
@@ -383,8 +386,12 @@ def online_report(cohorts,scheduler,pivot,windows,truth_path,percent,forecast_st
                     if typed_transitions:
                         for kind in ALARM_KINDS:
                             selected = [row for row in records if row['origin_n'] in transitioning and row['alarm_kind']==kind]
-                            for suffix,sample in ((kind,selected),(f'high_{kind}',[
-                                    row for row in selected if confidence_band(row['alarm_ratio'])=='high'])):
+                            groups = [(kind,selected),(f'high_{kind}',[
+                                row for row in selected if confidence_band(row['alarm_ratio'])=='high'])]
+                            if noise_strength_bands and kind=='step':
+                                groups.extend((f'step_noise_{band}',[row for row in selected if row['alarm_noise_band']==band])
+                                              for band in NOISE_BANDS)
+                            for suffix,sample in groups:
                                 scope = f'post_alarm_{suffix}'
                                 for group_key,group in policy.groups(sample).items():
                                     parts[(*group_key,scope)].append(dict(summarize(group,group_key[0]),scope=scope))
@@ -491,8 +498,12 @@ def main():
                         help='compare both noise policies, including adaptation only after step alarms')
     parser.add_argument('--noise-strength-tune',type=Path,nargs='+',
                         help='independent noisy series for tuning step-noise strength by horizon')
+    parser.add_argument('--noise-strength-bands',action='store_true',
+                        help='tune step-noise strength by local noise band as well as horizon')
     parser.add_argument('--stable-audit',type=Path,nargs='+',help='independent stable series for an alarm-only audit')
     args = parser.parse_args()
+    if args.noise_strength_bands and not args.noise_strength_tune:
+        parser.error('--noise-strength-bands requires --noise-strength-tune.')
     if args.noise_strength_tune:
         args.step_noise_switch = True
     if args.step_noise_switch:
@@ -591,7 +602,8 @@ def main():
             if args.noise_strength_tune:
                 strength_ram = len(cohorts['noise_strength_tune'])*POST_ALARM_REPEATS*fields*2*len(NOISE_STRENGTHS)*512
                 training_ram = max(training_ram,strength_ram)
-            ram += training_ram
+            # Candidate records are discarded before accumulating control summaries.
+            ram = max(ram,training_ram)
     else:
         rows = len(sources)*(records_per_horizon if automatic else 128*8)*fields
         ram = rows*4096
@@ -609,7 +621,7 @@ def main():
                     series,metrics,alarms,detection,initial,calibration_series,tuning = online_report(
                         cohorts,scheduler,args.pivot,windows,args.truth,args.false_alarm_percent,stream,
                         args.two_stage,args.multiscale,args.adaptive_windows,args.typed_transitions,args.hybrid_transitions,
-                        args.noise_adaptive_switch,args.step_noise_switch)
+                        args.noise_adaptive_switch,args.step_noise_switch,args.noise_strength_bands)
                 staged.replace(targets[2])
             metadata = dict(data_kind=args.kind,validation='online_replay',nominal_coverage=.95,
                             min_train_n=windows[1],horizons_repeats=windows[0],pivot_cm=args.pivot,

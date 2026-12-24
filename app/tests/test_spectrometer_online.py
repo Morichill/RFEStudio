@@ -8,13 +8,33 @@ import numpy as np
 from spectrometer_online import (ChangeTracker,OnlineScale,SmoothSwitch,TwoStageTracker,blend_forecasts,intervals,
                                  match_events,multiscale_null_peaks,null_peak,replay,threshold_quantile)
 from spectrometer_weak_change import MULTISCALE_WINDOWS,WeakEvidence,WindowWeights
-from spectrometer_transition import (DURATIONS,NOISE_STRENGTHS,NOISE_SWITCH,SWITCH_THRESHOLDS,SwitchNoise,duration_model,
-                                     fit_switch_policy,fit_transition_policy,hybrid_duration,local_noise_scale,
+from spectrometer_transition import (DURATIONS,NOISE_EDGES,NOISE_STRENGTHS,NOISE_SWITCH,SWITCH_THRESHOLDS,SwitchNoise,
+                                     duration_model,fit_banded_noise_strength,fit_switch_policy,fit_transition_policy,
+                                     hybrid_duration,local_noise_scale,noise_band,noise_strength_at,
                                      selected_duration,step_noise_threshold,strength_candidate,switch_candidate,
                                      tuned_hybrid_duration,tuned_switch_threshold)
 
 
 class OnlineDrift(unittest.TestCase):
+    def test_banded_strength_fits_horizon_and_noise_and_pools_sparse_bands(self):
+        rows = []
+        for horizon,low,high in ((1,0.,1.5),(4,.5,2.)):
+            for sample in range(32):
+                ratio,best = (.7,low) if sample<16 else (1.3,high) if sample<28 else (1.,1.)
+                for i,strength in enumerate(NOISE_STRENGTHS):
+                    width = .1+abs(strength-best)
+                    rows.append(dict(model=strength_candidate(i)+'_online',series=sample,horizon_repeats=horizon,
+                                     alarm_index=1,alarm_age=0,alarm_kind='step',alarm_noise_ratio=ratio,
+                                     quantity='zero_cm',chosen_duration=0,lower_95=-width,upper_95=width,observed=0.))
+        fitted = fit_banded_noise_strength(rows,(1,4))
+        self.assertEqual([noise_band(v) for v in (.899,.9,1.299,1.3)],['low','nominal','nominal','high'])
+        self.assertEqual([noise_strength_at(fitted,h,r) for h in (1,4) for r in (.7,1.3)],[0.,1.5,.5,2.])
+        for h in (1,4):
+            entry = fitted['horizons'][str(h)]['step']
+            self.assertEqual(entry['noise_bands']['nominal']['source'],'pooled')
+            self.assertEqual(entry['noise_bands']['nominal']['series_n'],4)
+            self.assertEqual(noise_strength_at(fitted,h,1.),entry['strength'])
+
     def test_noise_strength_fits_each_horizon_and_keeps_current_strength_on_ties(self):
         rows = []
         for horizon,count,best in ((1,6,.25),(4,6,1.5),(8,6,None),(16,5,0.)):
@@ -46,8 +66,10 @@ class OnlineDrift(unittest.TestCase):
         variance = np.broadcast_to(np.eye(2)*1.e-6,(len(clock),2,2))
         horizons = (1,4)
         plan = dict(noise_switch=dict(NOISE_SWITCH),step_noise_switch=True,
-                    noise_strength_policy={'horizons':{'1':dict(step=dict(strength=0.)),
-                                                       '4':dict(step=dict(strength=1.))}},
+                    noise_strength_policy=dict(noise_edges=list(NOISE_EDGES),horizons={
+                        str(h):dict(step=dict(strength=1.,noise_bands={'high':dict(strength=value),
+                                                                    'low':dict(strength=1.)}))
+                        for h,value in ((1,0.),(4,1.))}),
                     hybrid_switch=dict(kind='slope',min_ratio=1.4),
                     switch_policy={'horizons':{str(h):dict(step=dict(min_ratio=1.2),slope=dict(min_ratio=1.))
                                                for h in horizons}},
@@ -61,7 +83,10 @@ class OnlineDrift(unittest.TestCase):
                 return dict(change_kind=kind,score=score)
             return None
 
-        with patch.object(TwoStageTracker,'update',update), patch.object(SwitchNoise,'at',return_value=(2.56,1.6)):
+        def estimate_noise(_,n):
+            return (.64,.8) if n in (31,32) else (2.56,1.6)
+
+        with patch.object(TwoStageTracker,'update',update), patch.object(SwitchNoise,'at',estimate_noise):
             folds = {fold['n']:fold for fold in replay(clock,values,variance,np.eye(2),horizons,24,
                      multiscale_threshold=15.,adaptive_threshold=10.,transition_plan=plan)}
         for n in (30,31,32):
@@ -70,6 +95,8 @@ class OnlineDrift(unittest.TestCase):
             self.assertEqual(fold['transition_durations']['hybrid_step_noise'],{1:3,4:3})
             self.assertEqual(fold['alarm_switch_thresholds']['hybrid_step_noise'],{1:1.92,4:1.92})
             self.assertEqual(fold['transition_durations']['hybrid_step_tuned'],{1:0,4:3})
+            self.assertEqual(fold['alarm_noise_band'],'high')
+        self.assertEqual(folds[31]['local_noise_ratio'],.64)
         fold = folds[42]
         self.assertEqual(fold['transition_durations']['hybrid_noise'],{1:3,4:3})
         self.assertEqual(fold['transition_durations']['hybrid_step_noise'],{1:0,4:0})

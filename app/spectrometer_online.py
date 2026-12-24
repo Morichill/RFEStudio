@@ -6,9 +6,9 @@ import numpy as np
 from spectrometer_temporal import CHANGE_SCORE,detect_change,model
 from spectrometer_policy import QUANTITIES
 from spectrometer_transition import (DURATIONS,NOISE_STRENGTHS,POST_ALARM_REPEATS,SWITCH_THRESHOLDS,TRANSITION_REPEATS,
-                                     SwitchNoise,duration_model,hybrid_duration,selected_duration,step_noise_threshold,
-                                     strength_candidate,switch_candidate,threshold_duration,
-                                     tuned_hybrid_duration,tuned_switch_threshold)
+                                     SwitchNoise,duration_model,hybrid_duration,noise_band,noise_strength_at,
+                                     selected_duration,step_noise_threshold,strength_candidate,switch_candidate,
+                                     threshold_duration,tuned_hybrid_duration,tuned_switch_threshold)
 from spectrometer_weak_change import MULTISCALE_WINDOWS,SINGLE_WINDOW,WeakEvidence
 
 DETECTOR_WINDOW = 48
@@ -214,6 +214,9 @@ def replay(clock,values,covariances,transform,horizons,min_train,centre_variance
         trackers['multiscale'] = TwoStageTracker(clock[:min_train],values[:min_train],multiscale_threshold,MULTISCALE_WINDOWS)
     smooth,candidates,tuned = None,{},{}
     switch_noise = None
+    strength_policy = transition_plan.get('noise_strength_policy',{}) if isinstance(transition_plan,dict) else {}
+    noise_edges = strength_policy.get('noise_edges')
+    alarm_noise_ratio = None
     alarm_switch_thresholds = {}
     alarm_n,ratio,alarm_kind,alarm_index = None,None,None,0
     if adaptive_threshold is not None:
@@ -289,6 +292,8 @@ def replay(clock,values,covariances,transform,horizons,min_train,centre_variance
                 event = events['adaptive_windows']
                 ratio = event['score']/max(adaptive_threshold,1.e-12)
                 alarm_kind = event['change_kind']
+                if switch_noise is not None:
+                    alarm_noise_ratio = noise_ratio
                 if strength_search:
                     if alarm_kind!='step':
                         break
@@ -304,9 +309,9 @@ def replay(clock,values,covariances,transform,horizons,min_train,centre_variance
                         alarm_switch_thresholds['hybrid_step_noise'] = (
                             dict.fromkeys(horizons,1.) if alarm_kind=='slope' else alarm_switch_thresholds['hybrid_noise'])
                     if 'hybrid_step_tuned' in tuned:
-                        strengths = transition_plan['noise_strength_policy']['horizons']
                         alarm_switch_thresholds['hybrid_step_tuned'] = {
-                            h:step_noise_threshold(transition_plan,h,alarm_kind,multiplier,strengths[str(h)]['step']['strength'])
+                            h:step_noise_threshold(transition_plan,h,alarm_kind,multiplier,
+                                                   noise_strength_at(strength_policy,h,alarm_noise_ratio))
                             for h in horizons}
                 smooth.switch(n,cut)
                 for d,switch in candidates.items():
@@ -326,6 +331,11 @@ def replay(clock,values,covariances,transform,horizons,min_train,centre_variance
             if steps:
                 if switch_noise is not None:
                     fold['alarm_switch_thresholds'] = alarm_switch_thresholds
+                if strength_search or noise_edges is not None:
+                    fold['alarm_noise_ratio'] = alarm_noise_ratio
+                if noise_edges is not None:
+                    fold['alarm_noise_band'] = (noise_band(alarm_noise_ratio,noise_edges)
+                                                if alarm_noise_ratio is not None else None)
                 predictions['adaptive_smooth'] = mixed(smooth)
                 starts['adaptive_smooth'] = smooth.start
                 fold.update(transition_weight=smooth.weight(n),
@@ -400,6 +410,10 @@ def intervals(repeats,folds,initial):
                                        chosen_duration=fold.get('transition_durations',{}).get(name,{}).get(step))
                         if 'alarm_index' in fold:
                             row['alarm_index'] = fold['alarm_index']
+                        if 'alarm_noise_ratio' in fold:
+                            row['alarm_noise_ratio'] = fold['alarm_noise_ratio']
+                        if 'alarm_noise_band' in fold:
+                            row['alarm_noise_band'] = fold['alarm_noise_band']
                         if 'local_noise_ratio' in fold:
                             row.update(local_noise_ratio=fold['local_noise_ratio'],noise_multiplier=fold['noise_multiplier'],
                                        switch_ratio_threshold=fold['alarm_switch_thresholds'].get(name,{}).get(step))
