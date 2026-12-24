@@ -7,9 +7,46 @@ import numpy as np
 from spectrometer_online import (ChangeTracker,OnlineScale,SmoothSwitch,TwoStageTracker,blend_forecasts,intervals,
                                  match_events,multiscale_null_peaks,null_peak,replay,threshold_quantile)
 from spectrometer_weak_change import MULTISCALE_WINDOWS,WeakEvidence,WindowWeights
+from spectrometer_transition import DURATIONS,duration_model,fit_transition_policy,selected_duration
 
 
 class OnlineDrift(unittest.TestCase):
+    def test_transition_policy_learns_horizons_and_uses_pooled_fallback(self):
+        rows = []
+        for horizon,near_duration in ((1,0),(16,9)):
+            for series in range(13):
+                ratio = 1.08 if series<6 else 1.5 if series<12 else 1.3
+                preferred = 12 if horizon==16 and ratio==1.5 else near_duration
+                for duration in DURATIONS:
+                    width = 1.+abs(duration-preferred)
+                    for quantity,scale in (('zero_cm',.01),('slope_ppm',50.)):
+                        rows.append(dict(series=series,model=duration_model(duration)+'_online',
+                                         horizon_repeats=horizon,alarm_age=0,alarm_ratio=ratio,quantity=quantity,
+                                         lower_95=-width*scale,upper_95=width*scale,observed=0.))
+        fitted = fit_transition_policy(rows,(1,16))
+        self.assertEqual(selected_duration(fitted,1,1.07),3)
+        self.assertEqual(selected_duration(fitted,16,1.07),9)
+        self.assertEqual(selected_duration(fitted,16,1.5),12)
+        self.assertEqual(fitted['horizons']['16']['bands']['moderate']['source'],'pooled')
+        self.assertEqual(selected_duration(fit_transition_policy([], (1,)),1,1.7),6)
+
+    def test_replay_can_switch_different_horizons_at_different_rates(self):
+        clock = np.arange(60)*60.
+        values = np.zeros((len(clock),2))
+        values[27:] += [.13,-.09]
+        variance = np.broadcast_to(np.eye(2)*1.e-6,(len(clock),2,2))
+        plan = dict(horizons={str(h):dict(bands={band:dict(duration=duration)
+                    for band in ('near','moderate','high')}) for h,duration in ((1,0),(4,9))})
+        folds = replay(clock,values,variance,np.eye(2),(1,4),24,multiscale_threshold=15.,
+                       adaptive_threshold=15.,transition_plan=plan)
+        alarm = next(f for f in folds if 'adaptive_windows' in f['events'])
+        self.assertEqual(alarm['tuned_weights'],{1:1.,4:0.})
+        self.assertEqual(alarm['tuned_durations'],{1:0,4:9})
+        self.assertEqual(alarm['predictions']['adaptive_tuned']['prediction'][0],
+                         alarm['predictions']['adaptive_windows']['prediction'][0])
+        self.assertEqual(alarm['predictions']['adaptive_tuned']['prediction'][1],
+                         alarm['predictions']['adaptive_smooth']['prediction'][1])
+
     def test_window_weights_learn_from_arrived_measurements(self):
         clock = np.arange(60)*60.
         values = np.zeros((len(clock),2))

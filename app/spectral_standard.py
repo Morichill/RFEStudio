@@ -48,7 +48,7 @@ def heldout_line_error(x,y):
 
 
 def calibration(rows,pivot,instrument,windows=None,*,monitor=False,alarm_threshold=None,weak_threshold=None,
-                multiscale_threshold=None,adaptive_threshold=None):
+                multiscale_threshold=None,adaptive_threshold=None,transition_plan=None):
     width = len(rows[0]) if isinstance(rows,list) and rows and isinstance(rows[0],list) else 3
     if width not in (3,4,5):
         raise ValueError('Для линий стандарта допустимы три, четыре или пять столбцов.')
@@ -64,7 +64,8 @@ def calibration(rows,pivot,instrument,windows=None,*,monitor=False,alarm_thresho
         from spectrometer_repeatability import decompose
         return dict(decomposition=decompose(ids,reference,data,pivot,windows,monitor=monitor,
                                            alarm_threshold=alarm_threshold,weak_threshold=weak_threshold,
-                                           multiscale_threshold=multiscale_threshold,adaptive_threshold=adaptive_threshold))
+                                           multiscale_threshold=multiscale_threshold,adaptive_threshold=adaptive_threshold,
+                                           transition_plan=transition_plan))
     x = (reference-reference.mean())/span
     displacement = data[:,:,0]-reference
     design = np.column_stack((np.ones(len(x)),x))
@@ -145,7 +146,7 @@ def noise(rows,configured):
 
 
 def analyze(options,*,windows=None,monitor=False,alarm_threshold=None,weak_threshold=None,
-            multiscale_threshold=None,adaptive_threshold=None):
+            multiscale_threshold=None,adaptive_threshold=None,transition_plan=None):
     lines = options.get('lines',[])
     readout = options.get('noise',[])
     pivot = options.get('pivot')
@@ -162,5 +163,5 @@ def analyze(options,*,windows=None,monitor=False,alarm_threshold=None,weak_thres
     return dict(calibration=calibration(lines,pivot,instrument,windows,monitor=monitor,
                                        alarm_threshold=alarm_threshold,weak_threshold=weak_threshold,
                                        multiscale_threshold=multiscale_threshold,
-                                       adaptive_threshold=adaptive_threshold) if lines else None,
+                                       adaptive_threshold=adaptive_threshold,transition_plan=transition_plan) if lines else None,
                 noise=noise(readout,configured) if readout else None)

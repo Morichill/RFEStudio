@@ -3,7 +3,7 @@ import numpy as np
 
 
 def decompose(ids,reference,data,pivot,windows=None,*,monitor=False,alarm_threshold=None,weak_threshold=None,
-              multiscale_threshold=None,adaptive_threshold=None):
+              multiscale_threshold=None,adaptive_threshold=None,transition_plan=None):
     time = data[:,0,1]
     if np.any(data[:,:,1]!=time[:,None]) or len(np.unique(time))!=len(time):
         raise ValueError('У линий одного повтора время должно совпадать, у разных повторов различаться.')
@@ -73,7 +73,7 @@ def decompose(ids,reference,data,pivot,windows=None,*,monitor=False,alarm_thresh
             folds = replay(time,fits,fit_covariance,transform,horizons,min_train,centre_variance,
                            alarm_threshold=alarm_threshold,weak_threshold=weak_threshold,
                            multiscale_threshold=multiscale_threshold,adaptive_threshold=adaptive_threshold,
-                           alarms_only=monitor=='audit')
+                           alarms_only=monitor=='audit',transition_plan=transition_plan)
         else:
             folds = rolling(time,fits,fit_covariance,transform,horizons,min_train,centre_variance,adaptive=adaptive)
         return dict(pivot_cm=float(pivot),duration_s=float(span),

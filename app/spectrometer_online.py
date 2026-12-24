@@ -5,11 +5,11 @@ import numpy as np
 
 from spectrometer_temporal import CHANGE_SCORE,detect_change,model
 from spectrometer_policy import QUANTITIES
+from spectrometer_transition import DURATIONS,TRANSITION_REPEATS,duration_model,selected_duration
 from spectrometer_weak_change import MULTISCALE_WINDOWS,SINGLE_WINDOW,WeakEvidence
 
 DETECTOR_WINDOW = 48
 MODEL = (1,True)
-TRANSITION_REPEATS = 6
 
 
 def scan(clock,values,noise,begin):
@@ -143,11 +143,12 @@ class SmoothSwitch:
         self.start = 0
         self.alarm = None
         self.anchor = []
+        self.duration = TRANSITION_REPEATS
 
     def weight(self,n):
-        if self.alarm is None:
+        if self.alarm is None or self.duration==0:
             return 1.
-        age = min(1.,max(0.,(n-self.alarm)/TRANSITION_REPEATS))
+        age = min(1.,max(0.,(n-self.alarm)/self.duration))
         return age*age*(3.-2.*age)
 
     def components(self,n):
@@ -157,9 +158,10 @@ class SmoothSwitch:
             parts.append((weight,self.start,n))
         return parts
 
-    def switch(self,n,cut):
+    def switch(self,n,cut,duration=TRANSITION_REPEATS):
         self.anchor = self.components(n-1)
         self.alarm,self.start = n,cut
+        self.duration = duration
 
 
 def blend_forecasts(parts):
@@ -171,6 +173,11 @@ def blend_forecasts(parts):
     covariance = sum(p*np.asarray(fit['repeatability_covariance']) for p,fit in parts)
     return dict(prediction=centre.tolist(),standard_uncertainty=np.sqrt(variance).tolist(),
                 tau_s=sum(p*fit['tau_s'] for p,fit in parts),repeatability_covariance=covariance.tolist())
+
+
+def switched_forecast(switch,n,segment):
+    pieces = [(p,segment(start,end)) for p,start,end in switch.components(n)]
+    return pieces[0][1] if len(pieces)==1 else blend_forecasts(pieces)
 
 
 def fit_segment(clock,values,covariances,transform,targets,start,end,centre_variance):
@@ -190,7 +197,7 @@ def fit_segment(clock,values,covariances,transform,targets,start,end,centre_vari
 
 def replay(clock,values,covariances,transform,horizons,min_train,centre_variance=None,*,
            alarm_threshold=None,weak_threshold=None,multiscale_threshold=None,adaptive_threshold=None,
-           alarms_only=False):
+           alarms_only=False,transition_plan=None):
     """Advance both trackers one observed repeat at a time."""
     if min_train<20 or min_train+(0 if alarms_only else max(horizons))>len(clock):
         raise ValueError('Онлайн-проверке нужны минимум 20 начальных повторов и доступные цели.')
@@ -201,14 +208,19 @@ def replay(clock,values,covariances,transform,horizons,min_train,centre_variance
         trackers['multiple_tuned'] = ChangeTracker(True,alarm_threshold)
     if weak_threshold is not None:
         trackers['two_stage'] = TwoStageTracker(clock[:min_train],values[:min_train],weak_threshold)
-    if multiscale_threshold is not None:
+    if multiscale_threshold is not None and transition_plan!='candidates':
         trackers['multiscale'] = TwoStageTracker(clock[:min_train],values[:min_train],multiscale_threshold,MULTISCALE_WINDOWS)
-    smooth = None
+    smooth,candidates,tuned = None,{},{}
+    alarm_n,ratio = None,None
     if adaptive_threshold is not None:
         trackers['adaptive_windows'] = TwoStageTracker(clock[:min_train],values[:min_train],adaptive_threshold,
                                                       MULTISCALE_WINDOWS,adaptive=True)
         if not alarms_only:
             smooth = SmoothSwitch()
+            if transition_plan=='candidates':
+                candidates = {d:SmoothSwitch() for d in DURATIONS if d not in (0,TRANSITION_REPEATS)}
+            elif transition_plan is not None:
+                tuned = {h:SmoothSwitch() for h in horizons}
     for n in range(min_train,len(clock)+1):
         steps = [] if alarms_only else [h for h in horizons if n+h<=len(clock)]
         targets = np.asarray([n-1+h for h in steps],dtype=int)
@@ -233,19 +245,42 @@ def replay(clock,values,covariances,transform,horizons,min_train,centre_variance
         fold = dict(n=n,steps=steps,predictions=predictions,events=events,starts=starts)
         if smooth is not None:
             if 'adaptive_windows' in events:
-                smooth.switch(n,starts['adaptive_windows'])
+                cut = starts['adaptive_windows']
+                alarm_n = n
+                ratio = events['adaptive_windows']['score']/max(adaptive_threshold,1.e-12)
+                smooth.switch(n,cut)
+                for d,switch in candidates.items():
+                    switch.switch(n,cut,d)
+                for h,switch in tuned.items():
+                    switch.switch(n,cut,selected_duration(transition_plan,h,ratio))
             if steps:
-                pieces = [(p,segment(start,end)) for p,start,end in smooth.components(n)]
-                predictions['adaptive_smooth'] = pieces[0][1] if len(pieces)==1 else blend_forecasts(pieces)
+                predictions['adaptive_smooth'] = switched_forecast(smooth,n,segment)
                 starts['adaptive_smooth'] = smooth.start
                 fold.update(transition_weight=smooth.weight(n),
                             window_weights=trackers['adaptive_windows'].evidence.weighting.weights.tolist())
+                for d,switch in candidates.items():
+                    name = duration_model(d)
+                    predictions[name] = switched_forecast(switch,n,segment)
+                    starts[name] = switch.start
+                if transition_plan is not None:
+                    fold.update(alarm_age=n-alarm_n if alarm_n is not None else None,alarm_ratio=ratio)
+                if tuned:
+                    pieces = [switched_forecast(tuned[h],n,segment) for h in steps]
+                    predictions['adaptive_tuned'] = dict(
+                        prediction=[fit['prediction'][i] for i,fit in enumerate(pieces)],
+                        standard_uncertainty=[fit['standard_uncertainty'][i] for i,fit in enumerate(pieces)],
+                        tau_s=pieces[0]['tau_s'],repeatability_covariance=pieces[0]['repeatability_covariance'])
+                    starts['adaptive_tuned'] = smooth.start
+                    fold.update(tuned_weights={h:tuned[h].weight(n) for h in steps},
+                                tuned_durations={h:tuned[h].duration if ratio is not None else None for h in steps})
         yield fold
 
 
 def intervals(repeats,folds,initial):
+    extra = {duration_model(d) for d in DURATIONS}-{duration_model(0),duration_model(TRANSITION_REPEATS)}
     states = {(name,step,q):OnlineScale(scale)
-              for name in ('multiple','multiple_tuned','two_stage','multiscale','adaptive_windows','adaptive_smooth')
+              for name in ('multiple','multiple_tuned','two_stage','multiscale','adaptive_windows','adaptive_smooth',
+                           'adaptive_tuned',*sorted(extra))
               for (step,q),scale in initial.items()}
     for fold in folds:
         n = fold['n']
@@ -273,9 +308,13 @@ def intervals(repeats,folds,initial):
                                          observed=target[q],prediction=centre,lower_95=low,upper_95=high,
                                          inside_95=low<=target[q]<=high,feedback_n=live.resolved if version==online else 0)
                         if 'window_weights' in fold:
-                            row['transition_weight'] = fold['transition_weight'] if name=='adaptive_smooth' else 1.
+                            row['transition_weight'] = (fold['transition_weight'] if name=='adaptive_smooth' else
+                                                        fold['tuned_weights'][step] if name=='adaptive_tuned' else 1.)
                             weights = fold['window_weights'] if name.startswith('adaptive') else [None]*len(MULTISCALE_WINDOWS)
                             row.update({f'window_weight_{window}':w for window,w in zip(MULTISCALE_WINDOWS,weights)})
+                        if 'alarm_age' in fold:
+                            row.update(alarm_age=fold['alarm_age'],alarm_ratio=fold['alarm_ratio'],
+                                       chosen_duration=fold['tuned_durations'][step] if name=='adaptive_tuned' else None)
                         rows.append(row)
         yield rows,fold['events']
 

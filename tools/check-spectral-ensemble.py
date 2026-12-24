@@ -58,6 +58,7 @@ def compare(adapter,standard=False,repeatability=False,temporal=False,rolling=Fa
                         path,origin,horizon,report = monitor
                         warmup,threshold,weak_threshold,multiscale_threshold,adaptive_threshold,name = (
                             24,None,None,None,None,'multiple')
+                        transition_plan = None
                         if report is not None:
                             warmup,pivot = report['min_train_n'],report['pivot_cm']
                             settings = report['alarm_calibration']
@@ -72,20 +73,28 @@ def compare(adapter,standard=False,repeatability=False,temporal=False,rolling=Fa
                             if 'adaptive_threshold' in settings:
                                 adaptive_threshold = settings['adaptive_threshold']
                                 name = 'adaptive_smooth'
+                            if 'transition_policy' in settings:
+                                transition_plan = settings['transition_policy']
+                                name = 'adaptive_tuned'
                         windows = analyze(dict(lines=reference_rows(path),pivot=pivot),
                                           windows=((horizon,),warmup),monitor=True,
                                           alarm_threshold=threshold,weak_threshold=weak_threshold,
-                                          multiscale_threshold=multiscale_threshold,adaptive_threshold=adaptive_threshold
+                                          multiscale_threshold=multiscale_threshold,adaptive_threshold=adaptive_threshold,
+                                          transition_plan=transition_plan
                                           )['calibration']['decomposition']['windows']
                         fold = next((f for f in windows if f['n']==origin),None)
                         if fold is None or name not in fold['predictions']:
                             raise ValueError('Недоступная точка онлайн-прогноза.')
                         model = fold['predictions'][name]
                         selected_threshold = {'multiple_tuned':threshold,'two_stage':weak_threshold,
-                                              'multiscale':multiscale_threshold,'adaptive_smooth':adaptive_threshold}.get(name)
+                                              'multiscale':multiscale_threshold,'adaptive_smooth':adaptive_threshold,
+                                              'adaptive_tuned':adaptive_threshold}.get(name)
                         print('Online temporal origin:',origin,'active after repeats',fold['starts'][name],
                               'horizon',horizon,'detector',name,'threshold',selected_threshold,'tau_s',model['tau_s'])
-                        if adaptive_threshold is not None:
+                        if transition_plan is not None:
+                            print('Chosen transition:',fold['tuned_durations'][horizon],
+                                  'new-model weight:',fold['tuned_weights'][horizon])
+                        elif adaptive_threshold is not None:
                             print('New-model weight:',fold['transition_weight'])
                     else:
                         windows = analyze(dict(lines=reference_rows(policy_standard or examples/lines),pivot=pivot),
@@ -184,6 +193,8 @@ if __name__=='__main__':
             monitor_report = json.loads(args.monitor_report.read_text(encoding='utf-8'))
             settings = monitor_report['alarm_calibration']
             float(settings['multiscale_threshold'] if 'multiscale_threshold' in settings else settings['threshold'])
+            if 'transition_policy' in settings and str(args.policy_horizon) not in settings['transition_policy']['horizons']:
+                raise ValueError('Горизонт отсутствует в настроенной политике перехода.')
         except (OSError,ValueError,TypeError,KeyError) as exc:
             parser.error(f'Не удалось прочитать порог онлайн-детектора: {exc}')
     monitor = ((args.monitor_standard,args.monitor_origin,args.policy_horizon,monitor_report)
