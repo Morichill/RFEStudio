@@ -5,7 +5,9 @@ import numpy as np
 
 from spectrometer_temporal import CHANGE_SCORE,detect_change,model
 from spectrometer_policy import QUANTITIES
-from spectrometer_transition import DURATIONS,TRANSITION_REPEATS,duration_model,hybrid_duration,selected_duration
+from spectrometer_transition import (DURATIONS,POST_ALARM_REPEATS,SWITCH_THRESHOLDS,TRANSITION_REPEATS,duration_model,
+                                     hybrid_duration,selected_duration,switch_candidate,threshold_duration,
+                                     tuned_hybrid_duration)
 from spectrometer_weak_change import MULTISCALE_WINDOWS,SINGLE_WINDOW,WeakEvidence
 
 DETECTOR_WINDOW = 48
@@ -176,11 +178,6 @@ def blend_forecasts(parts):
                 tau_s=sum(p*fit['tau_s'] for p,fit in parts),repeatability_covariance=covariance.tolist())
 
 
-def switched_forecast(switch,n,segment):
-    pieces = [(p,segment(start,end)) for p,start,end in switch.components(n)]
-    return pieces[0][1] if len(pieces)==1 else blend_forecasts(pieces)
-
-
 def fit_segment(clock,values,covariances,transform,targets,start,end,centre_variance):
     selected = np.r_[np.arange(start,end),targets]
     times = clock[selected]
@@ -209,10 +206,11 @@ def replay(clock,values,covariances,transform,horizons,min_train,centre_variance
         trackers['multiple_tuned'] = ChangeTracker(True,alarm_threshold)
     if weak_threshold is not None:
         trackers['two_stage'] = TwoStageTracker(clock[:min_train],values[:min_train],weak_threshold)
-    if multiscale_threshold is not None and transition_plan!='candidates':
+    switch_search = isinstance(transition_plan,dict) and transition_plan.get('switch_grid',False)
+    if multiscale_threshold is not None and transition_plan!='candidates' and not switch_search:
         trackers['multiscale'] = TwoStageTracker(clock[:min_train],values[:min_train],multiscale_threshold,MULTISCALE_WINDOWS)
     smooth,candidates,tuned = None,{},{}
-    alarm_n,ratio,alarm_kind = None,None,None
+    alarm_n,ratio,alarm_kind,alarm_index = None,None,None,0
     if adaptive_threshold is not None:
         trackers['adaptive_windows'] = TwoStageTracker(clock[:min_train],values[:min_train],adaptive_threshold,
                                                       MULTISCALE_WINDOWS,adaptive=True)
@@ -220,23 +218,37 @@ def replay(clock,values,covariances,transform,horizons,min_train,centre_variance
             smooth = SmoothSwitch()
             if transition_plan=='candidates':
                 candidates = {d:SmoothSwitch() for d in DURATIONS if d not in (0,TRANSITION_REPEATS)}
+            elif switch_search:
+                tuned = {switch_candidate(i):{h:SmoothSwitch() for h in horizons}
+                         for i in range(len(SWITCH_THRESHOLDS))}
             elif transition_plan is not None:
                 tuned['adaptive_tuned'] = {h:SmoothSwitch() for h in horizons}
                 if 'alarm_kinds' in transition_plan:
                     tuned['typed_tuned'] = {h:SmoothSwitch() for h in horizons}
                 if 'hybrid_switch' in transition_plan:
                     tuned['hybrid_tuned'] = {h:SmoothSwitch() for h in horizons}
+                if 'switch_policy' in transition_plan:
+                    tuned['hybrid_auto'] = {h:SmoothSwitch() for h in horizons}
     for n in range(min_train,len(clock)+1):
+        if switch_search and alarm_n is not None and n-alarm_n>=POST_ALARM_REPEATS:
+            break
         steps = [] if alarms_only else [h for h in horizons if n+h<=len(clock)]
         targets = np.asarray([n-1+h for h in steps],dtype=int)
         # Detection uses only the newly available prefix.
         noise = prefix_noise(covariances,centre_variance,n)
-        predictions,events,starts,cache,scans,weak_scans = {},{},{},{},{},{}
+        predictions,events,starts,cache,scans,weak_scans,mixes = {},{},{},{},{},{},{}
         def segment(start,end):
             key = start,end
             if key not in cache:
                 cache[key] = fit_segment(clock,values,covariances,transform,targets,start,end,centre_variance)
             return cache[key]
+
+        def mixed(switch):
+            key = tuple(switch.components(n))
+            if key not in mixes:
+                pieces = [(p,segment(start,end)) for p,start,end in key]
+                mixes[key] = pieces[0][1] if len(pieces)==1 else blend_forecasts(pieces)
+            return mixes[key]
 
         for name,tracker in trackers.items():
             scores = weak_scans if isinstance(tracker,TwoStageTracker) else scans
@@ -250,6 +262,9 @@ def replay(clock,values,covariances,transform,horizons,min_train,centre_variance
         fold = dict(n=n,steps=steps,predictions=predictions,events=events,starts=starts)
         if smooth is not None:
             if 'adaptive_windows' in events:
+                if switch_search and alarm_index:
+                    break
+                alarm_index += 1
                 cut = starts['adaptive_windows']
                 alarm_n = n
                 event = events['adaptive_windows']
@@ -258,24 +273,31 @@ def replay(clock,values,covariances,transform,horizons,min_train,centre_variance
                 smooth.switch(n,cut)
                 for d,switch in candidates.items():
                     switch.switch(n,cut,d)
-                for name,switches in tuned.items():
+                for index,(name,switches) in enumerate(tuned.items()):
                     kind = None if name=='adaptive_tuned' else alarm_kind
-                    choose = hybrid_duration if name=='hybrid_tuned' else selected_duration
                     for h,switch in switches.items():
-                        switch.switch(n,cut,choose(transition_plan,h,ratio,kind))
+                        if switch_search:
+                            duration = threshold_duration(transition_plan,h,ratio,kind,SWITCH_THRESHOLDS[index])
+                        else:
+                            choose = {'hybrid_tuned':hybrid_duration,'hybrid_auto':tuned_hybrid_duration}.get(
+                                name,selected_duration)
+                            duration = choose(transition_plan,h,ratio,kind)
+                        switch.switch(n,cut,duration)
             if steps:
-                predictions['adaptive_smooth'] = switched_forecast(smooth,n,segment)
+                predictions['adaptive_smooth'] = mixed(smooth)
                 starts['adaptive_smooth'] = smooth.start
                 fold.update(transition_weight=smooth.weight(n),
                             window_weights=trackers['adaptive_windows'].evidence.weighting.weights.tolist())
                 for d,switch in candidates.items():
                     name = duration_model(d)
-                    predictions[name] = switched_forecast(switch,n,segment)
+                    predictions[name] = mixed(switch)
                     starts[name] = switch.start
                 if transition_plan is not None:
                     fold.update(alarm_age=n-alarm_n if alarm_n is not None else None,alarm_ratio=ratio,alarm_kind=alarm_kind)
+                    if switch_search or 'hybrid_auto' in tuned:
+                        fold['alarm_index'] = alarm_index
                 for name,switches in tuned.items():
-                    pieces = [switched_forecast(switches[h],n,segment) for h in steps]
+                    pieces = [mixed(switches[h]) for h in steps]
                     predictions[name] = dict(
                         prediction=[fit['prediction'][i] for i,fit in enumerate(pieces)],
                         standard_uncertainty=[fit['standard_uncertainty'][i] for i,fit in enumerate(pieces)],
@@ -294,7 +316,8 @@ def intervals(repeats,folds,initial):
     extra = {duration_model(d) for d in DURATIONS}-{duration_model(0),duration_model(TRANSITION_REPEATS)}
     states = {(name,step,q):OnlineScale(scale)
               for name in ('multiple','multiple_tuned','two_stage','multiscale','adaptive_windows','adaptive_smooth',
-                           'adaptive_tuned','typed_tuned','hybrid_tuned',*sorted(extra))
+                           'adaptive_tuned','typed_tuned','hybrid_tuned','hybrid_auto',*sorted(extra),
+                           *(switch_candidate(i) for i in range(len(SWITCH_THRESHOLDS))))
               for (step,q),scale in initial.items()}
     for fold in folds:
         n = fold['n']
@@ -325,12 +348,14 @@ def intervals(repeats,folds,initial):
                             row['transition_weight'] = (fold['transition_weight'] if name=='adaptive_smooth' else
                                                         fold.get('transition_weights',{}).get(name,{}).get(step,1.))
                             weights = (fold['window_weights'] if name.startswith('adaptive') or
-                                       name in ('typed_tuned','hybrid_tuned')
+                                       name in ('typed_tuned','hybrid_tuned','hybrid_auto')
                                        else [None]*len(MULTISCALE_WINDOWS))
                             row.update({f'window_weight_{window}':w for window,w in zip(MULTISCALE_WINDOWS,weights)})
                         if 'alarm_age' in fold:
                             row.update(alarm_age=fold['alarm_age'],alarm_ratio=fold['alarm_ratio'],alarm_kind=fold['alarm_kind'],
                                        chosen_duration=fold.get('transition_durations',{}).get(name,{}).get(step))
+                        if 'alarm_index' in fold:
+                            row['alarm_index'] = fold['alarm_index']
                         rows.append(row)
         yield rows,fold['events']
 

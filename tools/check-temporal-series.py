@@ -14,8 +14,8 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'app'))
 from capacity import Scheduler,estimate
 from spectrometer_online import TRANSITION_REPEATS,intervals,match_events,threshold_quantile
 from spectrometer_weak_change import MULTISCALE_WINDOWS
-from spectrometer_transition import (ALARM_KINDS,CONFIDENCE_EDGES,DURATIONS,POST_ALARM_REPEATS,confidence_band,
-                                     fit_transition_policy)
+from spectrometer_transition import (ALARM_KINDS,CONFIDENCE_EDGES,DURATIONS,POST_ALARM_REPEATS,SWITCH_THRESHOLDS,
+                                     confidence_band,fit_switch_policy,fit_transition_policy)
 import spectrometer_policy as policy
 from spectral_standard import analyze
 
@@ -221,9 +221,12 @@ def merge_online_metrics(parts):
                 **{field:sum(p['test_n']*p[field] for p in parts)/count for field in mean_fields})
 
 
-def tune_transitions(paths,scheduler,pivot,windows,tuning,initial,seen,by_kind=False):
+def transition_samples(paths,scheduler,pivot,windows,tuning,initial,seen,plan='candidates'):
     examples,records = [],[]
     fields = ('model','quantity','horizon_repeats','alarm_age','alarm_ratio','alarm_kind','observed','lower_95','upper_95')
+    switch_search = plan!='candidates'
+    if switch_search:
+        fields += ('alarm_index',)
     for index,path in enumerate(paths,1):
         rows,raw = load(path)
         digest = hashlib.sha256(raw).hexdigest()
@@ -234,7 +237,7 @@ def tune_transitions(paths,scheduler,pivot,windows,tuning,initial,seen,by_kind=F
         _,ticket = scheduler.check(estimate('spectral-standard',options,len(raw)),True)
         try:
             fit = analyze(options,windows=windows,monitor=True,multiscale_threshold=tuning['multiscale_threshold'],
-                          adaptive_threshold=tuning['adaptive_threshold'],transition_plan='candidates'
+                          adaptive_threshold=tuning['adaptive_threshold'],transition_plan=plan
                           )['calibration']['decomposition']
             if len(fit['repeats'])!=tuning['repeats']:
                 raise ValueError(f'{path.name} — длина серии отличается от настройки порога.')
@@ -243,12 +246,13 @@ def tune_transitions(paths,scheduler,pivot,windows,tuning,initial,seen,by_kind=F
                 count += len(events)
                 for row in forecasts:
                     if (row['model'].endswith('_online') and row['alarm_age'] is not None
-                            and row['alarm_age']<POST_ALARM_REPEATS):
+                            and row['alarm_age']<POST_ALARM_REPEATS
+                            and (not switch_search or row['model'].startswith('switch_candidate_'))):
                         records.append(dict(series=index,**{key:row[key] for key in fields}))
             examples.append(dict(file=path.name,source_sha256=digest,alarms=count))
         finally:
             scheduler.release(ticket)
-    return fit_transition_policy(records,windows[0],by_kind=by_kind),examples
+    return records,examples
 
 
 def online_report(cohorts,scheduler,pivot,windows,truth_path,percent,forecast_stream,two_stage=False,multiscale=False,
@@ -279,11 +283,18 @@ def online_report(cohorts,scheduler,pivot,windows,truth_path,percent,forecast_st
         names = ('multiscale','adaptive_windows')
     transition_plan = None
     if 'transition_tune' in cohorts:
-        transition_plan,examples = tune_transitions(cohorts['transition_tune'],scheduler,pivot,windows,tuning,initial,
-                                                   seen,typed_transitions)
+        records,examples = transition_samples(cohorts['transition_tune'],scheduler,pivot,windows,tuning,initial,seen)
+        transition_plan = fit_transition_policy(records,windows[0],by_kind=typed_transitions)
+        del records
         if hybrid_transitions:
             transition_plan['hybrid_switch'] = dict(kind='slope',min_ratio=CONFIDENCE_EDGES[-1])
         tuning.update(transition_policy=transition_plan,transition_series=examples)
+        if 'switch_tune' in cohorts:
+            samples,examples = transition_samples(cohorts['switch_tune'],scheduler,pivot,windows,tuning,initial,
+                                                   seen,dict(transition_plan,switch_grid=True))
+            transition_plan['switch_policy'] = fit_switch_policy(samples,windows[0])
+            tuning['switch_series'] = examples
+            del samples
     truth = None
     truth_kinds = {}
     if truth_path is not None:
@@ -460,8 +471,11 @@ def main():
     parser.add_argument('--typed-transitions',action='store_true',help='select duration separately for steps and slope breaks')
     parser.add_argument('--hybrid-transitions',action='store_true',
                         help='switch immediately after strong slope breaks and smooth the other transitions')
+    parser.add_argument('--switch-tune',type=Path,nargs='+',help='independent series for the immediate-switch thresholds')
     parser.add_argument('--stable-audit',type=Path,nargs='+',help='independent stable series for an alarm-only audit')
     args = parser.parse_args()
+    if args.switch_tune:
+        args.hybrid_transitions = True
     if args.hybrid_transitions:
         args.typed_transitions = True
     if args.typed_transitions and not args.transition_tune:
@@ -510,6 +524,8 @@ def main():
             cohorts['stable_audit'] = source_paths(args.stable_audit)
         if args.transition_tune:
             cohorts['transition_tune'] = source_paths(args.transition_tune)
+        if args.switch_tune:
+            cohorts['switch_tune'] = source_paths(args.switch_tune)
     except ValueError as exc:
         parser.error(str(exc))
     sources = [file for files in cohorts.values() for file in files]
@@ -530,7 +546,8 @@ def main():
     # Bound accumulated report records as well as each fit's workspace.
     fields = len(windows[0]) if windows is not None else 1
     records_per_horizon = 24 if args.adaptive else 12
-    records_per_origin = (24 if args.hybrid_transitions else 20 if args.typed_transitions else 16 if args.transition_tune else
+    records_per_origin = (28 if args.switch_tune else 24 if args.hybrid_transitions else
+                          20 if args.typed_transitions else 16 if args.transition_tune else
                           12 if args.adaptive_windows else 8 if args.multiscale else
                           14 if args.two_stage else 10 if args.alarm_calibrate else 6)
     if args.online:
@@ -539,7 +556,11 @@ def main():
         # Forecasts are staged on disk one series at a time; only summaries accumulate.
         ram = records_per_origin*(origins+len(cohorts['test'])*fields)*2048
         if args.transition_tune:
-            ram += len(cohorts['transition_tune'])*origins*2*len(DURATIONS)*512
+            training_ram = len(cohorts['transition_tune'])*origins*2*len(DURATIONS)*512
+            if args.switch_tune:
+                switch_ram = len(cohorts['switch_tune'])*POST_ALARM_REPEATS*fields*2*len(SWITCH_THRESHOLDS)*512
+                training_ram = max(training_ram,switch_ram)
+            ram += training_ram
     else:
         rows = len(sources)*(records_per_horizon if automatic else 128*8)*fields
         ram = rows*4096

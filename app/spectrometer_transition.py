@@ -10,6 +10,7 @@ CONFIDENCE_BANDS = ('near','moderate','high')
 CONFIDENCE_EDGES = (1.15,1.40)
 ALARM_KINDS = ('step','slope')
 MIN_SERIES = 6
+SWITCH_THRESHOLDS = (None,2.,1.7,1.4,1.15,1.)
 
 
 def confidence_band(ratio):
@@ -37,6 +38,70 @@ def hybrid_duration(policy,horizon,ratio,kind):
     if kind==switch['kind'] and ratio>=switch['min_ratio']:
         return 0
     return selected_duration(policy,horizon,ratio,kind)
+
+
+def switch_candidate(index):
+    return f'switch_candidate_{index}'
+
+
+def threshold_duration(policy,horizon,ratio,kind,threshold):
+    if threshold is not None and ratio>=threshold:
+        return 0
+    return selected_duration(policy,horizon,ratio,kind)
+
+
+def tuned_hybrid_duration(policy,horizon,ratio,kind):
+    entry = policy['switch_policy']['horizons'][str(horizon)].get(kind)
+    if entry is None:
+        return hybrid_duration(policy,horizon,ratio,kind)
+    return threshold_duration(policy,horizon,ratio,kind,entry['min_ratio'])
+
+
+def fit_switch_policy(rows,horizons):
+    """Score paired first-alarm forecasts for each candidate and horizon."""
+    models = {f'{switch_candidate(i)}_online':i for i in range(len(SWITCH_THRESHOLDS))}
+    groups = defaultdict(list)
+    for row in rows:
+        if (row['model'] in models and row['alarm_index']==1 and row['alarm_kind'] in ALARM_KINDS
+                and row['alarm_age']<POST_ALARM_REPEATS):
+            groups[row['horizon_repeats'],row['alarm_kind']].append(row)
+    horizons_policy = {}
+    for h in horizons:
+        entries = {}
+        for kind in ALARM_KINDS:
+            baseline = CONFIDENCE_EDGES[-1] if kind=='slope' else None
+            records = groups[h,kind]
+            widths,series = defaultdict(list),defaultdict(set)
+            for row in records:
+                i = models[row['model']]
+                if SWITCH_THRESHOLDS[i]==baseline:
+                    widths[row['quantity']].append(row['upper_95']-row['lower_95'])
+                series[i].add(row['series'])
+            count = len(series[0])
+            if count and any(series[i]!=series[0] for i in range(len(SWITCH_THRESHOLDS))):
+                raise ValueError('Кандидаты порога должны проверяться на одних и тех же сериях.')
+            scales = {q:max(math.fsum(values)/len(values),1.e-12) for q,values in widths.items()}
+            losses,immediate = defaultdict(lambda:defaultdict(list)),defaultdict(set)
+            for row in records:
+                i = models[row['model']]
+                lo,hi,y = row['lower_95'],row['upper_95'],row['observed']
+                score = (hi-lo+40.*(max(lo-y,0.)+max(y-hi,0.)))/scales[row['quantity']]
+                losses[i][row['series']].append(score)
+                threshold = SWITCH_THRESHOLDS[i]
+                if threshold is not None and row['alarm_ratio']>=threshold:
+                    immediate[i].add(row['series'])
+            candidates = []
+            for i,threshold in enumerate(SWITCH_THRESHOLDS):
+                means = [math.fsum(values)/len(values) for values in losses[i].values()]
+                candidates.append(dict(min_ratio=threshold,score=math.fsum(means)/len(means) if means else None,
+                                       immediate_series=len(immediate[i])))
+            best = (min(candidates,key=lambda x:(x['score'],x['min_ratio']!=baseline))
+                    if count>=MIN_SERIES else dict(min_ratio=baseline))
+            entries[kind] = dict(min_ratio=best['min_ratio'],series_n=count,
+                                 source='tuned' if count>=MIN_SERIES else 'fixed_hybrid',candidates=candidates)
+        horizons_policy[str(h)] = entries
+    return dict(candidates=list(SWITCH_THRESHOLDS),min_series=MIN_SERIES,
+                post_alarm_repeats=POST_ALARM_REPEATS,horizons=horizons_policy)
 
 
 def fit_transition_policy(rows,horizons,*,by_kind=False):

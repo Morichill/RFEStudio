@@ -64,8 +64,9 @@ def main():
     modes.add_argument('--transition-shifts',action='store_true',help='generate a separate transition-duration tuning cohort')
     modes.add_argument('--typed-transition-shifts',action='store_true',help='generate independent strong steps and slope breaks')
     modes.add_argument('--hybrid-transition-shifts',action='store_true',help='generate a new control for hybrid switching')
+    modes.add_argument('--switch-threshold-shifts',action='store_true',help='generate independent immediate-switch tuning data')
     args = parser.parse_args()
-    typed_shifts = args.typed_transition_shifts or args.hybrid_transition_shifts
+    typed_shifts = args.typed_transition_shifts or args.hybrid_transition_shifts or args.switch_threshold_shifts
     stable_audit = args.multiscale_shifts or args.adaptive_window_shifts or args.transition_shifts or typed_shifts
     weak_shifts = args.weak_shifts or stable_audit
     multiple_shifts = args.multiple_shifts or args.alarm_calibration or weak_shifts
@@ -80,12 +81,15 @@ def main():
         sizes['transition_tune'] = 64
     if typed_shifts:
         sizes.update(test=64,threshold=96,stable_audit=64,transition_tune=128)
+    if args.switch_threshold_shifts:
+        sizes['switch_tune'] = 80
     args.out.mkdir(parents=True,exist_ok=True)
     scheduler = Scheduler(args.out)
     _,ticket = scheduler.check(dict(kind='spectral-standard',ram=8*2**20,disk=sum(sizes.values())*64*1024,
                                     vram=0,limits=[]),hold=True)
     try:
-        seed_key = (560739 if args.hybrid_transition_shifts else 879143 if args.typed_transition_shifts else
+        seed_key = (894217 if args.switch_threshold_shifts else 560739 if args.hybrid_transition_shifts else
+                    879143 if args.typed_transition_shifts else
                     190673 if args.transition_shifts else
                     419837 if args.adaptive_window_shifts else 836907 if args.multiscale_shifts else
                     210489 if args.weak_shifts else 528491 if args.alarm_calibration else
@@ -107,7 +111,7 @@ def main():
                     typed = None
                     if typed_shifts:
                         changes = []
-                        if role in ('test','transition_tune'):
+                        if role in ('test','transition_tune','switch_tune'):
                             typed = 'step' if index%2 else 'slope'
                             changes = [int(rng.integers(27,35))]
                     elif multiple_shifts:

@@ -7,10 +7,30 @@ import numpy as np
 from spectrometer_online import (ChangeTracker,OnlineScale,SmoothSwitch,TwoStageTracker,blend_forecasts,intervals,
                                  match_events,multiscale_null_peaks,null_peak,replay,threshold_quantile)
 from spectrometer_weak_change import MULTISCALE_WINDOWS,WeakEvidence,WindowWeights
-from spectrometer_transition import DURATIONS,duration_model,fit_transition_policy,hybrid_duration,selected_duration
+from spectrometer_transition import (DURATIONS,SWITCH_THRESHOLDS,duration_model,fit_switch_policy,fit_transition_policy,
+                                     hybrid_duration,selected_duration,switch_candidate,tuned_hybrid_duration)
 
 
 class OnlineDrift(unittest.TestCase):
+    def test_switch_thresholds_fit_by_kind_and_horizon_with_sparse_fallback(self):
+        rows = []
+        for horizon,kind in ((1,'step'),(16,'slope')):
+            for series in range(8):
+                ratio = (1.2 if series<4 else 1.8) if kind=='step' else (1.05 if series<4 else 1.2)
+                for i,threshold in enumerate(SWITCH_THRESHOLDS):
+                    abrupt = threshold is not None and ratio>=threshold
+                    best_abrupt = kind=='slope' or series>=4
+                    width = 1. if abrupt==best_abrupt else 4.
+                    rows.append(dict(series=series,model=switch_candidate(i)+'_online',horizon_repeats=horizon,
+                                     alarm_age=0,alarm_index=1,alarm_ratio=ratio,alarm_kind=kind,quantity='zero_cm',
+                                     lower_95=-width,upper_95=width,observed=0.))
+        learned = fit_switch_policy(rows,(1,16))
+        self.assertEqual(learned['horizons']['1']['step']['min_ratio'],1.7)
+        self.assertEqual(learned['horizons']['16']['slope']['min_ratio'],1.)
+        self.assertIsNone(learned['horizons']['16']['step']['min_ratio'])
+        self.assertEqual(learned['horizons']['1']['slope']['source'],'fixed_hybrid')
+        self.assertEqual(learned['horizons']['1']['slope']['min_ratio'],1.4)
+
     def test_hybrid_rule_changes_only_confirmed_strong_slope_breaks(self):
         bands = ('near','moderate','high')
         plan = dict(hybrid_switch=dict(kind='slope',min_ratio=1.4),horizons={'4':dict(
@@ -66,6 +86,8 @@ class OnlineDrift(unittest.TestCase):
         bands = ('near','moderate','high')
         kind_durations = {'step':3,'slope':6}
         plan = dict(alarm_kinds=list(kind_durations),hybrid_switch=dict(kind='slope',min_ratio=1.),
+                    switch_policy={'horizons':{str(h):{kind:{'min_ratio':1.}
+                                                     for kind in kind_durations} for h in (1,4)}},
                     horizons={str(h):dict(
                     bands={band:dict(duration=duration) for band in bands},
                     kinds={kind:{'bands':{band:dict(duration=d) for band in bands}}
@@ -85,6 +107,8 @@ class OnlineDrift(unittest.TestCase):
         self.assertEqual(alarm['transition_durations']['typed_tuned'],dict.fromkeys((1,4),kind_durations[actual]))
         duration = 0 if actual=='slope' else kind_durations[actual]
         self.assertEqual(alarm['transition_durations']['hybrid_tuned'],dict.fromkeys((1,4),duration))
+        self.assertEqual(alarm['transition_durations']['hybrid_auto'],{1:0,4:0})
+        self.assertEqual(tuned_hybrid_duration(plan,4,1.05,actual),0)
         if duration==0:
             self.assertEqual(alarm['transition_weights']['hybrid_tuned'],{1:1.,4:1.})
             self.assertEqual(alarm['predictions']['hybrid_tuned'],alarm['predictions']['adaptive_windows'])
