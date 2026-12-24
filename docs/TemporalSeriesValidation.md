@@ -394,3 +394,34 @@ python tools/check-temporal-series.py out/temporal-typed-strong-data/test --roll
 python tools/check-spectral-ensemble.py --gpu 0 --rolling --policy-horizon 4 --monitor-origin 41 --monitor-standard out/temporal-typed-strong-data/test/test-001.csv --monitor-report out/temporal-typed-strong-check/report.json
 python tools/check-spectral-ensemble.py --gpu 0 --rolling --policy-horizon 4 --monitor-origin 42 --monitor-standard out/temporal-typed-strong-data/test/test-008.csv --monitor-report out/temporal-typed-strong-check/report.json
 ```
+
+## Гибридное переключение модели
+
+`--hybrid-transitions` сохраняет общий детектор и добавляет ветвь с правилом переключения по уже подтверждённой тревоге. Если обнаружен перелом наклона и подтверждённый балл не ниже **1,40 порога**, новая модель используется целиком с точки тревоги. Для скачка применяется плавная длительность из таблицы по типу, силе сигнала и горизонту. Для перелома с меньшим баллом тоже применяется эта таблица. Разметка синтетической серии используется при оценке после прогона. [Muggeo, регрессия с неизвестной точкой перелома](https://doi.org/10.1002/sim.1545).
+
+В плавной ветви переход сохраняет дисперсию внутри режимов и разброс прогнозов между режимами. При немедленном переключении прогноз и его модельная дисперсия берутся из новой подгонки. Каждый вариант получает одинаковое начальное масштабирование интервалов, а затем ведёт собственную отложенную онлайн-калибровку по выданным им прогнозам. Сравнение использует одинаковые 12 точек отсечения после тревоги, отдельно для скачков и переломов. [Raftery и соавт., дисперсия прогнозных смесей](https://doi.org/10.1175/MWR2906.1) · [Gneiting и Raftery, интервальная оценка](https://doi.org/10.1198/016214506000001437).
+
+```powershell
+python tools/generate-temporal-series.py --hybrid-transition-shifts --out out/temporal-hybrid-data
+python tools/check-temporal-series.py out/temporal-hybrid-data/test --rolling --online --hybrid-transitions --transition-tune out/temporal-hybrid-data/transition_tune --calibrate out/temporal-hybrid-data/calibration --alarm-calibrate out/temporal-hybrid-data/threshold --stable-audit out/temporal-hybrid-data/stable_audit --truth out/temporal-hybrid-data/truth.csv --pivot 8000 --kind synthetic --out out/temporal-hybrid-check
+```
+
+Новый начальный ключ генератора даёт пять независимых групп той же синтетической модели. Начальные интервалы определяются на 48 сериях, порог тревоги — на 96 стабильных сериях, длительность плавной ветви — на 128 сериях. Итоговый контроль состоит из 64 серий со сменами и 64 стабильных серий для аудита тревог. Обе ветви гибридного правила проверяются с общей шкалой RMSE в см⁻¹ и ppm и долей попаданий в 95%-е интервалы.
+
+Детектор сопоставил с разметкой 32 скачка и 31 перелом. Из них 31 скачок и 10 переломов превысили границу сильной тревоги. Плавная таблица снова выбрала три повтора для всех горизонтов. Ниже приведены RMSE нуля в см⁻¹ и число попаданий в 95%-й интервал на горизонте 16 повторов.
+
+| Область оценки | Сразу | Плавно по типу | Гибрид |
+|---|---:|---:|---:|
+| После сильного скачка | 0,03666 · 361/372 | 0,03727 · 363/372 | 0,03727 · 363/372 |
+| После сильного перелома | 0,07924 · 120/120 | 0,22642 · 110/120 | 0,07924 · 120/120 |
+| После всех тревог | 0,06513 · 755/766 | 0,15715 · 728/766 | 0,13285 · 738/766 |
+| Все контрольные прогнозы | 0,21329 · 1980/2624 | 0,22686 · 1953/2624 | 0,22228 · 1963/2624 |
+
+После сильного перелома RMSE наклона составила 37,86 ppm у гибридного и немедленного переключения и 109,00 ppm у плавного. Покрытие составило соответственно 120/120 и 110/120. После сильного скачка гибрид сохранил плавный прогноз. Средняя ширина интервала нуля после скачка при гибридном переключении составила 0,706 см⁻¹, при немедленном — 0,525 см⁻¹. На всём контроле наименьшую ошибку и наибольшее покрытие нуля на горизонте 16 показало немедленное переключение. Последовательные прогнозы одной серии зависимы.
+
+Решение о переключении и прогноз вычисляются на CPU. На AMD GPU через OpenCL спектральный расчёт с остаточной ковариацией выбранной ветви совпал с CPU в пределах численного допуска на горизонте четыре. Для скачка проверена смесь с долей новой модели 0,259, для перелома — новая модель с долей 1,0.
+
+```powershell
+python tools/check-spectral-ensemble.py --gpu 0 --rolling --policy-horizon 4 --monitor-origin 40 --monitor-standard out/temporal-hybrid-data/test/test-001.csv --monitor-report out/temporal-hybrid-check/report.json
+python tools/check-spectral-ensemble.py --gpu 0 --rolling --policy-horizon 4 --monitor-origin 38 --monitor-standard out/temporal-hybrid-data/test/test-002.csv --monitor-report out/temporal-hybrid-check/report.json
+```

@@ -14,7 +14,8 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'app'))
 from capacity import Scheduler,estimate
 from spectrometer_online import TRANSITION_REPEATS,intervals,match_events,threshold_quantile
 from spectrometer_weak_change import MULTISCALE_WINDOWS
-from spectrometer_transition import ALARM_KINDS,DURATIONS,POST_ALARM_REPEATS,confidence_band,fit_transition_policy
+from spectrometer_transition import (ALARM_KINDS,CONFIDENCE_EDGES,DURATIONS,POST_ALARM_REPEATS,confidence_band,
+                                     fit_transition_policy)
 import spectrometer_policy as policy
 from spectral_standard import analyze
 
@@ -251,7 +252,7 @@ def tune_transitions(paths,scheduler,pivot,windows,tuning,initial,seen,by_kind=F
 
 
 def online_report(cohorts,scheduler,pivot,windows,truth_path,percent,forecast_stream,two_stage=False,multiscale=False,
-                  adaptive_windows=False,typed_transitions=False):
+                  adaptive_windows=False,typed_transitions=False,hybrid_transitions=False):
     seen = set()
     initial_rows = []
     calibration_series = []
@@ -280,6 +281,8 @@ def online_report(cohorts,scheduler,pivot,windows,truth_path,percent,forecast_st
     if 'transition_tune' in cohorts:
         transition_plan,examples = tune_transitions(cohorts['transition_tune'],scheduler,pivot,windows,tuning,initial,
                                                    seen,typed_transitions)
+        if hybrid_transitions:
+            transition_plan['hybrid_switch'] = dict(kind='slope',min_ratio=CONFIDENCE_EDGES[-1])
         tuning.update(transition_policy=transition_plan,transition_series=examples)
     truth = None
     truth_kinds = {}
@@ -455,8 +458,12 @@ def main():
     parser.add_argument('--adaptive-windows',action='store_true',help='compare adaptive window weights and smooth switching')
     parser.add_argument('--transition-tune',type=Path,nargs='+',help='independent series for selecting transition duration')
     parser.add_argument('--typed-transitions',action='store_true',help='select duration separately for steps and slope breaks')
+    parser.add_argument('--hybrid-transitions',action='store_true',
+                        help='switch immediately after strong slope breaks and smooth the other transitions')
     parser.add_argument('--stable-audit',type=Path,nargs='+',help='independent stable series for an alarm-only audit')
     args = parser.parse_args()
+    if args.hybrid_transitions:
+        args.typed_transitions = True
     if args.typed_transitions and not args.transition_tune:
         parser.error('--typed-transitions requires --transition-tune.')
     if args.transition_tune:
@@ -523,7 +530,7 @@ def main():
     # Bound accumulated report records as well as each fit's workspace.
     fields = len(windows[0]) if windows is not None else 1
     records_per_horizon = 24 if args.adaptive else 12
-    records_per_origin = (20 if args.typed_transitions else 16 if args.transition_tune else
+    records_per_origin = (24 if args.hybrid_transitions else 20 if args.typed_transitions else 16 if args.transition_tune else
                           12 if args.adaptive_windows else 8 if args.multiscale else
                           14 if args.two_stage else 10 if args.alarm_calibrate else 6)
     if args.online:
@@ -549,7 +556,7 @@ def main():
                 with staged.open('w',encoding='utf-8-sig',newline='') as stream:
                     series,metrics,alarms,detection,initial,calibration_series,tuning = online_report(
                         cohorts,scheduler,args.pivot,windows,args.truth,args.false_alarm_percent,stream,
-                        args.two_stage,args.multiscale,args.adaptive_windows,args.typed_transitions)
+                        args.two_stage,args.multiscale,args.adaptive_windows,args.typed_transitions,args.hybrid_transitions)
                 staged.replace(targets[2])
             metadata = dict(data_kind=args.kind,validation='online_replay',nominal_coverage=.95,
                             min_train_n=windows[1],horizons_repeats=windows[0],pivot_cm=args.pivot,

@@ -32,6 +32,13 @@ def selected_duration(policy,horizon,ratio,kind=None):
     return entry['bands'][band]['duration']
 
 
+def hybrid_duration(policy,horizon,ratio,kind):
+    switch = policy['hybrid_switch']
+    if kind==switch['kind'] and ratio>=switch['min_ratio']:
+        return 0
+    return selected_duration(policy,horizon,ratio,kind)
+
+
 def fit_transition_policy(rows,horizons,*,by_kind=False):
     """Use only the supplied tuning series, weighting a series once per objective."""
     model_durations = {f'{duration_model(d)}_online':d for d in DURATIONS}

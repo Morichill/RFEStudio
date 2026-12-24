@@ -76,6 +76,8 @@ def compare(adapter,standard=False,repeatability=False,temporal=False,rolling=Fa
                             if 'transition_policy' in settings:
                                 transition_plan = settings['transition_policy']
                                 name = 'typed_tuned' if 'alarm_kinds' in transition_plan else 'adaptive_tuned'
+                                if 'hybrid_switch' in transition_plan:
+                                    name = 'hybrid_tuned'
                         windows = analyze(dict(lines=reference_rows(path),pivot=pivot),
                                           windows=((horizon,),warmup),monitor=True,
                                           alarm_threshold=threshold,weak_threshold=weak_threshold,
@@ -88,7 +90,8 @@ def compare(adapter,standard=False,repeatability=False,temporal=False,rolling=Fa
                         model = fold['predictions'][name]
                         selected_threshold = {'multiple_tuned':threshold,'two_stage':weak_threshold,
                                               'multiscale':multiscale_threshold,'adaptive_smooth':adaptive_threshold,
-                                              'adaptive_tuned':adaptive_threshold,'typed_tuned':adaptive_threshold}.get(name)
+                                              'adaptive_tuned':adaptive_threshold,'typed_tuned':adaptive_threshold,
+                                              'hybrid_tuned':adaptive_threshold}.get(name)
                         print('Online temporal origin:',origin,'active after repeats',fold['starts'][name],
                               'horizon',horizon,'detector',name,'threshold',selected_threshold,'tau_s',model['tau_s'])
                         if transition_plan is not None:

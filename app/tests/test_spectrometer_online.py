@@ -7,10 +7,21 @@ import numpy as np
 from spectrometer_online import (ChangeTracker,OnlineScale,SmoothSwitch,TwoStageTracker,blend_forecasts,intervals,
                                  match_events,multiscale_null_peaks,null_peak,replay,threshold_quantile)
 from spectrometer_weak_change import MULTISCALE_WINDOWS,WeakEvidence,WindowWeights
-from spectrometer_transition import DURATIONS,duration_model,fit_transition_policy,selected_duration
+from spectrometer_transition import DURATIONS,duration_model,fit_transition_policy,hybrid_duration,selected_duration
 
 
 class OnlineDrift(unittest.TestCase):
+    def test_hybrid_rule_changes_only_confirmed_strong_slope_breaks(self):
+        bands = ('near','moderate','high')
+        plan = dict(hybrid_switch=dict(kind='slope',min_ratio=1.4),horizons={'4':dict(
+                    bands={b:dict(duration=6) for b in bands},
+                    kinds={kind:dict(bands={b:dict(duration=duration) for b in bands})
+                           for kind,duration in (('step',3),('slope',9))})})
+        self.assertEqual(hybrid_duration(plan,4,1.4,'slope'),0)
+        self.assertEqual(hybrid_duration(plan,4,np.nextafter(1.4,0.),'slope'),9)
+        self.assertEqual(hybrid_duration(plan,4,2.,'step'),3)
+        self.assertEqual(hybrid_duration(plan,4,2.,None),6)
+
     def test_typed_policy_can_learn_different_transitions_for_strong_alarms(self):
         rows = []
         for kind,best in (('step',3),('slope',9)):
@@ -54,7 +65,8 @@ class OnlineDrift(unittest.TestCase):
         variance = np.broadcast_to(np.eye(2)*1.e-6,(len(clock),2,2))
         bands = ('near','moderate','high')
         kind_durations = {'step':3,'slope':6}
-        plan = dict(alarm_kinds=list(kind_durations),horizons={str(h):dict(
+        plan = dict(alarm_kinds=list(kind_durations),hybrid_switch=dict(kind='slope',min_ratio=1.),
+                    horizons={str(h):dict(
                     bands={band:dict(duration=duration) for band in bands},
                     kinds={kind:{'bands':{band:dict(duration=d) for band in bands}}
                            for kind,d in kind_durations.items()})
@@ -71,6 +83,11 @@ class OnlineDrift(unittest.TestCase):
         actual = alarm['events']['adaptive_windows']['change_kind']
         self.assertEqual(alarm['alarm_kind'],actual)
         self.assertEqual(alarm['transition_durations']['typed_tuned'],dict.fromkeys((1,4),kind_durations[actual]))
+        duration = 0 if actual=='slope' else kind_durations[actual]
+        self.assertEqual(alarm['transition_durations']['hybrid_tuned'],dict.fromkeys((1,4),duration))
+        if duration==0:
+            self.assertEqual(alarm['transition_weights']['hybrid_tuned'],{1:1.,4:1.})
+            self.assertEqual(alarm['predictions']['hybrid_tuned'],alarm['predictions']['adaptive_windows'])
 
     def test_window_weights_learn_from_arrived_measurements(self):
         clock = np.arange(60)*60.
