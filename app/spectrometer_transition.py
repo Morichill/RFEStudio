@@ -14,6 +14,7 @@ ALARM_KINDS = ('step','slope')
 MIN_SERIES = 6
 SWITCH_THRESHOLDS = (None,2.,1.7,1.4,1.15,1.)
 NOISE_SWITCH = dict(window_repeats=16,lag_repeats=2,min_multiplier=.75,max_multiplier=1.6)
+NOISE_STRENGTHS = (0.,.25,.5,.75,1.,1.5,2.)
 
 
 def local_noise_scale(clock,values):
@@ -74,6 +75,10 @@ def switch_candidate(index):
     return f'switch_candidate_{index}'
 
 
+def strength_candidate(index):
+    return f'strength_candidate_{index}'
+
+
 def threshold_duration(policy,horizon,ratio,kind,threshold):
     if threshold is not None and ratio>=threshold:
         return 0
@@ -93,28 +98,40 @@ def tuned_switch_threshold(policy,horizon,kind,multiplier=1.):
     return None if base is None else max(1.,base*multiplier)
 
 
-def fit_switch_policy(rows,horizons):
+def step_noise_threshold(policy,horizon,kind,multiplier,strength):
+    if kind=='slope':
+        return 1.
+    config = policy['noise_switch']
+    effective = min(config['max_multiplier'],max(config['min_multiplier'],multiplier**strength))
+    return tuned_switch_threshold(policy,horizon,kind,effective)
+
+
+def fit_switch_policy(rows,horizons,*,noise_strength=False):
     """Score paired first-alarm forecasts for each candidate and horizon."""
-    models = {f'{switch_candidate(i)}_online':i for i in range(len(SWITCH_THRESHOLDS))}
+    grid = NOISE_STRENGTHS if noise_strength else SWITCH_THRESHOLDS
+    candidate_name = strength_candidate if noise_strength else switch_candidate
+    parameter = 'strength' if noise_strength else 'min_ratio'
+    kinds = ('step',) if noise_strength else ALARM_KINDS
+    models = {f'{candidate_name(i)}_online':i for i in range(len(grid))}
     groups = defaultdict(list)
     for row in rows:
-        if (row['model'] in models and row['alarm_index']==1 and row['alarm_kind'] in ALARM_KINDS
+        if (row['model'] in models and row['alarm_index']==1 and row['alarm_kind'] in kinds
                 and row['alarm_age']<POST_ALARM_REPEATS):
             groups[row['horizon_repeats'],row['alarm_kind']].append(row)
     horizons_policy = {}
     for h in horizons:
         entries = {}
-        for kind in ALARM_KINDS:
-            baseline = CONFIDENCE_EDGES[-1] if kind=='slope' else None
+        for kind in kinds:
+            baseline = 1. if noise_strength else CONFIDENCE_EDGES[-1] if kind=='slope' else None
             records = groups[h,kind]
             widths,series = defaultdict(list),defaultdict(set)
             for row in records:
                 i = models[row['model']]
-                if SWITCH_THRESHOLDS[i]==baseline:
+                if grid[i]==baseline:
                     widths[row['quantity']].append(row['upper_95']-row['lower_95'])
                 series[i].add(row['series'])
             count = len(series[0])
-            if count and any(series[i]!=series[0] for i in range(len(SWITCH_THRESHOLDS))):
+            if any(series[i]!=series[0] for i in range(len(grid))):
                 raise ValueError('Кандидаты порога должны проверяться на одних и тех же сериях.')
             scales = {q:max(math.fsum(values)/len(values),1.e-12) for q,values in widths.items()}
             losses,immediate = defaultdict(lambda:defaultdict(list)),defaultdict(set)
@@ -123,20 +140,22 @@ def fit_switch_policy(rows,horizons):
                 lo,hi,y = row['lower_95'],row['upper_95'],row['observed']
                 score = (hi-lo+40.*(max(lo-y,0.)+max(y-hi,0.)))/scales[row['quantity']]
                 losses[i][row['series']].append(score)
-                threshold = SWITCH_THRESHOLDS[i]
-                if threshold is not None and row['alarm_ratio']>=threshold:
+                threshold = grid[i]
+                abrupt = (row['chosen_duration']==0 if noise_strength else
+                          threshold is not None and row['alarm_ratio']>=threshold)
+                if abrupt:
                     immediate[i].add(row['series'])
             candidates = []
-            for i,threshold in enumerate(SWITCH_THRESHOLDS):
+            for i,value in enumerate(grid):
                 means = [math.fsum(values)/len(values) for values in losses[i].values()]
-                candidates.append(dict(min_ratio=threshold,score=math.fsum(means)/len(means) if means else None,
-                                       immediate_series=len(immediate[i])))
-            best = (min(candidates,key=lambda x:(x['score'],x['min_ratio']!=baseline))
-                    if count>=MIN_SERIES else dict(min_ratio=baseline))
-            entries[kind] = dict(min_ratio=best['min_ratio'],series_n=count,
-                                 source='tuned' if count>=MIN_SERIES else 'fixed_hybrid',candidates=candidates)
+                candidates.append({parameter:value,'score':math.fsum(means)/len(means) if means else None,
+                                   'immediate_series':len(immediate[i])})
+            best = min(candidates,key=lambda x:(x['score'],x[parameter]!=baseline)) if count>=MIN_SERIES else None
+            fallback = 'current_strength' if noise_strength else 'fixed_hybrid'
+            entries[kind] = {parameter:best[parameter] if best is not None else baseline,'series_n':count,
+                             'source':'tuned' if best is not None else fallback,'candidates':candidates}
         horizons_policy[str(h)] = entries
-    return dict(candidates=list(SWITCH_THRESHOLDS),min_series=MIN_SERIES,
+    return dict(candidates=list(grid),min_series=MIN_SERIES,
                 post_alarm_repeats=POST_ALARM_REPEATS,horizons=horizons_policy)
 
 

@@ -84,6 +84,8 @@ def compare(adapter,standard=False,repeatability=False,temporal=False,rolling=Fa
                                     name = 'hybrid_noise'
                                 if transition_plan.get('step_noise_switch'):
                                     name = 'hybrid_step_noise'
+                                if 'noise_strength_policy' in transition_plan:
+                                    name = 'hybrid_step_tuned'
                                 if switch_override is not None:
                                     name = switch_override
                         windows = analyze(dict(lines=reference_rows(path),pivot=pivot),
@@ -100,7 +102,8 @@ def compare(adapter,standard=False,repeatability=False,temporal=False,rolling=Fa
                                               'multiscale':multiscale_threshold,'adaptive_smooth':adaptive_threshold,
                                               'adaptive_tuned':adaptive_threshold,'typed_tuned':adaptive_threshold,
                                               'hybrid_tuned':adaptive_threshold,'hybrid_auto':adaptive_threshold,
-                                              'hybrid_noise':adaptive_threshold,'hybrid_step_noise':adaptive_threshold}.get(name)
+                                              'hybrid_noise':adaptive_threshold,'hybrid_step_noise':adaptive_threshold,
+                                              'hybrid_step_tuned':adaptive_threshold}.get(name)
                         print('Online temporal origin:',origin,'active after repeats',fold['starts'][name],
                               'horizon',horizon,'detector',name,'threshold',selected_threshold,'tau_s',model['tau_s'])
                         if transition_plan is not None:
@@ -187,6 +190,8 @@ if __name__=='__main__':
                           help='use the frozen cutoff from a noise-switch report')
     switches.add_argument('--monitor-noise-switch',dest='monitor_switch',action='store_const',const='hybrid_noise',
                           help='use noise adaptation for both alarm kinds')
+    switches.add_argument('--monitor-step-noise-switch',dest='monitor_switch',action='store_const',const='hybrid_step_noise',
+                          help='use a single strength for step noise at every horizon')
     args = parser.parse_args()
     if args.rolling and (args.standard or args.repeatability or args.temporal):
         parser.error('--rolling selects its own calibration mode.')
@@ -220,6 +225,8 @@ if __name__=='__main__':
             parser.error(f'Не удалось прочитать порог онлайн-детектора: {exc}')
     if args.monitor_switch and (monitor_report is None or 'noise_switch' not in settings.get('transition_policy',{})):
         parser.error('Switch override requires a report with online noise adaptation.')
+    if args.monitor_switch=='hybrid_step_noise' and not settings['transition_policy'].get('step_noise_switch'):
+        parser.error('--monitor-step-noise-switch requires a report with step-only noise adaptation.')
     monitor = ((args.monitor_standard,args.monitor_origin,args.policy_horizon,monitor_report,args.monitor_switch)
                if args.monitor_standard else None)
     compare(args.gpu,args.standard,args.repeatability,args.temporal,args.rolling,decision,args.policy_standard,monitor)

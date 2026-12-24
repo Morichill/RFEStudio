@@ -8,12 +8,36 @@ import numpy as np
 from spectrometer_online import (ChangeTracker,OnlineScale,SmoothSwitch,TwoStageTracker,blend_forecasts,intervals,
                                  match_events,multiscale_null_peaks,null_peak,replay,threshold_quantile)
 from spectrometer_weak_change import MULTISCALE_WINDOWS,WeakEvidence,WindowWeights
-from spectrometer_transition import (DURATIONS,NOISE_SWITCH,SWITCH_THRESHOLDS,SwitchNoise,duration_model,
+from spectrometer_transition import (DURATIONS,NOISE_STRENGTHS,NOISE_SWITCH,SWITCH_THRESHOLDS,SwitchNoise,duration_model,
                                      fit_switch_policy,fit_transition_policy,hybrid_duration,local_noise_scale,
-                                     selected_duration,switch_candidate,tuned_hybrid_duration,tuned_switch_threshold)
+                                     selected_duration,step_noise_threshold,strength_candidate,switch_candidate,
+                                     tuned_hybrid_duration,tuned_switch_threshold)
 
 
 class OnlineDrift(unittest.TestCase):
+    def test_noise_strength_fits_each_horizon_and_keeps_current_strength_on_ties(self):
+        rows = []
+        for horizon,count,best in ((1,6,.25),(4,6,1.5),(8,6,None),(16,5,0.)):
+            for i,strength in enumerate(NOISE_STRENGTHS):
+                width = .1 if best is None else .1+abs(strength-best)
+                for series in range(count):
+                    rows.append(dict(model=strength_candidate(i)+'_online',series=series,horizon_repeats=horizon,
+                                     alarm_index=1,alarm_age=0,alarm_kind='step',quantity='zero_cm',chosen_duration=0,
+                                     lower_95=-width,upper_95=width,observed=0.))
+        learned = fit_switch_policy(rows,(1,4,8,16),noise_strength=True)['horizons']
+        self.assertEqual([learned[str(h)]['step']['strength'] for h in (1,4,8,16)],[.25,1.5,1.,1.])
+        self.assertEqual(learned['16']['step']['source'],'current_strength')
+
+    def test_step_strength_preserves_limits_and_the_two_baseline_values(self):
+        plan = dict(noise_switch=dict(NOISE_SWITCH),hybrid_switch=dict(kind='slope',min_ratio=1.4),
+                    switch_policy={'horizons':{'4':dict(step=dict(min_ratio=1.2)),'8':dict(step=dict(min_ratio=None))}})
+        self.assertAlmostEqual(step_noise_threshold(plan,4,'step',1.6,0.),1.2)
+        self.assertAlmostEqual(step_noise_threshold(plan,4,'step',1.4,1.),1.68)
+        self.assertAlmostEqual(step_noise_threshold(plan,4,'step',1.6,2.),1.92)
+        self.assertEqual(step_noise_threshold(plan,4,'step',.75,2.),1.)
+        self.assertEqual(step_noise_threshold(plan,4,'slope',1.6,2.),1.)
+        self.assertIsNone(step_noise_threshold(plan,8,'step',1.6,2.))
+
     def test_step_noise_switch_uses_noise_only_for_steps(self):
         clock = np.arange(53)*60.
         values = np.zeros((len(clock),2))
@@ -22,6 +46,8 @@ class OnlineDrift(unittest.TestCase):
         variance = np.broadcast_to(np.eye(2)*1.e-6,(len(clock),2,2))
         horizons = (1,4)
         plan = dict(noise_switch=dict(NOISE_SWITCH),step_noise_switch=True,
+                    noise_strength_policy={'horizons':{'1':dict(step=dict(strength=0.)),
+                                                       '4':dict(step=dict(strength=1.))}},
                     hybrid_switch=dict(kind='slope',min_ratio=1.4),
                     switch_policy={'horizons':{str(h):dict(step=dict(min_ratio=1.2),slope=dict(min_ratio=1.))
                                                for h in horizons}},
@@ -43,11 +69,13 @@ class OnlineDrift(unittest.TestCase):
             self.assertEqual(fold['predictions']['hybrid_noise'],fold['predictions']['hybrid_step_noise'])
             self.assertEqual(fold['transition_durations']['hybrid_step_noise'],{1:3,4:3})
             self.assertEqual(fold['alarm_switch_thresholds']['hybrid_step_noise'],{1:1.92,4:1.92})
+            self.assertEqual(fold['transition_durations']['hybrid_step_tuned'],{1:0,4:3})
         fold = folds[42]
         self.assertEqual(fold['transition_durations']['hybrid_noise'],{1:3,4:3})
         self.assertEqual(fold['transition_durations']['hybrid_step_noise'],{1:0,4:0})
         self.assertEqual(fold['alarm_switch_thresholds']['hybrid_step_noise'],{1:1.,4:1.})
         self.assertEqual(fold['predictions']['hybrid_step_noise'],fold['predictions']['adaptive_windows'])
+        self.assertEqual(fold['predictions']['hybrid_step_tuned'],fold['predictions']['adaptive_windows'])
         np.testing.assert_allclose(fold['predictions']['hybrid_step_noise']['prediction'],[[.27,-.02],[.33,.01]],atol=1.e-9)
 
     def test_switch_noise_scales_with_noise_and_cancels_irregular_linear_drift(self):

@@ -5,8 +5,9 @@ import numpy as np
 
 from spectrometer_temporal import CHANGE_SCORE,detect_change,model
 from spectrometer_policy import QUANTITIES
-from spectrometer_transition import (DURATIONS,POST_ALARM_REPEATS,SWITCH_THRESHOLDS,TRANSITION_REPEATS,SwitchNoise,duration_model,
-                                     hybrid_duration,selected_duration,switch_candidate,threshold_duration,
+from spectrometer_transition import (DURATIONS,NOISE_STRENGTHS,POST_ALARM_REPEATS,SWITCH_THRESHOLDS,TRANSITION_REPEATS,
+                                     SwitchNoise,duration_model,hybrid_duration,selected_duration,step_noise_threshold,
+                                     strength_candidate,switch_candidate,threshold_duration,
                                      tuned_hybrid_duration,tuned_switch_threshold)
 from spectrometer_weak_change import MULTISCALE_WINDOWS,SINGLE_WINDOW,WeakEvidence
 
@@ -207,7 +208,9 @@ def replay(clock,values,covariances,transform,horizons,min_train,centre_variance
     if weak_threshold is not None:
         trackers['two_stage'] = TwoStageTracker(clock[:min_train],values[:min_train],weak_threshold)
     switch_search = isinstance(transition_plan,dict) and transition_plan.get('switch_grid',False)
-    if multiscale_threshold is not None and transition_plan!='candidates' and not switch_search:
+    strength_search = isinstance(transition_plan,dict) and transition_plan.get('noise_strength_grid',False)
+    first_alarm_only = switch_search or strength_search
+    if multiscale_threshold is not None and transition_plan!='candidates' and not first_alarm_only:
         trackers['multiscale'] = TwoStageTracker(clock[:min_train],values[:min_train],multiscale_threshold,MULTISCALE_WINDOWS)
     smooth,candidates,tuned = None,{},{}
     switch_noise = None
@@ -223,6 +226,10 @@ def replay(clock,values,covariances,transform,horizons,min_train,centre_variance
             elif switch_search:
                 tuned = {switch_candidate(i):{h:SmoothSwitch() for h in horizons}
                          for i in range(len(SWITCH_THRESHOLDS))}
+            elif strength_search:
+                tuned = {strength_candidate(i):{h:SmoothSwitch() for h in horizons}
+                         for i in range(len(NOISE_STRENGTHS))}
+                switch_noise = SwitchNoise(clock,values,min_train,transition_plan['noise_switch'])
             elif transition_plan is not None:
                 tuned['adaptive_tuned'] = {h:SmoothSwitch() for h in horizons}
                 if 'alarm_kinds' in transition_plan:
@@ -236,8 +243,10 @@ def replay(clock,values,covariances,transform,horizons,min_train,centre_variance
                         switch_noise = SwitchNoise(clock,values,min_train,transition_plan['noise_switch'])
                         if transition_plan.get('step_noise_switch'):
                             tuned['hybrid_step_noise'] = {h:SmoothSwitch() for h in horizons}
+                        if 'noise_strength_policy' in transition_plan:
+                            tuned['hybrid_step_tuned'] = {h:SmoothSwitch() for h in horizons}
     for n in range(min_train,len(clock)+1):
-        if switch_search and alarm_n is not None and n-alarm_n>=POST_ALARM_REPEATS:
+        if first_alarm_only and alarm_n is not None and n-alarm_n>=POST_ALARM_REPEATS:
             break
         steps = [] if alarms_only else [h for h in horizons if n+h<=len(clock)]
         targets = np.asarray([n-1+h for h in steps],dtype=int)
@@ -272,7 +281,7 @@ def replay(clock,values,covariances,transform,horizons,min_train,centre_variance
             fold.update(local_noise_ratio=noise_ratio,noise_multiplier=multiplier)
         if smooth is not None:
             if 'adaptive_windows' in events:
-                if switch_search and alarm_index:
+                if first_alarm_only and alarm_index:
                     break
                 alarm_index += 1
                 cut = starts['adaptive_windows']
@@ -280,13 +289,25 @@ def replay(clock,values,covariances,transform,horizons,min_train,centre_variance
                 event = events['adaptive_windows']
                 ratio = event['score']/max(adaptive_threshold,1.e-12)
                 alarm_kind = event['change_kind']
-                if switch_noise is not None:
+                if strength_search:
+                    if alarm_kind!='step':
+                        break
+                    alarm_switch_thresholds = {
+                        strength_candidate(i):{h:step_noise_threshold(transition_plan,h,alarm_kind,multiplier,value)
+                                               for h in horizons}
+                        for i,value in enumerate(NOISE_STRENGTHS)}
+                elif switch_noise is not None:
                     alarm_switch_thresholds = {
                         name:{h:tuned_switch_threshold(transition_plan,h,alarm_kind,factor) for h in horizons}
                         for name,factor in (('hybrid_auto',1.),('hybrid_noise',multiplier))}
                     if 'hybrid_step_noise' in tuned:
                         alarm_switch_thresholds['hybrid_step_noise'] = (
                             dict.fromkeys(horizons,1.) if alarm_kind=='slope' else alarm_switch_thresholds['hybrid_noise'])
+                    if 'hybrid_step_tuned' in tuned:
+                        strengths = transition_plan['noise_strength_policy']['horizons']
+                        alarm_switch_thresholds['hybrid_step_tuned'] = {
+                            h:step_noise_threshold(transition_plan,h,alarm_kind,multiplier,strengths[str(h)]['step']['strength'])
+                            for h in horizons}
                 smooth.switch(n,cut)
                 for d,switch in candidates.items():
                     switch.switch(n,cut,d)
@@ -315,7 +336,7 @@ def replay(clock,values,covariances,transform,horizons,min_train,centre_variance
                     starts[name] = switch.start
                 if transition_plan is not None:
                     fold.update(alarm_age=n-alarm_n if alarm_n is not None else None,alarm_ratio=ratio,alarm_kind=alarm_kind)
-                    if switch_search or 'hybrid_auto' in tuned:
+                    if first_alarm_only or 'hybrid_auto' in tuned:
                         fold['alarm_index'] = alarm_index
                 for name,switches in tuned.items():
                     pieces = [mixed(switches[h]) for h in steps]
@@ -338,6 +359,7 @@ def intervals(repeats,folds,initial):
     states = {(name,step,q):OnlineScale(scale)
               for name in ('multiple','multiple_tuned','two_stage','multiscale','adaptive_windows','adaptive_smooth',
                            'adaptive_tuned','typed_tuned','hybrid_tuned','hybrid_auto','hybrid_noise','hybrid_step_noise',
+                           'hybrid_step_tuned',*(strength_candidate(i) for i in range(len(NOISE_STRENGTHS))),
                            *sorted(extra),
                            *(switch_candidate(i) for i in range(len(SWITCH_THRESHOLDS))))
               for (step,q),scale in initial.items()}

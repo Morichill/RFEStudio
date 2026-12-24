@@ -14,8 +14,8 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'app'))
 from capacity import Scheduler,estimate
 from spectrometer_online import TRANSITION_REPEATS,intervals,match_events,threshold_quantile
 from spectrometer_weak_change import MULTISCALE_WINDOWS
-from spectrometer_transition import (ALARM_KINDS,CONFIDENCE_EDGES,DURATIONS,NOISE_SWITCH,POST_ALARM_REPEATS,SWITCH_THRESHOLDS,
-                                     confidence_band,fit_switch_policy,fit_transition_policy)
+from spectrometer_transition import (ALARM_KINDS,CONFIDENCE_EDGES,DURATIONS,NOISE_STRENGTHS,NOISE_SWITCH,POST_ALARM_REPEATS,
+                                     SWITCH_THRESHOLDS,confidence_band,fit_switch_policy,fit_transition_policy)
 import spectrometer_policy as policy
 from spectral_standard import analyze
 
@@ -224,9 +224,12 @@ def merge_online_metrics(parts):
 def transition_samples(paths,scheduler,pivot,windows,tuning,initial,seen,plan='candidates'):
     examples,records = [],[]
     fields = ('model','quantity','horizon_repeats','alarm_age','alarm_ratio','alarm_kind','observed','lower_95','upper_95')
-    switch_search = plan!='candidates'
-    if switch_search:
+    candidate_prefix = None
+    if plan!='candidates':
+        candidate_prefix = 'strength_candidate_' if plan.get('noise_strength_grid') else 'switch_candidate_'
         fields += ('alarm_index',)
+    if candidate_prefix=='strength_candidate_':
+        fields += ('chosen_duration',)
     for index,path in enumerate(paths,1):
         rows,raw = load(path)
         digest = hashlib.sha256(raw).hexdigest()
@@ -247,7 +250,7 @@ def transition_samples(paths,scheduler,pivot,windows,tuning,initial,seen,plan='c
                 for row in forecasts:
                     if (row['model'].endswith('_online') and row['alarm_age'] is not None
                             and row['alarm_age']<POST_ALARM_REPEATS
-                            and (not switch_search or row['model'].startswith('switch_candidate_'))):
+                            and (candidate_prefix is None or row['model'].startswith(candidate_prefix))):
                         records.append(dict(series=index,**{key:row[key] for key in fields}))
             examples.append(dict(file=path.name,source_sha256=digest,alarms=count))
         finally:
@@ -299,6 +302,12 @@ def online_report(cohorts,scheduler,pivot,windows,truth_path,percent,forecast_st
             if step_noise_switch:
                 transition_plan['step_noise_switch'] = True
             tuning['switch_series'] = examples
+            del samples
+        if 'noise_strength_tune' in cohorts:
+            samples,examples = transition_samples(cohorts['noise_strength_tune'],scheduler,pivot,windows,tuning,initial,
+                                                   seen,dict(transition_plan,noise_strength_grid=True))
+            transition_plan['noise_strength_policy'] = fit_switch_policy(samples,windows[0],noise_strength=True)
+            tuning['noise_strength_series'] = examples
             del samples
     truth = None
     truth_kinds = {}
@@ -480,8 +489,12 @@ def main():
     parser.add_argument('--noise-adaptive-switch',action='store_true',help='compare online noise adaptation with tuned thresholds')
     parser.add_argument('--step-noise-switch',action='store_true',
                         help='compare both noise policies, including adaptation only after step alarms')
+    parser.add_argument('--noise-strength-tune',type=Path,nargs='+',
+                        help='independent noisy series for tuning step-noise strength by horizon')
     parser.add_argument('--stable-audit',type=Path,nargs='+',help='independent stable series for an alarm-only audit')
     args = parser.parse_args()
+    if args.noise_strength_tune:
+        args.step_noise_switch = True
     if args.step_noise_switch:
         args.noise_adaptive_switch = True
     if args.noise_adaptive_switch and not args.switch_tune:
@@ -538,6 +551,8 @@ def main():
             cohorts['transition_tune'] = source_paths(args.transition_tune)
         if args.switch_tune:
             cohorts['switch_tune'] = source_paths(args.switch_tune)
+        if args.noise_strength_tune:
+            cohorts['noise_strength_tune'] = source_paths(args.noise_strength_tune)
     except ValueError as exc:
         parser.error(str(exc))
     sources = [file for files in cohorts.values() for file in files]
@@ -558,7 +573,7 @@ def main():
     # Bound accumulated report records as well as each fit's workspace.
     fields = len(windows[0]) if windows is not None else 1
     records_per_horizon = 24 if args.adaptive else 12
-    records_per_origin = (36 if args.step_noise_switch else 32 if args.noise_adaptive_switch else
+    records_per_origin = (40 if args.noise_strength_tune else 36 if args.step_noise_switch else 32 if args.noise_adaptive_switch else
                           28 if args.switch_tune else 24 if args.hybrid_transitions else
                           20 if args.typed_transitions else 16 if args.transition_tune else
                           12 if args.adaptive_windows else 8 if args.multiscale else
@@ -573,6 +588,9 @@ def main():
             if args.switch_tune:
                 switch_ram = len(cohorts['switch_tune'])*POST_ALARM_REPEATS*fields*2*len(SWITCH_THRESHOLDS)*512
                 training_ram = max(training_ram,switch_ram)
+            if args.noise_strength_tune:
+                strength_ram = len(cohorts['noise_strength_tune'])*POST_ALARM_REPEATS*fields*2*len(NOISE_STRENGTHS)*512
+                training_ram = max(training_ram,strength_ram)
             ram += training_ram
     else:
         rows = len(sources)*(records_per_horizon if automatic else 128*8)*fields

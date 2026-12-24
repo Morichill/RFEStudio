@@ -69,9 +69,12 @@ def main():
     modes.add_argument('--hybrid-transition-shifts',action='store_true',help='generate a new control for hybrid switching')
     modes.add_argument('--switch-threshold-shifts',action='store_true',help='generate independent immediate-switch tuning data')
     modes.add_argument('--noise-switch-shifts',action='store_true',help='stress switching on independent noise regimes')
+    parser.add_argument('--noise-strength-cohort',action='store_true',help='add noisy step series for tuning correction strength')
     args = parser.parse_args()
     if args.seed is not None and args.seed<0:
         parser.error('--seed must be nonnegative.')
+    if args.noise_strength_cohort and not args.noise_switch_shifts:
+        parser.error('--noise-strength-cohort requires --noise-switch-shifts.')
     typed_shifts = (args.typed_transition_shifts or args.hybrid_transition_shifts or
                     args.switch_threshold_shifts or args.noise_switch_shifts)
     stable_audit = args.multiscale_shifts or args.adaptive_window_shifts or args.transition_shifts or typed_shifts
@@ -90,6 +93,8 @@ def main():
         sizes.update(test=64,threshold=96,stable_audit=64,transition_tune=128)
     if args.switch_threshold_shifts or args.noise_switch_shifts:
         sizes['switch_tune'] = 80
+    if args.noise_strength_cohort:
+        sizes['noise_strength_tune'] = 96
     args.out.mkdir(parents=True,exist_ok=True)
     scheduler = Scheduler(args.out)
     _,ticket = scheduler.check(dict(kind='spectral-standard',ram=8*2**20,disk=sum(sizes.values())*64*1024,
@@ -123,11 +128,13 @@ def main():
                         if role in ('test','transition_tune','switch_tune'):
                             typed = 'step' if index%2 else 'slope'
                             changes = [int(rng.integers(27,35))]
-                        if args.noise_switch_shifts and role in ('test','stable_audit'):
+                        if args.noise_switch_shifts and role in ('test','stable_audit','noise_strength_tune'):
                             # Cross noise direction with change type and restore baseline later.
                             factor = rng.uniform(2.2,3.8) if (index-1)%4<2 else rng.uniform(.25,.55)
                             noise_shifts = [(int(rng.integers(24,28)),factor),(int(rng.integers(56,62)),1.)]
-                            if role=='test':
+                            if role=='noise_strength_tune':
+                                typed = 'step'
+                            if role!='stable_audit':
                                 changes = [int(rng.integers(38,46))]
                     elif multiple_shifts:
                         changes = []
