@@ -209,7 +209,7 @@ def pic_buffers(cfg):
 
 
 class GPU:
-    def __init__(self, index, maximum, extended=False, spatial=False, angular=False, pic=None):
+    def __init__(self, index, maximum, extended=False, spatial=False, angular=False, pic=None, *, rf_rows=0):
         try:
             self.cl = library()
         except OSError as exc:
@@ -229,6 +229,9 @@ class GPU:
         if angular:
             # The input tail doubles as a second directional flight buffer.
             extra = (15*2**20, 20*2**20, 12*2**20)
+        if rf_rows:
+            sizes = ()
+            extra = (32*rf_rows,24*rf_rows)
         # One AMR generation per device. No allocation per time step.
         self.static_sizes = dict(poisson=4<<20, ordinates=7<<20, gas_rays=4<<20, subfaces=1<<20, eos=128<<10) if angular else {}
         self.static_sizes.update(pic or {})
@@ -249,7 +252,7 @@ class GPU:
         try:
             self.context = new('Context', None, 1, ct.byref(P(dev)), None, None)
             self.queue = new('CommandQueue', self.context, dev, 0)
-            code = SOURCE
+            code = '' if rf_rows else SOURCE
             if extended:
                 from optical_gpu import KERNELS
                 from gas_gpu import KERNELS as GAS
@@ -278,13 +281,17 @@ class GPU:
                 from trapping import KERNELS as PHOTONS
                 from redistribution import KERNELS as REDISTRIBUTION
                 code += PIC+PHOTONS+REDISTRIBUTION
+            if rf_rows:
+                from rf_gpu import KERNELS as RF
+                code += RF
             source = ct.c_char_p(code.encode())
             prog = new('Program', self.context, 1, ct.byref(source), None, method='ProgramWithSource')
             if cl.clBuildProgram(prog, 0, None, None, None, None):
                 buf = ct.create_string_buffer(16384)
                 cl.clGetProgramBuildInfo(prog, dev, 0x1183, len(buf), buf, None)
                 raise RuntimeError('Сборка OpenCL: '+buf.value.decode('utf8', 'replace')[:500])
-            self.kernel = new('Kernel', prog, b'pairs')
+            if not rf_rows:
+                self.kernel = new('Kernel', prog, b'pairs')
             self.buffers = [new('MemObject', self.context, 1, size, None, method='Buffer') for size in sizes]
             if extended:
                 self.kernels = {name: new('Kernel', prog, name.encode())
@@ -310,6 +317,9 @@ class GPU:
                                  'levels', 'photons', 'screening', 'capture',
                                  'gas_optics', 'gas_rays', 'sea', 'vacancy', 'resonances'):
                         self.kernels[name] = new('Kernel', prog, name.encode())
+            if rf_rows:
+                self.kernels = {'rf_power':new('Kernel', prog, b'rf_power')}
+            if extra:
                 self.scratch = [new('MemObject', self.context, 1, size, None, method='Buffer') for size in extra]
                 self.sizes = extra
         except Exception:

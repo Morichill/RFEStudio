@@ -252,6 +252,24 @@ def estimate(kind,d,nbytes=0):
             steps = pulses*mesh*520
             ram += (256+44*mesh+layers*2)*MiB + steps*(8*1024+1024)
             disk += 24*MiB + steps*512
+    elif kind=='rf_network':
+        from rf_network import MAX_BYTES,MAX_POINTS
+        options=d.get('options')
+        if not isinstance(options,dict) or not isinstance(options.get('filename'),str):
+            raise ValueError('Укажите файл Touchstone.')
+        if 'text' in options and not isinstance(options['text'],str):
+            raise ValueError('Требуется текстовый файл Touchstone.')
+        size = len(options['text']) if 'text' in options else nbytes
+        if not 0<size<=MAX_BYTES:
+            raise ValueError('Файл Touchstone должен быть непустым и не больше 16 МиБ.')
+        points = min(MAX_POINTS,max(1,size//6))
+        ram += 1536*points
+        disk += 768*points
+        if options.get('gpu') is not None:
+            _count(options['gpu'],0,1024)
+            gpu = 68*MiB+56*points
+            ram += gpu
+        label='Радиочастотный спектр'
     elif kind in studies.LABELS:
         # A refinement or search is admitted at the largest requested mesh.
         upper,pixels=studies.envelope(kind,d['project'],d.get('options',{}))

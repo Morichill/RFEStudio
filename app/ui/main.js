@@ -100,12 +100,12 @@ function context(k){return {
  },
  returnToProject:()=>{const back=libTarget?.back||'model';libTarget=null;show(back)}
 }}
-const plugins={volume:"mount",adaptive:"mount",editor:"mount",nearfield:"mount",refine:"mount",design:"mount",quantum:'createQuantum',transport:'createTransport',pin:'createPin',doping:'createDoping',inverse:'createInverse',charge:'createCharge',laser:'createLaser',library:'createLibrary',impedance:'createImpedance'}
+const plugins={volume:"mount",adaptive:"mount",editor:"mount",nearfield:"mount",refine:"mount",design:"mount",quantum:'createQuantum',transport:'createTransport',pin:'createPin',doping:'createDoping',inverse:'createInverse',charge:'createCharge',laser:'createLaser',library:'createLibrary',impedance:'createImpedance',rf:'mount'}
 async function workspace(k,seq){
  let el=$(k)
  try{
  if(!modules[k]){
-  if(["volume","adaptive","editor","nearfield",'refine','design','charge','laser','doping','pin','transport','quantum'].includes(k)&&!document.getElementById('css-'+k)){
+  if(["volume","adaptive","editor","nearfield",'refine','design','charge','laser','doping','pin','transport','quantum','rf'].includes(k)&&!document.getElementById('css-'+k)){
    let css=document.createElement('link');css.id='css-'+k;css.rel='stylesheet';css.href=k+'.css';document.head.append(css)
   }
   let mod=await import('./'+k+'.js')
@@ -326,14 +326,17 @@ async function stopStudy(){
 }
 async function study(kind,project,options,report=()=>{}){
  if(busy||studyJob)throw Error('Дождитесь завершения предыдущего расчёта.')
- if(deviceChoice()==='GPU'&&!options?.coupled&&!window.confirm('В этом разделе используется процессор. Запустить расчёт на CPU? Для обычного спектра останется выбран GPU.'))throw Error('Расчёт отменён.')
- validate(project)
- if(project.count>1&&project.hi<=project.lo)throw Error('Верхняя граница спектра должна быть больше нижней.')
+ const rf=kind==='rf_network'
+ if(!rf){
+  if(deviceChoice()==='GPU'&&!options?.coupled&&!window.confirm('В этом разделе используется процессор. Запустить расчёт на CPU? Для обычного спектра останется выбран GPU.'))throw Error('Расчёт отменён.')
+  validate(project)
+  if(project.count>1&&project.hi<=project.lo)throw Error('Верхняя граница спектра должна быть больше нижней.')
+ }
  const job=studyJob={kind,stopping:false}
  $('open').disabled=true
  try{
   report(0,'Проверка памяти и диска')
-  let answer=await api(kind,{...taskInput(project),options})
+  let answer=await api(kind,rf?{options}:{...taskInput(project),options})
   job.token=answer.token
   if(job.stopping)await stopStudy()
   while(!answer.done&&!job.stopping){

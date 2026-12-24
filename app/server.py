@@ -106,13 +106,16 @@ def launch_study(kind,data):
     with lock:
         if 'process' in job and job['process'].poll() is None:
             raise ValueError('Уже идёт расчёт. Дождитесь окончания или остановите его.')
-        p=data['project']
-        if kind == 'pulse_train':
+        if kind=='rf_network':
+            s,notes = {},[]
+        elif kind == 'pulse_train':
+            p=data['project']
             options = data['options']
             s = dict(project=p, materials=data.get('materials',{}),
                      laser=options['laser'], physics=options['physics'])
             notes = []
         else:
+            p=data['project']
             if kind in ('photons', 'ttm', 'convergence', 'processing'):
                 p = dict(p, wavelengths=[data['options']['laser']['wavelength']])
             s,notes=spec(p,data.get('materials',{}))
@@ -186,6 +189,17 @@ def selftest():
 
 def api(k,d,nbytes=0):
     # The server repeats measurement on admission. A UI estimate is never a permit.
+    if k=='rf-devices':
+        from particle_gpu import library,devices
+        try:
+            return [name for _,name,_,_ in devices(library())]
+        except OSError:
+            return []
+    if k=='rf-example':
+        name=d.get('name')
+        if name not in ('rf-matched.s2p','rf-hanger.s2p','rf-salisbury.s1p'):
+            raise ValueError('Неизвестный пример Touchstone.')
+        return dict(text=(BASE.parent/'examples'/name).read_text('utf-8'),filename=name)
     if k=='spectral-standard':
         from spectral_standard import analyze
         check,ticket = scheduler.check(capacity.estimate(k,d,nbytes),True)

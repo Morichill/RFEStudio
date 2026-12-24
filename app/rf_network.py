@@ -1,0 +1,337 @@
+"""Import one- and two-port Touchstone S data and analyse an isolated resonance."""
+import argparse
+import csv
+import json
+import math
+from pathlib import Path
+import sys
+import tempfile
+
+import numpy as np
+
+MAX_BYTES = 16*2**20
+MAX_POINTS = 100_000
+MAX_FIT_POINTS = 20_001
+FREQUENCY_UNITS = {'hz':1.,'khz':1.e3,'mhz':1.e6,'ghz':1.e9}
+
+
+def option_line(line):
+    unit,form,reference = 'ghz','ma',[50.]
+    seen = set()
+    category = None
+    tokens = iter(line[1:].lower().split())
+    for token in tokens:
+        if token in FREQUENCY_UNITS:
+            category,unit = 'unit',token
+        elif token in ('ri','ma','db'):
+            category,form = 'format',token
+        elif token=='s':
+            category = 'parameter'
+        elif token=='r':
+            category = 'reference'
+            reference = [float(next(tokens,'nan'))]
+        elif category=='reference':
+            reference.append(float(token))
+            if next(tokens,None) is not None:
+                raise ValueError('Список опорных сопротивлений должен завершать строку настроек.')
+            break
+        else:
+            raise ValueError('Поддерживаются только комплексные S-параметры Touchstone.')
+        if category in seen:
+            raise ValueError('Повтор параметра в строке настроек Touchstone.')
+        seen.add(category)
+    if any(not math.isfinite(value) or value<=0 for value in reference):
+        raise ValueError('Опорное сопротивление должно быть положительным и конечным.')
+    return unit,form,reference
+
+
+def parse_touchstone(text,filename):
+    """Return frequencies in Hz, S[point, output, input], and real Z0 in ohms."""
+    suffix = Path(filename).suffix.lower()
+    ports = {'.s1p':1,'.s2p':2}.get(suffix)
+    if ports is None and suffix!='.ts':
+        raise ValueError('Выберите файл .s1p, .s2p или .ts.')
+    if len(text)>MAX_BYTES:
+        raise ValueError('Файл Touchstone превышает 16 МиБ.')
+    options = None
+    version = None
+    order,declared_points = '21_12',None
+    references = None
+    section = 'header'
+    seen = set()
+    data = []
+    for number,raw in enumerate(text.removeprefix('\ufeff').splitlines(),1):
+        line = raw.split('!',1)[0].strip()
+        if not line:
+            continue
+        if section=='information' and line.lower()!='[end information]':
+            continue
+        if section=='end':
+            raise ValueError('Обнаружены данные после [End].')
+        if line.startswith('#'):
+            if options is not None or data or section!='header':
+                raise ValueError('Строка настроек должна предшествовать данным.')
+            options = option_line(line)
+            continue
+        if line.startswith('['):
+            keyword,separator,value = line[1:].partition(']')
+            keyword,value = keyword.lower(),value.strip()
+            if not separator or keyword in seen:
+                raise ValueError(f'Некорректное или повторное ключевое слово Touchstone в строке {number}.')
+            seen.add(keyword)
+            if keyword=='version' and value in ('2.0','2.1') and options is None:
+                version = value
+            elif version is None:
+                raise ValueError('Для ключевых слов требуется Touchstone 2.0 или 2.1.')
+            elif keyword=='number of ports' and section=='header':
+                count = int(value)
+                if count not in (1,2) or ports not in (None,count):
+                    raise ValueError('Поддерживаются один или два порта. Проверьте расширение файла.')
+                ports = count
+            elif keyword=='number of frequencies' and section=='header':
+                declared_points = int(value)
+            elif keyword=='two-port data order' and section=='header' and value in ('21_12','12_21'):
+                order = value
+            elif keyword=='reference' and section=='header':
+                references = value.split()
+            elif keyword=='matrix format' and section=='header' and value.lower()=='full':
+                pass
+            elif keyword=='begin information' and section=='header' and not value:
+                section = 'information'
+            elif keyword=='end information' and section=='information' and not value:
+                section = 'header'
+            elif keyword=='network data' and section=='header' and not value and options is not None:
+                section = 'network'
+            elif keyword=='end' and section=='network' and not value:
+                section = 'end'
+            else:
+                raise ValueError(f'Неподдерживаемое ключевое слово или значение в строке {number}: [{keyword}].')
+            continue
+        if version and section=='header' and references is not None and ports and len(references)<ports:
+            references.extend(line.split())
+            continue
+        tokens = line.split()
+        if ports is None and not version:
+            ports = {3:1,9:2}.get(len(tokens))
+        if options is None or ports is None or (version and section!='network'):
+            raise ValueError(f'Неполный заголовок Touchstone перед строкой {number}.')
+        width = 1+2*ports**2
+        if not version and len(tokens)!=width:
+            raise ValueError(f'Ожидается {width} значений S-данных Touchstone 1.x в строке {number}.')
+        data.extend(tokens)
+        if len(data)>MAX_POINTS*width:
+            raise ValueError('Допустимо не более 100 000 частот.')
+    if not data or not ports:
+        raise ValueError('В файле отсутствуют S-данные.')
+    if version and (section!='end' or declared_points is None or 'number of ports' not in seen or
+                    (ports==2 and 'two-port data order' not in seen)):
+        raise ValueError('В заголовке Touchstone 2.x не хватает обязательных полей или [End].')
+    width = 1+2*ports**2
+    if len(data)%width or (declared_points is not None and declared_points!=len(data)//width):
+        raise ValueError('Число записей не соответствует формату Touchstone.')
+    unit,form,z0 = options
+    if version and len(z0)!=1:
+        raise ValueError('В Touchstone 2.x отдельные сопротивления портов задаются через [Reference].')
+    reference = np.array(references if references is not None else z0*ports if len(z0)==1 else z0,dtype=float)
+    raw = np.array(data,dtype=float).reshape(-1,width)
+    with np.errstate(over='ignore',invalid='ignore'):
+        frequency = raw[:,0]*FREQUENCY_UNITS[unit]
+        pairs = raw[:,1:].reshape(-1,ports**2,2)
+        x,y = pairs.transpose(2,0,1)
+        if form=='ri':
+            values = x+1j*y
+        else:
+            if form=='ma' and np.any(x<0):
+                raise ValueError('Модуль S в формате MA должен быть неотрицательным.')
+            amplitude = np.power(10.,x/20.) if form=='db' else x
+            values = amplitude*np.exp(1j*np.deg2rad(y))
+    if (len(reference)!=ports or not np.isfinite(reference).all() or np.any(reference<=0) or
+            not np.isfinite(raw).all() or not np.isfinite(frequency).all() or not np.isfinite(values).all() or
+            frequency[0]<0 or np.any(frequency[1:]<=frequency[:-1])):
+        raise ValueError('Проверьте конечность данных, опорные сопротивления и возрастание частот.')
+    matrix = values.reshape(-1,ports,ports)
+    if ports==2 and order=='21_12':
+        matrix = matrix.transpose(0,2,1)
+    return frequency,matrix,reference
+
+
+def fit_resonance(frequency,trace,delay_s=0.,hanger=False):
+    """Fit a single complex pole above an affine complex background."""
+    from scipy.optimize import least_squares
+
+    if not 9<=len(frequency)<=MAX_FIT_POINTS or frequency[0]<=0:
+        raise ValueError('Выделите окно одной моды с 9–20 001 положительными частотами.')
+    span = frequency[-1]-frequency[0]
+    middle = frequency[0]+span/2
+    x = (frequency-middle)/span
+    angle = 2*np.pi*delay_s*(frequency-middle)
+    if not np.isfinite(angle).all():
+        raise ValueError('Задержка вне численного диапазона.')
+    y = trace*np.exp(1j*angle)
+    amplitude = np.max(np.abs(y))
+    if not np.isfinite(amplitude) or amplitude<=0:
+        raise ValueError('В окне отсутствует сигнал для подгонки резонанса.')
+    y = y/amplitude
+    background = np.column_stack((np.ones_like(x),x))
+    base = y-background@np.linalg.lstsq(background,y,rcond=None)[0]
+    step = np.median(np.diff(x))
+
+    def evaluate(parameters):
+        centre,width = parameters
+        pole = 1/(1+2j*(x-centre)/width)
+        design = np.column_stack((background,pole))
+        coeff = np.linalg.lstsq(design,y,rcond=None)[0]
+        return coeff,design@coeff-y
+
+    def residual(parameters):
+        error = evaluate(parameters)[1]
+        return np.r_[error.real,error.imag]
+
+    centre = float(np.clip(x[np.argmax(np.abs(base))],-.44,.44))
+    lower = [-.45,max(step/10,1.e-10)]
+    upper = [.45,.60]
+    fits = [least_squares(residual,(centre,max(lower[1]*2,width)),bounds=(lower,upper),max_nfev=80)
+            for width in (.015,.07,.24)]
+    best = min(fits,key=lambda fit:fit.cost)
+    centre,width = best.x
+    coeff,error = evaluate(best.x)
+    inside = (x>=centre-width/2)&(x<=centre+width/2)
+    if (not best.success or np.linalg.norm(base)<1.e-8*np.sqrt(len(x)) or
+            np.linalg.norm(error)>=.65*np.linalg.norm(base) or np.count_nonzero(inside)<3 or
+            centre-x[0]<1.5*width or x[-1]-centre<1.5*width):
+        raise ValueError('Одиночный резонанс не разрешён. Проверьте окно, шаг, фон и задержку.')
+    f0 = middle+centre*span
+    linewidth = width*span
+    q_loaded = f0/linewidth
+    result = dict(f0_hz=f0,fwhm_hz=linewidth,q_loaded=q_loaded,delay_s=delay_s,
+                  rms_residual=float(amplitude*np.sqrt(np.mean(np.abs(error)**2))),q_internal=None,q_external=None)
+    if hanger:
+        baseline = coeff[0]+centre*coeff[1]
+        coupling = float((-coeff[2]/baseline).real) if abs(baseline)>1.e-9 else 0.
+        if 0.<coupling<1.:
+            result.update(q_internal=q_loaded/(1-coupling),q_external=q_loaded/coupling)
+        else:
+            result['warning'] = 'Подгонка не даёт физического разделения потерь в модели боковой связи.'
+    return result
+
+
+def phase_and_delay(frequency,trace):
+    phase = np.angle(trace)
+    valid = np.abs(trace)>max(1.e-15,1.e-12*np.max(np.abs(trace)))
+    result = [None]*len(trace)
+    edges = np.flatnonzero(np.diff(np.r_[False,valid,False]))
+    for start,end in edges.reshape(-1,2):
+        if end-start>=2:
+            values = -np.gradient(np.unwrap(phase[start:end]),frequency[start:end])/(2*np.pi)
+            result[start:end] = [float(v) if np.isfinite(v) else None for v in values]
+    return [float(v) if ok else None for v,ok in zip(np.rad2deg(phase),valid)],result
+
+
+CSV_COLUMNS = ('frequency_Hz','S11_re','S11_im','S21_re','S21_im','R','T','unobserved_power',
+               'S11_phase_deg','S21_phase_deg','S11_delay_s','S21_delay_s')
+
+
+def solve(_spec,options,report):
+    report(5,'Чтение Touchstone')
+    frequency,matrix,reference = parse_touchstone(options['text'],options['filename'])
+    ports = len(reference)
+    reflection = matrix[:,0,0]
+    transmission = matrix[:,1,0] if ports==2 else np.zeros_like(reflection)
+    gpu_index = options.get('gpu')
+    report(30,'Расчёт мощности')
+    if gpu_index is None:
+        reflected,transmitted = np.abs(reflection)**2,np.abs(transmission)**2
+        missing = 1-reflected-transmitted
+        device = 'CPU'
+    else:
+        from particle_gpu import GPU
+        gpu = GPU(int(gpu_index),1,rf_rows=len(frequency))
+        try:
+            packed = np.column_stack((reflection.real,reflection.imag,transmission.real,transmission.imag))
+            reflected,transmitted,missing = gpu.run('rf_power',len(frequency),[],[packed],3*len(frequency)).reshape(-1,3).T
+            device = gpu.name
+        finally:
+            gpu.close()
+    if not all(np.isfinite(v).all() for v in (reflected,transmitted,missing)):
+        raise ValueError('Мощность за пределами численного диапазона.')
+    phase_r,delay_r = phase_and_delay(frequency,reflection)
+    phase_t,delay_t = phase_and_delay(frequency,transmission)
+    report(60,'Подгонка резонанса')
+    q = None
+    fit_error = None
+    if options.get('fit'):
+        fit = options['fit']
+        try:
+            if not isinstance(fit,dict):
+                raise ValueError('Некорректные настройки подгонки резонанса.')
+            channel = fit.get('channel')
+            if channel not in ('S11','S21') or (ports==1 and channel=='S21'):
+                raise ValueError('Выберите доступный канал для подгонки.')
+            low,high,delay = float(fit['min_hz']),float(fit['max_hz']),float(fit.get('delay_s',0.))
+            if not all(map(math.isfinite,(low,high,delay))) or not 0<low<high:
+                raise ValueError('Проверьте границы окна подгонки и задержку.')
+            use = (frequency>=low)&(frequency<=high)
+            trace = reflection if channel=='S11' else transmission
+            q = fit_resonance(frequency[use],trace[use],delay,channel=='S21' and fit.get('hanger') is True)
+            q['channel'] = channel
+        except (ValueError,TypeError,KeyError,np.linalg.LinAlgError) as exc:
+            fit_error = str(exc)
+    unknown = [None]*len(frequency)
+    backed = ports==1 and options.get('backed') is True
+    cells = (frequency,reflection.real,reflection.imag,transmission.real if ports==2 else unknown,
+             transmission.imag if ports==2 else unknown,reflected,transmitted if ports==2 or backed else unknown,
+             missing,phase_r,phase_t,delay_r,delay_t)
+    return dict(columns=CSV_COLUMNS,rows=list(zip(*cells)),ports=ports,z0_ohm=reference,device=device,
+                backed=backed,negative_balance_points=int(np.count_nonzero(missing < -1.e-9)),
+                fit=q,fit_error=fit_error)
+
+
+def main():
+    sys.path.insert(0,str(Path(__file__).resolve().parent))
+    from capacity import Scheduler,estimate
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('file',type=Path)
+    p.add_argument('--csv',type=Path)
+    p.add_argument('--gpu',type=int)
+    p.add_argument('--backed',action='store_true')
+    p.add_argument('--fit',choices=('S11','S21'))
+    p.add_argument('--window-hz',nargs=2,type=float)
+    p.add_argument('--delay-ns',type=float,default=0.)
+    p.add_argument('--hanger',action='store_true')
+    args = p.parse_args()
+    if bool(args.fit)!=bool(args.window_hz) or (args.hanger and args.fit!='S21'):
+        p.error('--fit requires --window-hz, and --hanger requires --fit S21.')
+    if args.csv and args.csv.resolve()==args.file.resolve():
+        p.error('Выберите отдельный путь для CSV.')
+    scheduler = Scheduler(args.csv.resolve().parent if args.csv else tempfile.gettempdir())
+    token = None
+    try:
+        size = args.file.stat().st_size
+        options = dict(filename=args.file.name,gpu=args.gpu,backed=args.backed)
+        _,token = scheduler.check(estimate('rf_network',dict(options=options),size),True)
+        with args.file.open('rb') as stream:
+            raw = stream.read(MAX_BYTES+1)
+        if len(raw)>MAX_BYTES:
+            raise ValueError('Файл Touchstone превышает 16 МиБ.')
+        options['text'] = raw.decode('utf-8-sig')
+        if args.fit:
+            options['fit'] = dict(channel=args.fit,min_hz=args.window_hz[0],max_hz=args.window_hz[1],
+                                  delay_s=args.delay_ns*1.e-9,hanger=args.hanger)
+        result = solve({},options,lambda *_:None)
+        rows = result.pop('rows')
+        if args.csv:
+            with args.csv.open('x',encoding='utf-8-sig',newline='') as stream:
+                writer = csv.writer(stream)
+                writer.writerow(result['columns'])
+                writer.writerows(rows)
+        print(json.dumps(dict(result,points=len(rows)),ensure_ascii=False,allow_nan=False,default=lambda v:v.tolist()))
+        return int(result['fit_error'] is not None)
+    except (ValueError,OSError) as exc:
+        p.error(str(exc))
+    finally:
+        if token is not None:
+            scheduler.release(token)
+
+
+if __name__=='__main__':
+    raise SystemExit(main())

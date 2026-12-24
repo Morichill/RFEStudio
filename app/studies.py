@@ -11,7 +11,8 @@ import solver
 
 LASER_STUDIES = {'convergence': 'Сходимость карты', 'processing': 'Лазерная обработка',
                  'ttm': 'Электроны и решётка · TMM', 'photons': 'Перенос фотонов', 'pulse_train': 'Серия импульсов'}
-LABELS = {**LASER_STUDIES, 'volume':'Объёмная сцена · серия','adaptive': 'Локальная сетка МКЭ', 'nearfield': 'Сечение поля', 'design': 'Оптимизация', 'refine': 'Сходимость сетки'}
+LABELS = {**LASER_STUDIES, 'volume':'Объёмная сцена · серия','adaptive': 'Локальная сетка МКЭ', 'nearfield': 'Сечение поля', 'design': 'Оптимизация', 'refine': 'Сходимость сетки',
+          'rf_network':'Радиочастотный спектр'}
 
 
 def envelope(kind, project, options):
@@ -32,7 +33,7 @@ def envelope(kind, project, options):
 def run(kind, spec, options, report):
     if kind not in LABELS:
         raise ValueError('Неизвестный тип исследования.')
-    if kind in ('processing', 'convergence'):
+    if kind in ('processing', 'convergence','rf_network'):
         return import_module(kind).solve(spec, options, report)
     if kind == 'ttm':
         import deposition
