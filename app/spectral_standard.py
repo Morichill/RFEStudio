@@ -47,7 +47,7 @@ def heldout_line_error(x,y):
     return [float(np.sqrt(np.mean(r*r))) for r in (constant,affine)]
 
 
-def calibration(rows,pivot,instrument,windows=None,*,monitor=False,alarm_threshold=None):
+def calibration(rows,pivot,instrument,windows=None,*,monitor=False,alarm_threshold=None,weak_threshold=None):
     width = len(rows[0]) if isinstance(rows,list) and rows and isinstance(rows[0],list) else 3
     if width not in (3,4,5):
         raise ValueError('Для линий стандарта допустимы три, четыре или пять столбцов.')
@@ -62,7 +62,7 @@ def calibration(rows,pivot,instrument,windows=None,*,monitor=False,alarm_thresho
             raise ValueError('Для скользящей проверки нужны временные метки.')
         from spectrometer_repeatability import decompose
         return dict(decomposition=decompose(ids,reference,data,pivot,windows,monitor=monitor,
-                                           alarm_threshold=alarm_threshold))
+                                           alarm_threshold=alarm_threshold,weak_threshold=weak_threshold))
     x = (reference-reference.mean())/span
     displacement = data[:,:,0]-reference
     design = np.column_stack((np.ones(len(x)),x))
@@ -142,7 +142,7 @@ def noise(rows,configured):
                 independent_rmse=rmse(0.),scale_train=scale_train,scale_test=scale_test,lags=lags)
 
 
-def analyze(options,*,windows=None,monitor=False,alarm_threshold=None):
+def analyze(options,*,windows=None,monitor=False,alarm_threshold=None,weak_threshold=None):
     lines = options.get('lines',[])
     readout = options.get('noise',[])
     pivot = options.get('pivot')
@@ -157,5 +157,5 @@ def analyze(options,*,windows=None,monitor=False,alarm_threshold=None):
            for x,(lo,hi) in zip(instrument,[(0.,1.e8),(0.,1.e6),(-1.,1.)])):
         raise ValueError('Проверьте параметры действующей калибровки.')
     return dict(calibration=calibration(lines,pivot,instrument,windows,monitor=monitor,
-                                       alarm_threshold=alarm_threshold) if lines else None,
+                                       alarm_threshold=alarm_threshold,weak_threshold=weak_threshold) if lines else None,
                 noise=noise(readout,configured) if readout else None)

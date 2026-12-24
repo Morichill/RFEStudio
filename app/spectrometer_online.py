@@ -5,6 +5,7 @@ import numpy as np
 
 from spectrometer_temporal import CHANGE_SCORE,detect_change,model
 from spectrometer_policy import QUANTITIES
+from spectrometer_weak_change import WeakEvidence
 
 DETECTOR_WINDOW = 48
 MODEL = (1,True)
@@ -25,25 +26,33 @@ def prefix_noise(covariances,centre_variance,n):
     return noise if centre_variance is None else noise*centre_variance[:n].mean()
 
 
-def null_peak(clock,values,covariances,min_train,centre_variance=None):
+def null_peak(clock,values,covariances,min_train,centre_variance=None,*,two_stage=False):
     """Maximum score that could cause a first alarm in this stable series."""
     peak = CHANGE_SCORE
+    weak_peak = 0.
+    weak = WeakEvidence(clock[:min_train],values[:min_train]) if two_stage else None
     previous = None,None
     for n in range(min_train,len(clock)+1):
         noise = prefix_noise(covariances,centre_variance,n)
-        current = scan(clock[:n],values[:n],noise,max(0,n-DETECTOR_WINDOW))
+        begin = max(0,n-DETECTOR_WINDOW)
+        current = scan(clock[:n],values[:n],noise,begin)
         peak = max(peak,confirmed_score(previous,current))
         previous = current
+        if weak is not None:
+            _,score = weak.update(clock[:n],values[:n],noise,begin)
+            weak_peak = max(weak_peak,score)
+    if two_stage:
+        return dict(peak=float(peak),weak_peak=float(weak_peak))
     return float(peak)
 
 
-def threshold_quantile(peaks,false_alarm_percent):
+def threshold_quantile(peaks,false_alarm_percent,*,minimum=CHANGE_SCORE):
     if not 1<=false_alarm_percent<100 or not all(math.isfinite(x) for x in peaks):
         raise ValueError('Нужны конечные оценки и допустимый процент ложных тревог.')
     rank = ((100-false_alarm_percent)*(len(peaks)+1)+99)//100
     if rank>len(peaks):
         raise ValueError('Недостаточно стабильных серий для выбранного процента ложных тревог.')
-    return max(CHANGE_SCORE,sorted(peaks)[rank-1]),rank
+    return max(minimum,sorted(peaks)[rank-1]),rank
 
 
 class ChangeTracker:
@@ -73,6 +82,23 @@ class ChangeTracker:
                     alarm_time_s=float(clock[-1]),score=score)
 
 
+class TwoStageTracker:
+    def __init__(self,clock,values,threshold):
+        self.start = 0
+        self.evidence = WeakEvidence(clock,values)
+        self.threshold = threshold
+
+    def update(self,clock,values,covariances,scans=None):
+        n = len(clock)
+        cut,score = self.evidence.update(clock,values,covariances,max(self.start,n-DETECTOR_WINDOW))
+        if cut is None or score<=self.threshold:
+            return None
+        self.start = cut
+        self.evidence.history.clear()
+        return dict(change_after_n=cut,alarm_at_n=n,change_time_s=float(clock[cut]),
+                    alarm_time_s=float(clock[-1]),score=score)
+
+
 class OnlineScale:
     """Keep feedback for forecasts issued before their targets were measured."""
     def __init__(self,initial):
@@ -95,13 +121,16 @@ class OnlineScale:
         return bounds
 
 
-def replay(clock,values,covariances,transform,horizons,min_train,centre_variance=None,*,alarm_threshold=None):
+def replay(clock,values,covariances,transform,horizons,min_train,centre_variance=None,*,
+           alarm_threshold=None,weak_threshold=None):
     """Advance both trackers one observed repeat at a time."""
     if min_train<20 or min_train+max(horizons)>len(clock):
         raise ValueError('Онлайн-проверке нужны минимум 20 начальных повторов и доступные цели.')
     trackers = {name:ChangeTracker(name=='multiple') for name in ('single','multiple')}
     if alarm_threshold is not None:
         trackers['multiple_tuned'] = ChangeTracker(True,alarm_threshold)
+    if weak_threshold is not None:
+        trackers['two_stage'] = TwoStageTracker(clock[:min_train],values[:min_train],weak_threshold)
     for n in range(min_train,len(clock)+1):
         steps = [h for h in horizons if n+h<=len(clock)]
         targets = np.asarray([n-1+h for h in steps],dtype=int)
@@ -135,7 +164,7 @@ def replay(clock,values,covariances,transform,horizons,min_train,centre_variance
 
 
 def intervals(repeats,folds,initial):
-    states = {(name,step,q):OnlineScale(scale) for name in ('multiple','multiple_tuned')
+    states = {(name,step,q):OnlineScale(scale) for name in ('multiple','multiple_tuned','two_stage')
               for (step,q),scale in initial.items()}
     for fold in folds:
         n = fold['n']

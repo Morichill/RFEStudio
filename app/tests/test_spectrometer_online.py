@@ -4,10 +4,30 @@ import unittest
 
 import numpy as np
 
-from spectrometer_online import ChangeTracker,OnlineScale,intervals,match_events,null_peak,replay,threshold_quantile
+from spectrometer_online import (ChangeTracker,OnlineScale,TwoStageTracker,intervals,match_events,null_peak,
+                                 replay,threshold_quantile)
 
 
 class OnlineDrift(unittest.TestCase):
+    def test_two_stage_detects_weak_changes_and_calibrates_first_alarm(self):
+        clock = np.cumsum(np.resize([47.,63.,56.,72.],62))
+        variance = np.broadcast_to(np.eye(2)*1.e-6,(len(clock),2,2))
+        for kind in ('step','slope'):
+            cut = 28
+            values = np.zeros((len(clock),2))
+            magnitude = np.ones(len(clock)-cut) if kind=='step' else (clock[cut:]-clock[cut])/600.
+            values[cut:] = magnitude[:,None]*np.array([.019,-.015])
+            peak = null_peak(clock,values,variance,24,two_stage=True)['weak_peak']
+            self.assertGreater(peak,0.)
+            for threshold,expect_alarm in ((peak,False),(np.nextafter(peak,-np.inf),True)):
+                tracker = TwoStageTracker(clock[:24],values[:24],threshold)
+                alarms = [a for n in range(24,len(clock)+1)
+                          if (a:=tracker.update(clock[:n],values[:n],variance[:n])) is not None]
+                self.assertEqual(bool(alarms),expect_alarm)
+                if expect_alarm:
+                    self.assertLessEqual(abs(alarms[0]['change_after_n']-cut),2)
+                    self.assertGreaterEqual(alarms[0]['alarm_at_n'],cut+10)
+
     def test_alarm_quantile_and_replay_boundary(self):
         self.assertEqual(threshold_quantile(list(range(9,18)),10),(17,9))
         with self.assertRaises(ValueError):

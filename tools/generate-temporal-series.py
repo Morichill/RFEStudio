@@ -10,7 +10,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'app'))
 from capacity import Scheduler
 
 
-def generate(rng,change=None,*,multiple=None):
+def generate(rng,change=None,*,multiple=None,weak=False):
     count = 96 if multiple is not None else 64
     time = np.r_[0,np.cumsum(rng.integers(30,91,count-1))]
     clock = time/time[-1]
@@ -23,9 +23,15 @@ def generate(rng,change=None,*,multiple=None):
     for cut in multiple if multiple is not None else (() if change is None else (change,)):
         # A step at the first new repeat and a new slope in scaled spectral coordinates.
         directions = rng.choice([-1,1],2)
-        drift[cut:] += directions*(rng.uniform(.055,.15,2)
-                                  +(clock[cut:,None]-clock[cut])*rng.uniform(.16,.42,2))
-        if multiple is not None:
+        if weak:
+            if rng.random()<.65:
+                drift[cut:] += directions*rng.uniform(.018,.048,2)
+            else:
+                drift[cut:] += directions*(clock[cut:,None]-clock[cut])*rng.uniform(.10,.24,2)
+        else:
+            drift[cut:] += directions*(rng.uniform(.055,.15,2)
+                                      +(clock[cut:,None]-clock[cut])*rng.uniform(.16,.42,2))
+        if multiple is not None and not weak:
             noise[cut:] = amplitude*rng.uniform(.8,2.4)
     innovations = rng.normal(size=(count,2)) @ np.array([[1.,.35],[0.,np.sqrt(1.-.35**2)]])
     state = amplitude*innovations[0]
@@ -48,19 +54,21 @@ def main():
     modes.add_argument('--regime-shifts',action='store_true')
     modes.add_argument('--multiple-shifts',action='store_true')
     modes.add_argument('--alarm-calibration',action='store_true',help='include independent stable threshold series')
+    modes.add_argument('--weak-shifts',action='store_true',help='generate independent weak-change and stable threshold series')
     args = parser.parse_args()
-    multiple_shifts = args.multiple_shifts or args.alarm_calibration
+    multiple_shifts = args.multiple_shifts or args.alarm_calibration or args.weak_shifts
     sizes = dict(selection=64,calibration=119,test=192) if args.regime_shifts else dict(selection=48,calibration=79,test=192)
     if multiple_shifts:
         sizes = dict(calibration=48,test=48)
-    if args.alarm_calibration:
+    if args.alarm_calibration or args.weak_shifts:
         sizes['threshold'] = 96
     args.out.mkdir(parents=True,exist_ok=True)
     scheduler = Scheduler(args.out)
     _,ticket = scheduler.check(dict(kind='spectral-standard',ram=8*2**20,disk=sum(sizes.values())*64*1024,
                                     vram=0,limits=[]),hold=True)
     try:
-        seed_key = 528491 if args.alarm_calibration else 794381 if multiple_shifts else 620719 if args.regime_shifts else 246037
+        seed_key = (210489 if args.weak_shifts else 528491 if args.alarm_calibration else
+                    794381 if multiple_shifts else 620719 if args.regime_shifts else 246037)
         seeds = np.random.SeedSequence(seed_key).spawn(len(sizes))
         manifest = []
         for (role,count),seed in zip(sizes.items(),seeds):
@@ -79,7 +87,7 @@ def main():
                         changes = []
                         if role!='threshold' and rng.random()<.75:
                             changes = [int(rng.integers(start,start+7)) for start in (27,48,69)]
-                    writer.writerows(generate(rng,change,multiple=changes))
+                    writer.writerows(generate(rng,change,multiple=changes,weak=args.weak_shifts))
                     if args.regime_shifts:
                         manifest.append((role,Path(stream.name).name,change))
                     if multiple_shifts:
