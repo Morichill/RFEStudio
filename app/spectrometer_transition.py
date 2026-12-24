@@ -8,6 +8,7 @@ SMOOTH_DURATIONS = DURATIONS[1:]
 POST_ALARM_REPEATS = max(DURATIONS)
 CONFIDENCE_BANDS = ('near','moderate','high')
 CONFIDENCE_EDGES = (1.15,1.40)
+ALARM_KINDS = ('step','slope')
 MIN_SERIES = 6
 
 
@@ -23,11 +24,15 @@ def duration_model(duration):
     return f'transition_{duration}'
 
 
-def selected_duration(policy,horizon,ratio):
-    return policy['horizons'][str(horizon)]['bands'][confidence_band(ratio)]['duration']
+def selected_duration(policy,horizon,ratio,kind=None):
+    entry = policy['horizons'][str(horizon)]
+    band = confidence_band(ratio)
+    if kind in entry.get('kinds',{}):
+        return entry['kinds'][kind]['bands'][band]['duration']
+    return entry['bands'][band]['duration']
 
 
-def fit_transition_policy(rows,horizons):
+def fit_transition_policy(rows,horizons,*,by_kind=False):
     """Use only the supplied tuning series, weighting a series once per objective."""
     model_durations = {f'{duration_model(d)}_online':d for d in DURATIONS}
     selected = defaultdict(list)
@@ -36,6 +41,8 @@ def fit_transition_policy(rows,horizons):
             selected[row['horizon_repeats']].append(row)
     policy = dict(candidates=list(SMOOTH_DURATIONS),baseline_duration=0,confidence_edges=list(CONFIDENCE_EDGES),
                   post_alarm_repeats=POST_ALARM_REPEATS,min_series=MIN_SERIES,horizons={})
+    if by_kind:
+        policy['alarm_kinds'] = list(ALARM_KINDS)
     for horizon in horizons:
         records = selected[horizon]
         widths = defaultdict(list)
@@ -49,8 +56,13 @@ def fit_transition_policy(rows,horizons):
             score = (hi-lo+40.*(max(lo-y,0.)+max(y-hi,0.)))/scales[row['quantity']]
             duration = model_durations[row['model']]
             key = duration,row['series']
+            band = confidence_band(row['alarm_ratio'])
             losses[('pooled',*key)].append(score)
-            losses[(confidence_band(row['alarm_ratio']),*key)].append(score)
+            losses[(band,*key)].append(score)
+            kind = row.get('alarm_kind')
+            if by_kind and kind in ALARM_KINDS:
+                losses[((kind,'pooled'),*key)].append(score)
+                losses[((kind,band),*key)].append(score)
 
         def summarize(band):
             per_duration = defaultdict(list)
@@ -72,5 +84,25 @@ def fit_transition_policy(rows,horizons):
             duration = min(SMOOTH_DURATIONS,key=lambda d:(scores[str(d)],d)) if use_band else pooled
             source = band if use_band else 'pooled' if count>=MIN_SERIES else 'default'
             bands[band] = dict(duration=duration,series_n=available,source=source,scores=scores)
-        policy['horizons'][str(horizon)] = dict(pooled_duration=pooled,series_n=count,scores=averages,bands=bands)
+        entry = dict(pooled_duration=pooled,series_n=count,scores=averages,bands=bands)
+        if by_kind:
+            kinds = {}
+            for kind in ALARM_KINDS:
+                kind_count,kind_scores = summarize((kind,'pooled'))
+                kind_best = (min(SMOOTH_DURATIONS,key=lambda d:(kind_scores[str(d)],d))
+                             if kind_count>=MIN_SERIES else None)
+                subgroups = {}
+                for band in CONFIDENCE_BANDS:
+                    available,scores = summarize((kind,band))
+                    if available>=MIN_SERIES:
+                        duration = min(SMOOTH_DURATIONS,key=lambda d:(scores[str(d)],d))
+                        source = 'kind_band'
+                    elif kind_best is not None:
+                        duration,source = kind_best,'kind_pooled'
+                    else:
+                        duration,source = bands[band]['duration'],f'shared_{bands[band]["source"]}'
+                    subgroups[band] = dict(duration=duration,series_n=available,source=source,scores=scores)
+                kinds[kind] = dict(pooled_duration=kind_best,series_n=kind_count,scores=kind_scores,bands=subgroups)
+            entry['kinds'] = kinds
+        policy['horizons'][str(horizon)] = entry
     return policy

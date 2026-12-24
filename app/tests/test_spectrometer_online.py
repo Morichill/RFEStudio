@@ -11,6 +11,23 @@ from spectrometer_transition import DURATIONS,duration_model,fit_transition_poli
 
 
 class OnlineDrift(unittest.TestCase):
+    def test_typed_policy_can_learn_different_transitions_for_strong_alarms(self):
+        rows = []
+        for kind,best in (('step',3),('slope',9)):
+            for series in range(6):
+                for duration in DURATIONS:
+                    width = 1.+abs(duration-best)
+                    for quantity in ('zero_cm','slope_ppm'):
+                        rows.append(dict(series=f'{kind}-{series}',model=duration_model(duration)+'_online',
+                                         horizon_repeats=8,alarm_age=0,alarm_ratio=1.6,alarm_kind=kind,
+                                         quantity=quantity,lower_95=-width,upper_95=width,observed=0.))
+        fitted = fit_transition_policy(rows,(8,),by_kind=True)
+        self.assertEqual(selected_duration(fitted,8,1.6,'step'),3)
+        self.assertEqual(selected_duration(fitted,8,1.6,'slope'),9)
+        self.assertEqual(selected_duration(fitted,8,1.06,'slope'),9)
+        self.assertEqual(fitted['horizons']['8']['kinds']['slope']['bands']['near']['source'],'kind_pooled')
+        self.assertEqual(selected_duration(fitted,8,1.6,'unknown'),selected_duration(fitted,8,1.6))
+
     def test_transition_policy_learns_horizons_and_uses_pooled_fallback(self):
         rows = []
         for horizon,near_duration in ((1,0),(16,9)):
@@ -35,8 +52,13 @@ class OnlineDrift(unittest.TestCase):
         values = np.zeros((len(clock),2))
         values[27:] += [.13,-.09]
         variance = np.broadcast_to(np.eye(2)*1.e-6,(len(clock),2,2))
-        plan = dict(horizons={str(h):dict(bands={band:dict(duration=duration)
-                    for band in ('near','moderate','high')}) for h,duration in ((1,0),(4,9))})
+        bands = ('near','moderate','high')
+        kind_durations = {'step':3,'slope':6}
+        plan = dict(alarm_kinds=list(kind_durations),horizons={str(h):dict(
+                    bands={band:dict(duration=duration) for band in bands},
+                    kinds={kind:{'bands':{band:dict(duration=d) for band in bands}}
+                           for kind,d in kind_durations.items()})
+                    for h,duration in ((1,0),(4,9))})
         folds = replay(clock,values,variance,np.eye(2),(1,4),24,multiscale_threshold=15.,
                        adaptive_threshold=15.,transition_plan=plan)
         alarm = next(f for f in folds if 'adaptive_windows' in f['events'])
@@ -46,6 +68,9 @@ class OnlineDrift(unittest.TestCase):
                          alarm['predictions']['adaptive_windows']['prediction'][0])
         self.assertEqual(alarm['predictions']['adaptive_tuned']['prediction'][1],
                          alarm['predictions']['adaptive_smooth']['prediction'][1])
+        actual = alarm['events']['adaptive_windows']['change_kind']
+        self.assertEqual(alarm['alarm_kind'],actual)
+        self.assertEqual(alarm['transition_durations']['typed_tuned'],dict.fromkeys((1,4),kind_durations[actual]))
 
     def test_window_weights_learn_from_arrived_measurements(self):
         clock = np.arange(60)*60.
@@ -126,6 +151,7 @@ class OnlineDrift(unittest.TestCase):
                 if expect_alarm:
                     self.assertLessEqual(abs(alarms[0]['change_after_n']-cut),2)
                     self.assertGreaterEqual(alarms[0]['alarm_at_n'],cut+10)
+                    self.assertEqual(alarms[0]['change_kind'],kind)
 
     def test_alarm_quantile_and_replay_boundary(self):
         self.assertEqual(threshold_quantile(list(range(9,18)),10),(17,9))

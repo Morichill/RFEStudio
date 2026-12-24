@@ -10,8 +10,8 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'app'))
 from capacity import Scheduler
 
 
-def generate(rng,change=None,*,multiple=None,weak=False):
-    count = 96 if multiple is not None else 64
+def generate(rng,change=None,*,multiple=None,weak=False,typed=None,count=None):
+    count = count or (96 if multiple is not None else 64)
     time = np.r_[0,np.cumsum(rng.integers(30,91,count-1))]
     clock = time/time[-1]
     drift = clock[:,None]*rng.uniform(-.15,.15,2)
@@ -23,7 +23,11 @@ def generate(rng,change=None,*,multiple=None,weak=False):
     for cut in multiple if multiple is not None else (() if change is None else (change,)):
         # A step at the first new repeat and a new slope in scaled spectral coordinates.
         directions = rng.choice([-1,1],2)
-        if weak:
+        if typed=='step':
+            drift[cut:] += directions*rng.uniform(.09,.22,2)
+        elif typed=='slope':
+            drift[cut:] += directions*(clock[cut:,None]-clock[cut])*rng.uniform(1.8,3.4,2)
+        elif weak:
             if rng.random()<.65:
                 drift[cut:] += directions*rng.uniform(.018,.048,2)
             else:
@@ -58,8 +62,9 @@ def main():
     modes.add_argument('--multiscale-shifts',action='store_true',help='generate weak changes and a separate stable audit')
     modes.add_argument('--adaptive-window-shifts',action='store_true',help='generate an independent weak-change comparison')
     modes.add_argument('--transition-shifts',action='store_true',help='generate a separate transition-duration tuning cohort')
+    modes.add_argument('--typed-transition-shifts',action='store_true',help='generate independent strong steps and slope breaks')
     args = parser.parse_args()
-    stable_audit = args.multiscale_shifts or args.adaptive_window_shifts or args.transition_shifts
+    stable_audit = args.multiscale_shifts or args.adaptive_window_shifts or args.transition_shifts or args.typed_transition_shifts
     weak_shifts = args.weak_shifts or stable_audit
     multiple_shifts = args.multiple_shifts or args.alarm_calibration or weak_shifts
     sizes = dict(selection=64,calibration=119,test=192) if args.regime_shifts else dict(selection=48,calibration=79,test=192)
@@ -71,12 +76,15 @@ def main():
         sizes.update(threshold=128,stable_audit=128)
     if args.transition_shifts:
         sizes['transition_tune'] = 64
+    if args.typed_transition_shifts:
+        sizes.update(test=64,threshold=96,stable_audit=64,transition_tune=128)
     args.out.mkdir(parents=True,exist_ok=True)
     scheduler = Scheduler(args.out)
     _,ticket = scheduler.check(dict(kind='spectral-standard',ram=8*2**20,disk=sum(sizes.values())*64*1024,
                                     vram=0,limits=[]),hold=True)
     try:
-        seed_key = (190673 if args.transition_shifts else 419837 if args.adaptive_window_shifts else 836907 if args.multiscale_shifts else
+        seed_key = (879143 if args.typed_transition_shifts else 190673 if args.transition_shifts else
+                    419837 if args.adaptive_window_shifts else 836907 if args.multiscale_shifts else
                     210489 if args.weak_shifts else 528491 if args.alarm_calibration else
                     794381 if multiple_shifts else 620719 if args.regime_shifts else 246037)
         seeds = np.random.SeedSequence(seed_key).spawn(len(sizes))
@@ -93,20 +101,29 @@ def main():
                     rng = np.random.default_rng(child)
                     change = int(rng.integers(14,26)) if args.regime_shifts and rng.random()<.5 else None
                     changes = None
-                    if multiple_shifts:
+                    typed = None
+                    if args.typed_transition_shifts:
+                        changes = []
+                        if role in ('test','transition_tune'):
+                            typed = 'step' if index%2 else 'slope'
+                            changes = [int(rng.integers(27,35))]
+                    elif multiple_shifts:
                         changes = []
                         if role not in ('threshold','stable_audit') and (
                                 stable_audit and role in ('test','transition_tune') or rng.random()<.75):
                             changes = [int(rng.integers(start,start+7)) for start in (27,48,69)]
-                    writer.writerows(generate(rng,change,multiple=changes,weak=weak_shifts))
+                    writer.writerows(generate(rng,change,multiple=changes,weak=weak_shifts,typed=typed,
+                                              count=80 if args.typed_transition_shifts else None))
                     if args.regime_shifts:
                         manifest.append((role,Path(stream.name).name,change))
                     if multiple_shifts:
-                        manifest.append((role,Path(stream.name).name,' '.join(map(str,changes))))
+                        row = role,Path(stream.name).name,' '.join(map(str,changes))
+                        manifest.append((*row,typed or '') if args.typed_transition_shifts else row)
         if args.regime_shifts or multiple_shifts:
             with (args.out/'truth.csv').open('x',encoding='utf-8',newline='') as stream:
                 writer = csv.writer(stream)
-                writer.writerow(('role','file','changes_after_n' if multiple_shifts else 'change_after_n'))
+                fields = ('role','file','changes_after_n' if multiple_shifts else 'change_after_n')
+                writer.writerow((*fields,'change_kinds') if args.typed_transition_shifts else fields)
                 writer.writerows(manifest)
     finally:
         scheduler.release(ticket)

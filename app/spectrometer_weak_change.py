@@ -64,6 +64,7 @@ class WeakEvidence:
         self.history = deque(maxlen=CONFIRM_REPEATS)
         self.windows = windows
         self.weighting = WindowWeights(windows) if adaptive else None
+        self.kind = None
 
     def candidates(self,clock,values,noise,begin):
         n = len(clock)
@@ -99,6 +100,7 @@ class WeakEvidence:
                 for cut,s in zip(cuts,segment) if s>0.}
 
     def update(self,clock,values,noise,begin,scans=None):
+        self.kind = None
         # Truncated windows with the same start contain exactly the same data.
         starts = sorted({max(begin,len(clock)-window) for window in self.windows})
         weights = (self.weighting.update(clock,values,noise,begin) if self.weighting is not None
@@ -120,10 +122,12 @@ class WeakEvidence:
         stable = current.keys() & self.history[0].keys() & self.history[1].keys()
         if not stable:
             return None,-np.inf
-        score,cut,_ = max((sum(frame[key] for frame in self.history)/CONFIRM_REPEATS,*key) for key in stable)
+        score,cut,kind = max((sum(frame[key] for frame in self.history)/CONFIRM_REPEATS,*key) for key in stable)
+        self.kind = ('step','slope')[kind]
         return cut,score
 
     def reset(self):
         self.history.clear()
+        self.kind = None
         if self.weighting is not None:
             self.weighting.reset()

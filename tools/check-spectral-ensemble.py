@@ -75,7 +75,7 @@ def compare(adapter,standard=False,repeatability=False,temporal=False,rolling=Fa
                                 name = 'adaptive_smooth'
                             if 'transition_policy' in settings:
                                 transition_plan = settings['transition_policy']
-                                name = 'adaptive_tuned'
+                                name = 'typed_tuned' if 'alarm_kinds' in transition_plan else 'adaptive_tuned'
                         windows = analyze(dict(lines=reference_rows(path),pivot=pivot),
                                           windows=((horizon,),warmup),monitor=True,
                                           alarm_threshold=threshold,weak_threshold=weak_threshold,
@@ -88,12 +88,13 @@ def compare(adapter,standard=False,repeatability=False,temporal=False,rolling=Fa
                         model = fold['predictions'][name]
                         selected_threshold = {'multiple_tuned':threshold,'two_stage':weak_threshold,
                                               'multiscale':multiscale_threshold,'adaptive_smooth':adaptive_threshold,
-                                              'adaptive_tuned':adaptive_threshold}.get(name)
+                                              'adaptive_tuned':adaptive_threshold,'typed_tuned':adaptive_threshold}.get(name)
                         print('Online temporal origin:',origin,'active after repeats',fold['starts'][name],
                               'horizon',horizon,'detector',name,'threshold',selected_threshold,'tau_s',model['tau_s'])
                         if transition_plan is not None:
-                            print('Chosen transition:',fold['tuned_durations'][horizon],
-                                  'new-model weight:',fold['tuned_weights'][horizon])
+                            print('Alarm kind:',fold['alarm_kind'],'chosen transition:',
+                                  fold['transition_durations'][name][horizon],
+                                  'new-model weight:',fold['transition_weights'][name][horizon])
                         elif adaptive_threshold is not None:
                             print('New-model weight:',fold['transition_weight'])
                     else:

@@ -14,7 +14,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'app'))
 from capacity import Scheduler,estimate
 from spectrometer_online import TRANSITION_REPEATS,intervals,match_events,threshold_quantile
 from spectrometer_weak_change import MULTISCALE_WINDOWS
-from spectrometer_transition import DURATIONS,POST_ALARM_REPEATS,fit_transition_policy
+from spectrometer_transition import ALARM_KINDS,DURATIONS,POST_ALARM_REPEATS,confidence_band,fit_transition_policy
 import spectrometer_policy as policy
 from spectral_standard import analyze
 
@@ -220,9 +220,9 @@ def merge_online_metrics(parts):
                 **{field:sum(p['test_n']*p[field] for p in parts)/count for field in mean_fields})
 
 
-def tune_transitions(paths,scheduler,pivot,windows,tuning,initial,seen):
+def tune_transitions(paths,scheduler,pivot,windows,tuning,initial,seen,by_kind=False):
     examples,records = [],[]
-    fields = ('model','quantity','horizon_repeats','alarm_age','alarm_ratio','observed','lower_95','upper_95')
+    fields = ('model','quantity','horizon_repeats','alarm_age','alarm_ratio','alarm_kind','observed','lower_95','upper_95')
     for index,path in enumerate(paths,1):
         rows,raw = load(path)
         digest = hashlib.sha256(raw).hexdigest()
@@ -247,11 +247,11 @@ def tune_transitions(paths,scheduler,pivot,windows,tuning,initial,seen):
             examples.append(dict(file=path.name,source_sha256=digest,alarms=count))
         finally:
             scheduler.release(ticket)
-    return fit_transition_policy(records,windows[0]),examples
+    return fit_transition_policy(records,windows[0],by_kind=by_kind),examples
 
 
 def online_report(cohorts,scheduler,pivot,windows,truth_path,percent,forecast_stream,two_stage=False,multiscale=False,
-                  adaptive_windows=False):
+                  adaptive_windows=False,typed_transitions=False):
     seen = set()
     initial_rows = []
     calibration_series = []
@@ -278,9 +278,11 @@ def online_report(cohorts,scheduler,pivot,windows,truth_path,percent,forecast_st
         names = ('multiscale','adaptive_windows')
     transition_plan = None
     if 'transition_tune' in cohorts:
-        transition_plan,examples = tune_transitions(cohorts['transition_tune'],scheduler,pivot,windows,tuning,initial,seen)
+        transition_plan,examples = tune_transitions(cohorts['transition_tune'],scheduler,pivot,windows,tuning,initial,
+                                                   seen,typed_transitions)
         tuning.update(transition_policy=transition_plan,transition_series=examples)
     truth = None
+    truth_kinds = {}
     if truth_path is not None:
         with truth_path.open(encoding='utf-8-sig',newline='') as stream:
             truth = {}
@@ -290,6 +292,11 @@ def online_report(cohorts,scheduler,pivot,windows,truth_path,percent,forecast_st
                         if row['file'] in truth:
                             raise ValueError(f'Дублируется разметка {row["file"]}.')
                         truth[row['file']] = [int(value) for value in row['changes_after_n'].split()]
+                        if row.get('change_kinds'):
+                            kinds = row['change_kinds'].split()
+                            if len(kinds)!=len(truth[row['file']]) or any(kind not in ALARM_KINDS for kind in kinds):
+                                raise ValueError(f'Некорректные типы смен: {row["file"]}.')
+                            truth_kinds[row['file']] = dict(zip(truth[row['file']],kinds))
             except (KeyError,AttributeError) as exc:
                 raise ValueError('В разметке нужны столбцы role, file и changes_after_n.') from exc
     parts,alarms,series = defaultdict(list),[],[]
@@ -345,6 +352,14 @@ def online_report(cohorts,scheduler,pivot,windows,truth_path,percent,forecast_st
                         scope = 'post_alarm'
                     for group_key,group in policy.groups(row for row in records if row['origin_n'] in transitioning).items():
                         parts[(*group_key,scope)].append(dict(summarize(group,group_key[0]),scope=scope))
+                    if typed_transitions:
+                        for kind in ALARM_KINDS:
+                            selected = [row for row in records if row['origin_n'] in transitioning and row['alarm_kind']==kind]
+                            for suffix,sample in ((kind,selected),(f'high_{kind}',[
+                                    row for row in selected if confidence_band(row['alarm_ratio'])=='high'])):
+                                scope = f'post_alarm_{suffix}'
+                                for group_key,group in policy.groups(sample).items():
+                                    parts[(*group_key,scope)].append(dict(summarize(group,group_key[0]),scope=scope))
             changes = [] if audit else None if truth is None else truth.get(path.name)
             clock = [repeat['time_s'] for repeat in repeats]
             if truth is not None and (changes is None or changes!=sorted(set(changes))
@@ -352,7 +367,10 @@ def online_report(cohorts,scheduler,pivot,windows,truth_path,percent,forecast_st
                 raise ValueError(f'Некорректная разметка смен или имя серии: {path.name}.')
             for name,events_for_model in events.items():
                 scored = match_events(events_for_model,changes,clock) if truth is not None else events_for_model
-                alarms.extend(dict(key,detector=name,**row) for row in scored)
+                for row in scored:
+                    if typed_transitions:
+                        row['truth_kind'] = truth_kinds.get(path.name,{}).get(row.get('truth_after_n'))
+                    alarms.append(dict(key,detector=name,**row))
             series.append(dict(key,source_sha256=digest,monitored_repeats=len(clock)-windows[1]+1,
                                changes_after_n=changes))
             if multiscale:
@@ -393,6 +411,10 @@ def online_report(cohorts,scheduler,pivot,windows,truth_path,percent,forecast_st
         key = 'paired_adaptive' if adaptive_windows else 'paired_multiscale'
         tuning[key] = dict(shared_matches=len(shared),
             median_extra_delay_s=float(np.median([new[key]-prior[key] for key in shared])) if shared else None)
+    if typed_transitions:
+        actual = [a for a in alarms if a['detector']=='adaptive_windows' and a.get('truth_kind')]
+        tuning['matched_kinds'] = {kind:{estimate:sum(a['truth_kind']==kind and a.get('change_kind')==estimate
+                           for a in actual) for estimate in ALARM_KINDS} for kind in ALARM_KINDS}
     elif tuning is not None and truth is not None:
         matched = {name:{(a['series'],a['truth_after_n']):a for a in alarms
                          if a['detector']==name and a['truth_after_n'] is not None}
@@ -432,8 +454,11 @@ def main():
     parser.add_argument('--multiscale',action='store_true',help='compare one-window and multiwindow weak detectors')
     parser.add_argument('--adaptive-windows',action='store_true',help='compare adaptive window weights and smooth switching')
     parser.add_argument('--transition-tune',type=Path,nargs='+',help='independent series for selecting transition duration')
+    parser.add_argument('--typed-transitions',action='store_true',help='select duration separately for steps and slope breaks')
     parser.add_argument('--stable-audit',type=Path,nargs='+',help='independent stable series for an alarm-only audit')
     args = parser.parse_args()
+    if args.typed_transitions and not args.transition_tune:
+        parser.error('--typed-transitions requires --transition-tune.')
     if args.transition_tune:
         args.adaptive_windows = True
     if args.adaptive_windows:
@@ -498,7 +523,8 @@ def main():
     # Bound accumulated report records as well as each fit's workspace.
     fields = len(windows[0]) if windows is not None else 1
     records_per_horizon = 24 if args.adaptive else 12
-    records_per_origin = (16 if args.transition_tune else 12 if args.adaptive_windows else 8 if args.multiscale else
+    records_per_origin = (20 if args.typed_transitions else 16 if args.transition_tune else
+                          12 if args.adaptive_windows else 8 if args.multiscale else
                           14 if args.two_stage else 10 if args.alarm_calibrate else 6)
     if args.online:
         origins = sum(129-windows[1]-step for step in windows[0])
@@ -523,7 +549,7 @@ def main():
                 with staged.open('w',encoding='utf-8-sig',newline='') as stream:
                     series,metrics,alarms,detection,initial,calibration_series,tuning = online_report(
                         cohorts,scheduler,args.pivot,windows,args.truth,args.false_alarm_percent,stream,
-                        args.two_stage,args.multiscale,args.adaptive_windows)
+                        args.two_stage,args.multiscale,args.adaptive_windows,args.typed_transitions)
                 staged.replace(targets[2])
             metadata = dict(data_kind=args.kind,validation='online_replay',nominal_coverage=.95,
                             min_train_n=windows[1],horizons_repeats=windows[0],pivot_cm=args.pivot,
@@ -533,8 +559,10 @@ def main():
                 metadata['alarm_calibration'] = tuning
             targets[0].write_text(json.dumps(metadata,ensure_ascii=False,indent=2,allow_nan=False)+'\n',encoding='utf-8')
             write_csv(targets[1],metrics)
-            fields = ('series','file','detector','change_after_n','alarm_at_n','change_time_s',
+            fields = ('series','file','detector','change_kind','change_after_n','alarm_at_n','change_time_s',
                       'alarm_time_s','score','truth_after_n','delay_repeats','delay_s')
+            if args.typed_transitions:
+                fields += ('truth_kind',)
             write_csv(targets[3],alarms,fields)
             print(f'{len(cohorts["test"])} online test series · {len(cohorts.get("stable_audit",[]))} stable audit · {args.out}')
             return
