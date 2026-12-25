@@ -191,7 +191,10 @@ export function mount(root,ctx){
  }
  function task(opt){
   const [p,cad]=input()
-  if(opt){cad.axes=[];cad.lab=opt;p.count=1;cad.count=1}
+  if(opt){
+   cad.lab=opt
+   if(opt.kind!=='floquet'){cad.axes=[];p.count=cad.count=1}
+  }
   p.layers[0].shape='circle';p.layers[0].x=p.layers[0].y=c.dx
   p.wavelengths=Array.from({length:p.count},(_,i)=>+(p.lo+(p.hi-p.lo)*i/Math.max(1,p.count-1)).toPrecision(12))
   return {project:p,cad,materials:{}}
@@ -202,7 +205,10 @@ export function mount(root,ctx){
   if(busy){if(controller)controller.abort();else await ctx.stopStudy();return}
   try{
    const [p,options]=input()
-   if(opt){options.axes=[];options.lab=opt;p.count=options.count=1}
+   if(opt){
+    options.lab=opt
+    if(opt.kind!=='floquet'){options.axes=[];p.count=options.count=1}
+   }
    busy=true;last=null;studyData=null;plot();buttons()
    const progress=(v,msg)=>{$('Prog').value=v;status(msg)}
    if(deviceChoice()==='GPU'&&(!opt||opt.kind==='field')&&!options.axes.length){
@@ -211,7 +217,10 @@ export function mount(root,ctx){
     last.rows=last.rows.map(r=>({...r,values:[],case:1,theta:0,phi:0,kx:0,ky:0}))
    }else last=await ctx.study('volume',p,options,progress)
    studyData=last.analysis;delete last.analysis
-   if(opt){last.rows.forEach(r=>r.values=c.axes.map(a=>(a.index<0?c:c.objects[a.index])[a.key]));if(!root.hidden&&!document.getElementById('dialog').open)maps()}
+   if(opt){
+    if(opt.kind!=='floquet')last.rows.forEach(r=>r.values=c.axes.map(a=>(a.index<0?c:c.objects[a.index])[a.key]))
+    if(!root.hidden&&!document.getElementById('dialog').open)maps()
+   }
 
    plot();persist();status((last.backend||'Meep · CPU')+' · '+last.rows.length+' точек · Замечания: '+last.warnings.length)
   }catch(e){status(e.message);toast(e.message)}finally{controller=null;busy=false;buttons();persist()}

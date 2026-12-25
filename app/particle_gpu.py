@@ -209,7 +209,7 @@ def pic_buffers(cfg):
 
 
 class GPU:
-    def __init__(self, index, maximum, extended=False, spatial=False, angular=False, pic=None, *, rf_rows=0):
+    def __init__(self, index, maximum, extended=False, spatial=False, angular=False, pic=None, *, rf_rows=0,loss_rows=0):
         try:
             self.cl = library()
         except OSError as exc:
@@ -232,6 +232,10 @@ class GPU:
         if rf_rows:
             sizes = ()
             extra = (32*rf_rows,24*rf_rows)
+        if loss_rows:
+            sizes = ()
+            extra = (56*loss_rows,16*loss_rows)
+        standalone = bool(rf_rows or loss_rows)
         # One AMR generation per device. No allocation per time step.
         self.static_sizes = dict(poisson=4<<20, ordinates=7<<20, gas_rays=4<<20, subfaces=1<<20, eos=128<<10) if angular else {}
         self.static_sizes.update(pic or {})
@@ -252,7 +256,7 @@ class GPU:
         try:
             self.context = new('Context', None, 1, ct.byref(P(dev)), None, None)
             self.queue = new('CommandQueue', self.context, dev, 0)
-            code = '' if rf_rows else SOURCE
+            code = '' if standalone else SOURCE
             if extended:
                 from optical_gpu import KERNELS
                 from gas_gpu import KERNELS as GAS
@@ -284,13 +288,16 @@ class GPU:
             if rf_rows:
                 from rf_gpu import KERNELS as RF
                 code += RF
+            if loss_rows:
+                from loss_gpu import KERNELS as LOSS
+                code += LOSS
             source = ct.c_char_p(code.encode())
             prog = new('Program', self.context, 1, ct.byref(source), None, method='ProgramWithSource')
             if cl.clBuildProgram(prog, 0, None, None, None, None):
                 buf = ct.create_string_buffer(16384)
                 cl.clGetProgramBuildInfo(prog, dev, 0x1183, len(buf), buf, None)
                 raise RuntimeError('Сборка OpenCL: '+buf.value.decode('utf8', 'replace')[:500])
-            if not rf_rows:
+            if not standalone:
                 self.kernel = new('Kernel', prog, b'pairs')
             self.buffers = [new('MemObject', self.context, 1, size, None, method='Buffer') for size in sizes]
             if extended:
@@ -319,6 +326,8 @@ class GPU:
                         self.kernels[name] = new('Kernel', prog, name.encode())
             if rf_rows:
                 self.kernels = {'rf_power':new('Kernel', prog, b'rf_power')}
+            if loss_rows:
+                self.kernels = {'dielectric_loss':new('Kernel', prog, b'dielectric_loss')}
             if extra:
                 self.scratch = [new('MemObject', self.context, 1, size, None, method='Buffer') for size in extra]
                 self.sizes = extra

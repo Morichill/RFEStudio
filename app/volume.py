@@ -76,10 +76,19 @@ def estimate(p,opts):
     if opts.get('lab'):
         import lab
         lab.check(opts,ws)
-    upper=None;size=0
+    angular=opts.get('lab',{}).get('kind')=='floquet'
+    if angular:
+        import floquet
+    upper=None;size=0;orders=0
     for i,(c,_) in enumerate(frames(opts)):
         if (i+1)*len(ws)>10000:raise ValueError('До 10 000 пар запусков на серию.')
         s=proxy(c,ws); n=round(s['px']/s['dx'])*round(s['py']/s['dx'])*solver._cells_z(s)
+        if angular:
+            nx,ny,_=bounds(c)
+            for w in ws:
+                orders+=len(floquet.channels(nx,ny,c['px']/1000,c['py']/1000,1000/w,direction(c,w))[0])
+                if orders>floquet.MAX_ORDERS:
+                    raise ValueError('Уменьшите число пар угол–длина волны. Допускается до 24 000 порядков в отчёте.')
         if n>size:upper,size=s,n
     return upper
 
@@ -206,18 +215,32 @@ def solve(spec,opts,report):
     mp.verbosity(0)
     ws=spec['wavelengths'];estimate(spec,opts)
     total=math.prod(a['count'] for a in opts.get('axes',[]))*len(ws)
-    rows=[];notes=[];cache={}
+    study=opts.get('lab',{});angular=study.get('kind')=='floquet'
+    rows=[];notes=[];cache={};spectra=[];analysis=None
     for case,(c,values) in enumerate(frames(opts),1):
         s=prepare(c,ws,notes,cache,case)
         if opts.get('lab'):s['capture']=True
         for i,w in enumerate(ws):
+            s['capture_volume']=not angular or not rows
             direction0=direction(c,w)
             def update(_,phase,t):
                 report(100*(len(rows)+(phase+t)/2)/total,f'Вариант {case} · {w:g} нм · '+('Структура' if phase else 'Нормировка'))
             row,warns=solver._point(mp,s,i,update)
             notes.extend(warns)
             rows.append(dict(**row,**{k:direction0[k] for k in ('theta','phi','kx','ky')},case=case,values=values))
+            if angular:
+                balance = lab.floquet.power_balance(s['orders'],row)
+                spectra.append(dict(row=rows[-1],orders=s['orders'],planes_nm=s['planes_nm'],balance=balance))
+                if max(abs(balance[k]) for k in ('delta_r','delta_t'))>.01:
+                    notes.append(f'Вариант {case} · {w:g} нм — порядки Флоке и поток различаются более чем на 0,01.')
+                if analysis is None:
+                    analysis=lab.finish(s,rows[-1],notes)
+                    del s['E']
             report(len(rows)*100/total,f'Готово {len(rows)} из {total}',rows[-1])
     result=dict(rows=rows,warnings=list(dict.fromkeys(notes)))
-    if opts.get('lab'):result['analysis']=lab.finish(s,rows[0],result['warnings'])
+    if angular:
+        analysis['spectra']=spectra
+        result['analysis']=analysis
+    elif study:
+        result['analysis']=lab.finish(s,rows[0],result['warnings'])
     return result

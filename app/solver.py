@@ -300,7 +300,8 @@ def _point(mp, spec, i, update, patch=None):
         outgoing = flux(ref,z_trans)
         if spec.get('capture'):
             import lab
-            cap=lab.Probes(mp,spec,f,z_front,z_refl,z_trans)
+            cap=lab.Probes(mp,spec,f,z_front,z_refl,z_trans,index=i,
+                           capture_volume=spec.get('capture_volume',True))
             cap.add(ref,False)
         ref.run(mp.at_every(wave/2, callback), until=run_time)
         inc = mp.get_fluxes(incoming)[0]

@@ -2,19 +2,29 @@
 import math
 import numpy as np
 import volume
+import floquet
 
 def check(c,ws):
     a=c['lab']
-    if c['axes'] or len(ws)!=1:raise ValueError('Для анализа выберите одну длину волны без осей серии.')
+    if a.get('loss_gpu') is not None and (type(a['loss_gpu'])!=int or not 0<=a['loss_gpu']<=1024):
+        raise ValueError('Выберите адаптер OpenCL для карты потерь.')
+    if a['kind']=='floquet':
+        axes = c.get('axes',[])
+        if any(axis['index']!=-1 or axis['key'] not in ('theta','phi') for axis in axes):
+            raise ValueError('Для спектра Флоке используйте оси угла падения и азимута.')
+        if len(ws)*math.prod(axis['count'] for axis in axes)>floquet.MAX_RUNS:
+            raise ValueError('Для спектра Флоке допускается до 128 пар угол–длина волны.')
+    elif c['axes'] or len(ws)!=1:
+        raise ValueError('Для анализа выберите одну длину волны без осей серии.')
     if a['kind']=='inverse':
         i=a['index']
         if not 0<=i<len(c['objects']) or not c['objects'][i]['enabled'] or a['metric'] not in ('A','R','T') or a['key'] not in ('a','b','h','x','y','z','rz'):raise ValueError('Выберите активный объект и параметр.')
         if not 3<=a['budget']<=40 or not volume.number(a['lo'])<volume.number(a['hi']) or not 0<=a['target']<=1:raise ValueError('Проверьте границы, цель и бюджет поиска.')
         return
     dims=volume.bounds(c)
-    if a['kind'] not in ('field','heat','charge') or math.prod(dims)>120000 or min(dims)<2:raise ValueError('Карта поля требует 2 или более узлов по каждой оси и до 120 000 в сцене.')
+    if a['kind'] not in ('field','floquet','heat','charge') or math.prod(dims)>120000 or min(dims)<2:raise ValueError('Карта поля требует 2 или более узлов по каждой оси и до 120 000 в сцене.')
     if not 0<volume.number(a['I']):raise ValueError('Задайте интенсивность в Вт/м².')
-    if a['kind']!='field':
+    if a['kind'] in ('heat','charge'):
         if not 0<volume.number(a['K']) or not 0<a['T0']<1200 or not 0<=a['yield']<=1:raise ValueError('Проверьте теплопроводность, температуру и квантовый выход.')
         if math.prod(map(len,refinement(c)))>180000:raise ValueError('Слишком мелкая тепловая сетка. Допускается 180 000 ячеек.')
 
@@ -46,14 +56,15 @@ def poly(o,x,y):
     return mask
 
 class Probes:
-    def __init__(self,mp,s,f,z,r,t):
+    def __init__(self,mp,s,f,z,r,t,index=0,capture_volume=True):
         self.mp=mp;self.s=s;self.c=s['illum'];self.f=f;self.z=z
         self.ports=[r,t];self.xyz=[(np.arange(n)+.5)*self.c['dx']/1000 for n in volume.bounds(self.c)]
         self.xyz[0]-=s['px']/2000;self.xyz[1]-=s['py']/2000;self.xyz[2]+=z
+        self.index,self.capture_volume = index,capture_volume
     def add(self,sim,sample):
         mp=self.mp;self.components=[mp.Ex,mp.Ey,mp.Ez];d=self.c['depth']/1000
         self.probes=[sim.add_dft_fields(self.components,self.f,0,1,center=mp.Vector3(z=h),size=mp.Vector3(self.s['px']/1000,self.s['py']/1000,length),decimation_factor=1)
-            for h,length in [(self.ports[0],0),(self.ports[1],0)]+([(self.z+d/2,d)] if sample else [])]
+            for h,length in [(self.ports[0],0),(self.ports[1],0)]+([(self.z+d/2,d)] if sample and self.capture_volume else [])]
     def read(self,sim,sample):
         arrays=[]
         for i,p in enumerate(self.probes):
@@ -72,24 +83,13 @@ class Probes:
             else:arrays.append(E[(slice(None),*np.ix_(*ids))])
             if i==0:self.xy=[np.asarray(meta[j])[ids[j]] for j in (0,1)]
         if not sample:self.blank=arrays;return
-        c=self.c;w=self.s['wavelengths'][0];d=volume.direction(c,w)
-        x,y=self.xy
-        phase=np.exp(-2j*np.pi*(x[:,None]*d['kx']+y*d['ky']))
-        def coeff(E):return np.fft.fft2(E*phase)/(len(x)*len(y))
-        energy=lambda F:(abs(F)**2).sum(axis=0)
-        ref=[energy(coeff(E))[0,0] for E in self.blank]
-        if min(ref)<1.e-24:raise ValueError('Нулевой опорный сигнал на экране.')
-        self.s['E']=arrays[2]/np.sqrt(ref[0])
-        R=energy(coeff(arrays[0]-self.blank[0]))/ref[0];T=energy(coeff(arrays[1]))/ref[1]
-        orders=[]
-        for m in np.rint(np.fft.fftfreq(len(x))*len(x)).astype(int):
-            for n in np.rint(np.fft.fftfreq(len(y))*len(y)).astype(int):
-                u=(d['kx']+m*1000/c['px'])/self.f;v=(d['ky']+n*1000/c['py'])/self.f
-                q=math.hypot(u,v)
-                if q>=1:continue
-                factor=math.sqrt(1-q*q)/math.cos(math.radians(d['theta']))
-                orders.append([int(m),int(n),math.degrees(math.asin(q)),math.degrees(math.atan2(v,u)),float(R[m,n]*factor),float(T[m,n]*factor)])
+        c=self.c;w=self.s['wavelengths'][self.index];d=volume.direction(c,w)
+        orders,reference = floquet.amplitudes(*self.xy,c['px']/1000,c['py']/1000,self.f,d,c['pol'],
+                                              self.blank,arrays[:2])
         self.s['orders']=orders
+        self.s['planes_nm']=[1000*(p-self.z) for p in self.ports]
+        if self.capture_volume:
+            self.s['E']=arrays[2]/reference
 
 def refinement(c):
     a=c['lab'];ratio=a['factor']
@@ -123,21 +123,65 @@ def thermal(c,Q):
     if err:raise ValueError('Тепловой расчёт не сошёлся.')
     return pos,sol.reshape(source.shape)+a['T0'],float(np.average(sol,weights=cell.ravel())+a['T0']),float(sol[floor]@sink)
 
+def loss_maps(field,loss,factor,gpu_index=None):
+    if gpu_index is None:
+        strength=(abs(field)**2).sum(axis=0)
+        return strength,strength*loss*factor,'CPU'
+    from particle_gpu import GPU
+    n=loss.size
+    gpu=GPU(gpu_index,1,loss_rows=n)
+    try:
+        components=field.reshape(3,n).T
+        packed=np.column_stack((components.real,components.imag,loss.ravel()))
+        maps=gpu.run('dielectric_loss',n,[factor],[packed],2*n).reshape(n,2).T
+        return maps[0].reshape(loss.shape),maps[1].reshape(loss.shape),gpu.name
+    finally:
+        gpu.close()
+
+
+def material_losses(c,media,tags,index):
+    """Keep one map of material IDs, shared by every filtered loss map."""
+    identifiers=np.zeros(tags.shape,dtype=np.int32)
+    loss=np.zeros(tags.shape)
+    materials={}
+    for j,nk in media.items():
+        n,k=nk[index]
+        obj=c['objects'][j]
+        key=obj.get('mat') or (n,k)
+        if key not in materials:
+            label=obj.get('mat') or f'n={n:g}, k={k:g}'
+            materials[key]=dict(id=len(materials)+1,label=label,n=n,k=k,objects=[])
+        material=materials[key]
+        material['objects'].append(obj.get('name',str(j+1)))
+        mask=tags==j+1
+        identifiers[mask]=material['id']
+        loss[mask]=2*n*k
+    return identifiers,loss,list(materials.values())
+
+
 def finish(s,row,notes):
     c=s['illum'];a=c['lab'];E=s['E'];w=s['wavelengths'][0]
-    tags=volume.solid(c)[0];loss=np.zeros(tags.shape)
-    for j,nk in s['media'].items():
-        n,k=nk[0];loss[tags==j+1]=2*n*k
-    power=(abs(E)**2).sum(axis=0)
-    Q=power*loss*2*np.pi/(w*1e-9)*a['I']
+    tags=volume.solid(c)[0]
+    ids,loss,materials=material_losses(c,s['media'],tags,0)
+    power,Q,device=loss_maps(E,loss,2*np.pi/(w*1e-9)*a['I'],a.get('loss_gpu'))
     data={'F':power,'Q':Q}
     for j,axis in enumerate('xyz'):
         data['E'+axis]=abs(E[j]);data['φ'+axis]=np.angle(E[j])
-    out=dict(orders=s['orders'],maps={k:v.ravel().tolist() for k,v in data.items()},volumeA=float(Q.mean()*c['depth']*1e-9/a['I']/math.cos(math.radians(row['theta']))))
+    incoming=a['I']*c['px']*c['py']*1.e-18*math.cos(math.radians(row['theta']))
+    integrated=np.bincount(ids.ravel(),weights=Q.ravel(),minlength=len(materials)+1)*(c['dx']*1.e-9)**3
+    for material in materials:
+        watts=float(integrated[material['id']])
+        material.update(watts=watts,A=watts/incoming)
+    volume_a=float(integrated.sum()/incoming)
+    out=dict(orders=[order[:6] for order in s['orders']],complex_orders=s['orders'],
+             order_columns=floquet.ORDER_COLUMNS,planes_nm=s['planes_nm'],wavelength=w,
+             maps={k:v.ravel().tolist() for k,v in data.items()},volumeA=volume_a,loss_device=device,
+             material_ids=ids.ravel().tolist(),materials=materials,
+             balance={**floquet.power_balance(s['orders'],row),'flux_a':row['A'],'residual':row['A']-volume_a})
     if abs(out['volumeA']-row['A'])>.02:notes.append('Объёмное поглощение и баланс потоков различаются более чем на 0,02. Уточните сетку.')
     for j,k in enumerate('RT'):
         if abs(sum(v[4+j] for v in out['orders'])-row[k])>.01:notes.append('Сумма порядков '+k+' отклоняется от потока более чем на 0,01.')
-    if a['kind']!='field':
+    if a['kind'] in ('heat','charge'):
         pos,temp,mean,sink=thermal(c,Q)
         out.update(pos=pos,mean=mean,sink=sink);out['maps']['T']=temp.ravel().tolist()
         if a['kind']=='charge':

@@ -282,6 +282,13 @@ def estimate(kind,d,nbytes=0):
             if d.get('options',{}).get('lab'):
                 bound['ram']+=320*MiB
                 bound['disk']+=96*MiB
+                c=d['options']
+                if c['lab'].get('loss_gpu') is not None:
+                    import volume
+                    from particle_gpu import RESERVE
+                    gpu_bytes=RESERVE+72*math.prod(volume.bounds(c))
+                    bound.update(vram=gpu_bytes,device='CPU + OpenCL FP64')
+                    bound['ram']+=gpu_bytes
         if kind=='adaptive':bound['label']='Локальная сетка МКЭ · CPU · сравнение с TMM'
         bound['ram']+=112*MiB+pixels*2500
         bound['disk']+=24*MiB+pixels*900

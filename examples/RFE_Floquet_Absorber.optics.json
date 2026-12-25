@@ -1,0 +1,122 @@
+{
+  "version": 3,
+  "workspace": "volume",
+  "project": {
+    "name": "Флоке · периодический поглотитель",
+    "mode": "tmm",
+    "lo": 300000,
+    "hi": 300000,
+    "count": 1,
+    "px": 360000,
+    "py": 48000,
+    "dx": 8000,
+    "r": 144000,
+    "t": 144000,
+    "pad": 144000,
+    "pml": 192000,
+    "decay": 30,
+    "pol": "Ex",
+    "layers": [
+      {
+        "name": "Подложка примера",
+        "shape": "film",
+        "x": 360000,
+        "y": 48000,
+        "thickness": 96000,
+        "mat": {
+          "id": "constant",
+          "n": 1.5,
+          "k": 0.04
+        },
+        "color": "#8ba674"
+      }
+    ]
+  },
+  "materials": {},
+  "result": null,
+  "ownPhysics": [],
+  "groups": [
+    "Мои материалы"
+  ],
+  "settings": {
+    "volume": {
+      "config": {
+        "objects": [
+          {
+            "enabled": true,
+            "shape": "box",
+            "op": "add",
+            "x": 0,
+            "y": 0,
+            "z": 24000,
+            "a": 168000,
+            "b": 48000,
+            "h": 48000,
+            "rx": 0,
+            "ry": 0,
+            "rz": 0,
+            "n": 2.2,
+            "k": 0.28,
+            "wall": 1,
+            "name": "Поглощающая полоса",
+            "color": "#73b3df",
+            "mat": ""
+          },
+          {
+            "enabled": true,
+            "shape": "box",
+            "op": "add",
+            "x": 0,
+            "y": 0,
+            "z": 72000,
+            "a": 360000,
+            "b": 48000,
+            "h": 48000,
+            "rx": 0,
+            "ry": 0,
+            "rz": 0,
+            "n": 1.5,
+            "k": 0.04,
+            "wall": 1,
+            "name": "Поглощающая подложка",
+            "color": "#8ba674",
+            "mat": ""
+          }
+        ],
+        "axes": [
+          {
+            "index": -1,
+            "key": "theta",
+            "start": 0,
+            "end": 15,
+            "count": 2
+          }
+        ],
+        "px": 360000,
+        "py": 48000,
+        "depth": 96000,
+        "dx": 8000,
+        "theta": 0,
+        "phi": 0,
+        "pol": "s",
+        "kx": 0,
+        "ky": 0,
+        "fixed": false,
+        "r": 144000,
+        "t": 144000,
+        "pad": 144000,
+        "pml": 192000,
+        "decay": 30,
+        "lo": 300000,
+        "hi": 300000,
+        "count": 1,
+        "study35": {
+          "kind": "floquet",
+          "I": 1000
+        }
+      },
+      "index": 0,
+      "last": null
+    }
+  }
+}

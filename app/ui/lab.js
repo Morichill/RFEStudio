@@ -1,10 +1,12 @@
-import {dialog,esc,table,csv,toast,download} from './common.js'
+import {api,chart,dialog,esc,legend,table,csv,toast,download} from './common.js'
 const $=id=>document.getElementById('lab'+id),fmt=x=>Number(x.toPrecision(5)).toString()
 export function controls(c,index,run){
  const a=c.study35||{},o=c.objects[index],field=(key,title,value)=>`<label>${title}<input type="number" step="any" id="lab${key}" value="${esc(a[key]??value)}"></label>`
- dialog('Анализ 3D · '+c.lo+' нм',`<p>Используется первая длина волны. Оси серии временно отключены.</p>
- <select id="labMode"><option value="field">Ближнее поле и дифракция · CPU / GPU</option><option value="heat">Поле и нагрев · CPU</option><option value="charge">Поле, нагрев и p–n-переход · CPU</option><option value="inverse">Обратное проектирование · CPU</option></select>
+ dialog('Анализ 3D · '+c.lo+' нм',`<p id="labRunHint">Используется первая длина волны. Оси серии временно отключены.</p>
+ <select id="labMode"><option value="field">Ближнее поле и дифракция · CPU / GPU</option><option value="floquet">Порядки Флоке и угловой спектр</option><option value="heat">Поле и нагрев · CPU</option><option value="charge">Поле, нагрев и p–n-переход · CPU</option><option value="inverse">Обратное проектирование · CPU</option></select>
  <section id="labPhysical"><div class="labGrid">${field('I','Облучённость по лучу, Вт/м²',1000)}</div>
+ <div id="labFloquet" hidden><label>Карта потерь<select id="labLossDevice"><option value="">CPU</option></select></label>
+ <p class="hint">Поле и порядки вычисляются в Meep на CPU. Карту потерь можно отдельно рассчитывать на OpenCL FP64.</p></div>
  <div id="labHeat"><p>Стационарная теплопроводность однородной среды. Верх изолирован, снизу термостат. Сгущение тепловой сетки по габаритам выбранного объекта до поворота.</p>
  <div class="labGrid">${field('K','κ, Вт/(м·К)',1.4)}${field('T0','Термостат, К',300)}<label>Сетка тепла<select id="labfactor"><option>1</option>${o?'<option>2</option><option>3</option>':''}</select></label></div></div>
  <div id="labCharge"><p>Односторонняя связь. Эквивалентный 1D-переход по всей глубине с равными p- и n-областями. G усредняется по XY, температура по объёму. Подвижность в см²/(В·с).</p>
@@ -15,10 +17,27 @@ export function controls(c,index,run){
  <button class="primary" id="labGo">Запустить анализ</button>`,675)
  for(const key of ['factor','key','metric'])if(a[key]!=null&&[...$(key).options].some(o=>o.value==a[key]))$(key).value=a[key]
  $('Mode').value=a.kind||'field'
- $('Mode').onchange=()=>{let m=$('Mode').value;$('Inv').hidden=m!=='inverse';$('Physical').hidden=m==='inverse';$('Heat').hidden=m==='field';$('Charge').hidden=m!=='charge'}
+ $('Mode').onchange=()=>{
+  const m=$('Mode').value
+  $('Inv').hidden=m!=='inverse'
+  $('Physical').hidden=m==='inverse'
+  $('Heat').hidden=!['heat','charge'].includes(m)
+  $('Charge').hidden=m!=='charge'
+  $('Floquet').hidden=m!=='floquet'
+  $('RunHint').textContent=m==='floquet'
+   ?'Используется заданный спектр и оси θ/φ из 3D CAD. Карта потерь сохраняется для первой пары угол–длина волны.'
+   :'Используется первая длина волны. Оси серии временно отключены.'
+ }
  $('Mode').onchange()
+ const device=$('LossDevice')
+ api('rf-devices').then(devices=>{
+  if(!device.isConnected)return
+  devices.forEach((name,i)=>device.add(new Option('OpenCL FP64 · '+name,i)))
+  if(a.loss_gpu!=null&&a.loss_gpu<devices.length)device.value=a.loss_gpu
+ }).catch(()=>{})
  $('Go').onclick=()=>{
   const opt={index,kind:$('Mode').value,key:$('key').value,metric:$('metric').value,factor:+$('factor').value}
+  if(opt.kind==='floquet'&&device.value!=='')opt.loss_gpu=+device.value
   for(let el of document.querySelectorAll('#dialog input[type=number]')){if(!el.value&&el.offsetWidth){toast('Заполните все поля');return}opt[el.id.slice(3)]=+el.value}
   c.study35=opt;document.getElementById('dialog').close();run(opt)
  }
@@ -32,16 +51,47 @@ export function display(c,a,apply){
  }
  const labels={F:'|E|² / |E₀|²',Q:'Поглощённая мощность, Вт/м³',T:'Температура, К',Ex:'|Eₓ| / |E₀|',Ey:'|Eᵧ| / |E₀|',Ez:'|E𝓏| / |E₀|',φx:'Фаза Eₓ, рад',φy:'Фаза Eᵧ, рад',φz:'Фаза E𝓏, рад'}
  const headers=['m','n','θ, °','φ, °','R','T']
- dialog('Карты поля · '+c.lo+' нм',`<div class="row labFlex"><select id="labMap">${Object.keys(a.maps).map(k=>`<option value="${k}">${labels[k]}</option>`).join('')}</select><select id="labPlane"><option>XY</option><option>XZ</option><option>YZ</option></select><input id="labSlice" type="range" min="0"><b id="labCoord"></b><button id="labSave">CSV среза</button><button id="labPNG">PNG</button><button id="labVTK">VTK · объём</button></div>
+ for(const m of a.materials||[])labels['Q:'+m.id]='Потери · '+m.label+', Вт/м³'
+ const modes=[...Object.keys(a.maps),...(a.materials||[]).map(m=>'Q:'+m.id)]
+ const spectra=a.spectra||[]
+ const spectrumLabel=({row})=>`${fmt(row.wavelength)} нм · θ ${fmt(row.theta)}° · φ ${fmt(row.phi)}°`
+ dialog('Карты поля · '+(a.wavelength??c.lo)+' нм',`<div class="row labFlex"><select id="labMap">${modes.map(k=>`<option value="${k}">${esc(labels[k])}</option>`).join('')}</select><select id="labPlane"><option>XY</option><option>XZ</option><option>YZ</option></select><input id="labSlice" type="range" min="0"><b id="labCoord"></b><button id="labSave">CSV среза</button><button id="labPNG">PNG</button><button id="labVTK">VTK · объём</button></div>
  <canvas id="labCanvas" width="1000" height="460"></canvas><div id="labRead">Наведите курсор на карту для измерения</div>
  <p>Поглощение по объёму · ${fmt(a.volumeA)}${a.mean!=null?'　Средняя T · '+fmt(a.mean)+' К　Теплоотвод · '+fmt(a.sink)+' Вт':''}</p>
+ ${a.balance?`<p class="hint">Поглощение по потокам ${fmt(a.balance.flux_a)} · невязка поток − объём ${fmt(a.balance.residual)} · карта ${esc(a.loss_device)}</p>`:''}
+ ${a.materials?.length?`<details><summary>Потери по материалам</summary>${table(['ID','Материал','Объекты','Вт','Доля падающей мощности'],a.materials.map(m=>[m.id,m.label,m.objects.join(', '),fmt(m.watts),fmt(m.A)]))}</details>`:''}
  ${a.iv?`<details open><summary>Перенос заряда · Jsc = ${fmt(a.jsc)} А/см² · Jген = ${fmt(a.jgen)} А/см²</summary>${table(['U, В','J, А/см²'],a.iv.map(r=>[fmt(r.V),fmt(r.J)]))}<button id="labGen">G(z) · CSV</button></details>`:''}
- <details open><summary>Дальнее поле · распространяющиеся порядки в воздухе</summary><div class="row"><canvas width="270" height="240" id="labFar"></canvas><div style="overflow:auto;max-height:230px">${table(headers,a.orders.map(r=>r.map(fmt)))}<button id="labOrders">CSV порядков</button></div></div></details>`,850)
+ <details open><summary>Распространяющиеся порядки в воздухе</summary>
+ ${spectra.length?`<div class="row"><label>Точка спектра <select id="labSpectrum">${spectra.map((s,i)=>`<option value="${i}">${spectrumLabel(s)}</option>`).join('')}</select></label><button id="labSpectrumCSV">CSV углового спектра</button></div>
+ <div id="labAngularPlot" style="height:180px"></div><div class="row">${legend(['R','T','A'])}</div><p id="labFlow" class="hint"></p>`:''}
+ <div class="row"><canvas width="270" height="240" id="labFar"></canvas><div style="overflow:auto;max-height:230px"><div id="labOrderTable"></div></div></div><button id="labOrders">CSV порядков</button></details>`,850)
  if(a.G)$('Gen').onclick=()=>csv('G',['z_nm','G_cm-3_s-1'],a.G.map((v,i)=>[(i+.5)*c.dx,v]))
- $('Orders').onclick=()=>csv('orders',headers,a.orders)
  const far=$('Far').getContext('2d')
+ function drawOrders(){
+ const selected=spectra.length?spectra[+$('Spectrum').value]:a
+ const orders=selected.complex_orders||selected.orders,columns=a.order_columns||headers
+ $('OrderTable').innerHTML=table(columns,orders.slice(0,120).map(r=>r.map(fmt)))+
+  (orders.length>120?`<p class="hint">Первые 120 из ${orders.length} порядков. CSV содержит все строки.</p>`:'')
+ $('Orders').onclick=()=>selected.planes_nm?
+  csv('orders',['incident_pol','R_plane_nm','T_plane_nm',...columns],
+   orders.map(order=>[c.pol,...selected.planes_nm,...order])):csv('orders',columns,orders)
+ if(spectra.length){
+  const base=selected.row
+  const byTheta=spectra.filter(s=>s.row.wavelength===base.wavelength&&s.row.phi===base.phi)
+  const byPhi=spectra.filter(s=>s.row.wavelength===base.wavelength&&s.row.theta===base.theta)
+  const [rows,key,unit]=byTheta.length>1?[byTheta,'theta','θ, °']:byPhi.length>1?[byPhi,'phi','φ, °']:
+   [spectra.filter(s=>s.row.theta===base.theta&&s.row.phi===base.phi),'wavelength','нм']
+  chart($('AngularPlot'),rows.map(({row})=>[row[key],row.R,row.T,row.A]).sort((a,b)=>a[0]-b[0]),['R','T','A'],true,null,unit)
+  const {balance,planes_nm}=selected
+  $('Flow').textContent=`Сумма порядков R ${fmt(balance.order_r)} · T ${fmt(balance.order_t)} · плоскости R/T ${planes_nm.map(fmt).join(' / ')} нм от передней границы`
+  $('SpectrumCSV').onclick=()=>csv('floquet-spectrum',['λ_nm','θ_in_deg','φ_in_deg','incident_pol','R_plane_nm',
+   'T_plane_nm','R_flux','T_flux','A_flux',...columns],
+   spectra.flatMap(({row,orders,planes_nm})=>orders.map(order=>
+    [row.wavelength,row.theta,row.phi,c.pol,...planes_nm,row.R,row.T,row.A,...order])))
+ }
+ far.clearRect(0,0,270,240)
  for(const r of [45,90]){far.strokeStyle='#bccddd';far.beginPath();far.arc(135,107,r,0,7);far.stroke()}
- for(const [m,n,t,p,R,T] of a.orders){
+ for(const [m,n,t,p,R,T] of orders){
   let r=90*Math.sin(t*Math.PI/180),x=135+r*Math.cos(p*Math.PI/180),y=107-r*Math.sin(p*Math.PI/180)
   for(const [v,col,start] of [[R,'#ec8051',Math.PI],[T,'#008d94',0]]){
    far.beginPath();far.moveTo(x,y);far.arc(x,y,16*Math.sqrt(v),start,start+Math.PI);far.fillStyle=col;far.fill()
@@ -49,6 +99,9 @@ export function display(c,a,apply){
   far.fillStyle='#153951';far.fillText(m+','+n,x+6,y-9)
  }
  far.fillText('sin θ · сверху R, снизу T · площадь ∝ мощности',14,230)
+ }
+ if(spectra.length)$('Spectrum').onchange=drawOrders
+ drawOrders()
  const canvas=$('Canvas'),g=canvas.getContext('2d'),sl=$('Slice')
  const pos=[c.px,c.py,c.depth].map((s,i)=>Array.from({length:Math.round(s/c.dx)},(_,j)=>(j+.5)*c.dx-(i<2?s/2:0)))
  const axes='XYZ',palette=[[19,24,71],[41,76,151],[20,163,178],[100,211,162],[255,227,111],[254,112,64]]
@@ -57,7 +110,12 @@ export function display(c,a,apply){
   sl.max=coords[w].length-1;if(reset===true)sl.value=Math.floor(sl.max/2)
   const point=[];point[w]=+sl.value
   $('Coord').textContent=axes[w]+' = '+fmt(coords[w][point[w]])+' нм'
-  const value=(i,j)=>{point[u]=i;point[v]=j;return a.maps[k][(point[0]*coords[1].length+point[1])*coords[2].length+point[2]]}
+  const value=(i,j)=>{
+   point[u]=i;point[v]=j
+   const offset=(point[0]*coords[1].length+point[1])*coords[2].length+point[2]
+   if(k.startsWith('Q:'))return a.material_ids[offset]===+k.slice(2)?a.maps.Q[offset]:0
+   return a.maps[k][offset]
+  }
   const sizes=[c.px,c.py,c.depth],scale=Math.min(715/sizes[u],355/sizes[v]),W=scale*sizes[u],H=scale*sizes[v],l=420-W/2,t=218-H/2
   let low=Infinity,high=-Infinity,rows=[]
   const each=fn=>coords[u].forEach((x,i)=>coords[v].forEach((y,j)=>fn(x,y,i,j,value(i,j))))
@@ -85,7 +143,8 @@ export function display(c,a,apply){
   const out=['# vtk DataFile Version 3.0','RFE Studio 0.1 / nm / '+c.lo+' nm','ASCII','DATASET RECTILINEAR_GRID','DIMENSIONS '+[nx,ny,nz].join(' ')]
   xyz.forEach((v,i)=>out.push(axes[i]+'_COORDINATES '+v.length+' double',v.join(' ')))
   out.push('POINT_DATA '+nx*ny*nz)
-  for(const [k,map] of Object.entries(a.maps)){
+  const maps=a.material_ids?{...a.maps,MaterialID:a.material_ids}:a.maps
+  for(const [k,map] of Object.entries(maps)){
    if((k==='T')!==thermal)continue
    const name=({F:'E2_normalized',Q:'Q_W_m3',T:'T_K'})[k]||k.replace('φ','phase_rad_')
    out.push('SCALARS '+name+' double 1','LOOKUP_TABLE default')
