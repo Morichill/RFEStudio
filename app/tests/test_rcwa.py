@@ -36,9 +36,45 @@ class RCWATests(unittest.TestCase):
         section=np.zeros((80,72),int)
         section[9:43,6:32]=1
         section[44:64,36:58]=2
-        row,orders=rcwa.point(c,600.,[(section,8)],np.array([1.,2.8,1.44]),2,2)
-        self.assertAlmostEqual(row['A'],0.,places=11)
-        self.assertTrue(any(abs(complex(*x[12:14]))>1.e-4 for x in orders))
+        outputs=[]
+        for method in ('direct','normal'):
+            c['lab']=dict(rcwa_factorization=method)
+            row,orders=rcwa.point(c,600.,[(section,8)],np.array([1.,2.8,1.44]),2,2)
+            self.assertAlmostEqual(row['A'],0.,places=11)
+            self.assertTrue(any(abs(complex(*x[12:14]))>1.e-4 for x in orders))
+            outputs.append(np.array(orders)[:,6:])
+        self.assertGreater(np.max(abs(outputs[0]-outputs[1])),1.e-4)
+
+    def test_normal_projector_respects_periodic_boundary_and_axis_exchange(self):
+        section=np.zeros((12,10),int)
+        section[9:,:4]=1
+        section[:3,:4]=1
+        projector=rcwa.normal_projector(section)
+        np.testing.assert_allclose(rcwa.normal_projector(section.T).T,1-projector,atol=2.e-15)
+        shifted=rcwa.normal_projector(np.roll(section,(2,-3),axis=(0,1)))
+        np.testing.assert_array_equal(shifted,np.roll(projector,(4,-6),axis=(0,1)))
+        self.assertGreater(projector[6,4],.98)
+        self.assertLess(projector[0,8],.02)
+
+    def test_lamellar_normal_mode_preserves_inverse_rule(self):
+        c=dict(model(),px=800,py=720,depth=80,dx=10,theta=14,phi=31,pol='p')
+        section=np.zeros((80,72),int)
+        section[9:43,:]=1
+        epsilon=np.array([1.,(1.7+.12j)**2])
+        direct=rcwa.point(c,600.,[(section,8)],epsilon,2,2)
+        c['lab']=dict(rcwa_factorization='normal')
+        normal=rcwa.point(c,600.,[(section,8)],epsilon,2,2)
+        self.assertEqual(normal,direct)
+
+    def test_projector_limits_apply_inverse_rule_to_the_normal_component(self):
+        epsilon=np.array([[2.5+.2j,.55],[.55,2.5+.2j]])
+        reciprocal=np.array([[.46-.02j,-.11],[-.11,.46-.02j]])
+        inverse=np.linalg.inv(reciprocal)
+        for normal_x in (False,True):
+            projection=np.eye(2) if normal_x else np.zeros((2,2))
+            ex,ey=rcwa.transverse_permittivity(epsilon,reciprocal,False,False,projection)
+            np.testing.assert_allclose(ex,inverse if normal_x else epsilon)
+            np.testing.assert_allclose(ey,epsilon if normal_x else inverse)
 
     def test_fourier_rectangle_exact_origin_and_integral(self):
         pixels=np.ones((20,16),complex)

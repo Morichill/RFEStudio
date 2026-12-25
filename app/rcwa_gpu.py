@@ -1,4 +1,4 @@
-"""Analytic rectangle Fourier integrals for RCWA convolution matrices."""
+"""Fourier integrals of material rectangles and the RCWA boundary projector."""
 
 KERNELS=r"""
 #pragma OPENCL EXTENSION cl_khr_fp64 : enable
@@ -21,5 +21,25 @@ __kernel void rcwa_coefficients(__global const double *rect, __global double4 *o
         total+=(double4)(c*x-s*y,s*x+c*y,c*xd-s*yd,s*xd+c*yd);
     }
     output[i]=total;
+}
+
+__kernel void rcwa_projector(__global const double *weights, __global double2 *output,
+                             double width, double height, double mx, double my){
+    size_t i=get_global_id(0);
+    int nx=(int)width, ny=(int)height, stride=4*(int)my+1;
+    int m=(int)i/stride-2*(int)mx, n=(int)i%stride-2*(int)my;
+    double ax=-2.*M_PI*m/width, ay=-2.*M_PI*n/height;
+    double cy, sy=sincos(ay,&cy);
+    double2 total=(double2)(0.,0.);
+    for (int x=0; x<nx; ++x){
+        double c, s=sincos(ax*(x+.5-width/2.)+ay*(.5-height/2.),&c);
+        for (int y=0; y<ny; ++y){
+            total+=weights[(size_t)x*ny+y]*(double2)(c,s);
+            double next=c*cy-s*sy;
+            s=s*cy+c*sy;
+            c=next;
+        }
+    }
+    output[i]=total*(rcwa_sinc(m/width)*rcwa_sinc(n/height)/(width*height));
 }
 """

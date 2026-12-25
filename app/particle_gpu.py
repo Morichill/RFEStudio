@@ -336,7 +336,8 @@ class GPU:
             if loss_rows:
                 self.kernels = {'dielectric_loss':new('Kernel', prog, b'dielectric_loss')}
             if rcwa_sizes:
-                self.kernels = {'rcwa_coefficients':new('Kernel', prog, b'rcwa_coefficients')}
+                self.kernels = {name:new('Kernel',prog,name.encode())
+                                for name in ('rcwa_coefficients','rcwa_projector')}
             if extra:
                 self.scratch = [new('MemObject', self.context, 1, size, None, method='Buffer') for size in extra]
                 self.sizes = extra

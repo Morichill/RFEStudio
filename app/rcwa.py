@@ -3,7 +3,7 @@ from contextlib import closing,nullcontext
 import math
 
 import numpy as np
-from scipy import linalg
+from scipy import linalg, spatial
 
 import floquet
 import volume
@@ -12,6 +12,13 @@ MAX_MODES = 121
 MAX_LAYERS = 128
 MAX_CELLS = 1_000_000
 MAX_WORK = 2_000_000_000
+
+
+def factorization(c):
+    method=c.get('lab',{}).get('rcwa_factorization','direct')
+    if method not in ('direct','normal'):
+        raise ValueError('Выберите прямую факторизацию RCWA или факторизацию по нормалям.')
+    return method
 
 
 def complete_basis(mx,my,u,v,gx,gy):
@@ -25,6 +32,7 @@ def complete_basis(mx,my,u,v,gx,gy):
 
 def settings(c,ws):
     a=c['lab']
+    factorization(c)
     mx,my=a.get('harmonics_x'),a.get('harmonics_y')
     if any(type(m)!=int or m<0 for m in (mx,my)) or (2*mx+1)*(2*my+1)>MAX_MODES:
         raise ValueError('Укажите неотрицательные порядки по X и Y. Допускается до 121 гармоники.')
@@ -97,6 +105,50 @@ def convolution(section,epsilon,m,n,mx,my,c,gpu):
     return (values[:,0]+1j*values[:,1])[index],(values[:,2]+1j*values[:,3])[index]
 
 
+def normal_projector(section):
+    """Diagonal normal projector on a 2× quadrature grid of the periodic CAD cell."""
+    nx,ny=section.shape
+    queries=(np.indices((2*nx,2*ny),dtype=float).reshape(2,-1).T+.5)/2
+
+    def squared_distance(axis):
+        faces=section!=np.roll(section,1,axis=axis)
+        tangent=1-axis
+        # A subcell center projects to a quarter point on a face or to its end.
+        vertices=np.argwhere(faces|np.roll(faces,1,axis=tangent))
+        samples=np.argwhere(faces).astype(float)
+        samples[:,tangent]+=.25
+        other=samples.copy()
+        other[:,tangent]+=.5
+        points=np.concatenate((vertices,samples,other))
+        tree=spatial.cKDTree(points,boxsize=(nx,ny))
+        return tree.query(queries)[0]**2
+
+    dx2,dy2=squared_distance(0),squared_distance(1)
+    return (dy2/(dx2+dy2)).reshape(2*nx,2*ny)
+
+
+def projector_coefficients(section,mx,my,gpu):
+    weights=normal_projector(section)
+    m,n=harmonics(2*mx,2*my)
+    if gpu is None:
+        return fourier(weights,m,n)
+    values=gpu.run('rcwa_projector',len(m),[*weights.shape,mx,my],[weights],2*len(m)).reshape(-1,2)
+    return values[:,0]+1j*values[:,1]
+
+
+def transverse_permittivity(eps,eps_inverse,uniform_x,uniform_y,projector=None):
+    if not (uniform_x or uniform_y) and projector is None:
+        return eps,eps
+    normal=linalg.solve(eps_inverse,np.eye(len(eps)))
+    if uniform_y:
+        return normal,eps
+    if uniform_x:
+        return eps,normal
+    delta=eps-normal
+    correction=(delta@projector+projector@delta)/2
+    return eps-correction,normal+correction
+
+
 def forward_root(values):
     q=np.sqrt(np.asarray(values,dtype=complex))
     return np.where((q.imag < -1.e-12)|((abs(q.imag)<=1.e-12)&(q.real<0)),-q,q)
@@ -114,16 +166,12 @@ def homogeneous(kx,ky,epsilon,azimuth):
     return w,v,np.tile(q,2),phi
 
 
-def modal_layer(kx,ky,eps,eps_inverse,uniform_x,uniform_y):
+def modal_layer(kx,ky,eps,eps_x,eps_y):
     count=len(kx)
     eye=np.eye(count)
     x,y=np.diag(kx),np.diag(ky)
     ez=linalg.solve(eps,np.column_stack((x,y)))
     ex,ey=ez[:,:count],ez[:,count:]
-    # Along a lamellar interface, the normal component uses the inverse rule.
-    normal=linalg.solve(eps_inverse,eye) if uniform_x or uniform_y else eps
-    eps_x=normal if uniform_y else eps
-    eps_y=normal if uniform_x else eps
     p=np.block([[x@ey,eye-x@ex],[y@ey-eye,-y@ex]])
     q=np.block([[-x@y,x@x-eps_y],[eps_x-y@y,y@x]])
     eigen,w=linalg.eig(p@q)
@@ -156,7 +204,7 @@ def propagation(kz,distance):
     return zero,advance,advance,zero
 
 
-def point(c,wavelength,layers,epsilon,mx,my,gpu=None):
+def point(c,wavelength,layers,epsilon,mx,my,gpu=None,*,projectors=None):
     direction=volume.direction(c,wavelength)
     m,n=harmonics(mx,my)
     kx=(direction['kx']+1000*m/c['px'])*wavelength/1000
@@ -169,13 +217,30 @@ def point(c,wavelength,layers,epsilon,mx,my,gpu=None):
     network=(zero,eye,eye,zero)
     previous=exterior
     scale=2*np.pi/wavelength
-    for section,steps in layers:
+    use_normals=factorization(c)=='normal'
+    if projectors is None:
+        projectors={}
+    _,first,group=np.unique(epsilon,return_index=True,return_inverse=True)
+    material=first[group]
+    for layer_index,(section,steps) in enumerate(layers):
+        section=material[section]
         if np.all(section==section.flat[0]):
             modes=homogeneous(kx,ky,epsilon[section.flat[0]],azimuth)
         else:
             eps,inv=convolution(section,epsilon,m,n,mx,my,c,gpu)
-            modes=modal_layer(kx,ky,eps,inv,np.all(section==section[:1,:]),
-                              np.all(section==section[:,:1]))
+            uniform_x=np.all(section==section[:1,:])
+            uniform_y=np.all(section==section[:,:1])
+            projector=None
+            if use_normals and not (uniform_x or uniform_y):
+                key=tuple(material)
+                cached=projectors.get(layer_index)
+                if cached is None or cached[0]!=key:
+                    cached=key,projector_coefficients(section,mx,my,gpu)
+                    projectors[layer_index]=cached
+                dm,dn=m[:,None]-m,n[:,None]-n
+                projector=cached[1][(dm+2*mx)*(4*my+1)+dn+2*my]
+            eps_x,eps_y=transverse_permittivity(eps,inv,uniform_x,uniform_y,projector)
+            modes=modal_layer(kx,ky,eps,eps_x,eps_y)
         network=cascade(network,interface(previous,modes))
         network=cascade(network,propagation(modes[2],scale*steps*c['dx']))
         previous=modes
@@ -212,12 +277,17 @@ def solve(project,c,report):
     modes=(2*mx+1)*(2*my+1)
     patterned=[section for section,_ in layers if np.any(section!=section.flat[0])]
     targets=(4*mx+1)*(4*my+1)
-    if (points*len(layers)*modes**3>MAX_WORK or
-            (device is not None and points*len(patterned)*tags.shape[0]*tags.shape[1]*targets>MAX_WORK)):
+    method=factorization(c)
+    gpu_work=points*len(patterned)*tags.shape[0]*tags.shape[1]*targets
+    if method=='normal':
+        # The projector can be rebuilt if materials coincide only at some wavelengths.
+        gpu_work+=4*points*len(patterned)*tags.shape[0]*tags.shape[1]*targets
+    if (points*len(layers)*modes**3>MAX_WORK or (device is not None and gpu_work>MAX_WORK)):
         raise ValueError('Сократите спектр, число гармоник или сложность геометрии RCWA.')
     if any(abs(complex(n,k))<1.e-5 for table in media.values() for n,k in table):
         raise ValueError('RCWA требует ненулевой проницаемости материала.')
     rows,spectra=[],[]
+    projectors={}
     if device is None:
         context=nullcontext()
     else:
@@ -230,7 +300,7 @@ def solve(project,c,report):
                 epsilon=np.ones(len(c['objects'])+1,dtype=complex)
                 for j,table in media.items():
                     epsilon[j+1]=complex(*table[index])**2
-                row,orders=point(frame,w,layers,epsilon,mx,my,gpu)
+                row,orders=point(frame,w,layers,epsilon,mx,my,gpu,projectors=projectors)
                 if min(row['R'],row['T'],row['A'])<-.001:
                     notes.append(f'Вариант {case} · {w:g} нм — отрицательный остаток мощности. Проверьте сходимость RCWA.')
                 row.update(case=case,values=values)
@@ -238,4 +308,4 @@ def solve(project,c,report):
                 spectra.append(dict(row=row,orders=orders,planes_nm=[-c['r'],c['depth']+c['t']]))
     return dict(rows=rows,warnings=list(dict.fromkeys(notes)),backend='RCWA · CPU',
                 analysis=dict(spectra=spectra,order_columns=floquet.ORDER_COLUMNS,harmonics=modes,
-                              coefficient_device=gpu.name if gpu is not None else 'CPU'))
+                              factorization=method,coefficient_device=gpu.name if gpu is not None else 'CPU'))

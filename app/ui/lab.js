@@ -5,8 +5,9 @@ export function controls(c,index,run){
  dialog('Анализ 3D · '+c.lo+' нм',`<p id="labRunHint">Используется первая длина волны. Оси серии временно отключены.</p>
  <select id="labMode"><option value="field">Ближнее поле и дифракция · CPU / GPU</option><option value="floquet">Порядки Флоке и угловой спектр</option><option value="rcwa">RCWA · периодические слои</option><option value="heat">Поле и нагрев · CPU</option><option value="charge">Поле, нагрев и p–n-переход · CPU</option><option value="inverse">Обратное проектирование · CPU</option></select>
  <section id="labRCWA" hidden><div class="labGrid">${field('harmonics_x','Макс. порядок по X',7)}${field('harmonics_y','Макс. порядок по Y',1)}</div>
- <label>Коэффициенты материалов<select id="labRCWADevice"><option value="">CPU</option></select></label>
- <p class="hint">Моды и матрицы рассеяния рассчитываются на CPU. Коэффициенты материалов можно собрать на OpenCL FP64.</p></section>
+ <label>Факторизация Фурье<select id="labFactorization"><option value="direct">Прямая для решёток X–Y</option><option value="normal">По нормалям границ X–Y</option></select></label>
+ <label>Коэффициенты Фурье<select id="labRCWADevice"><option value="">CPU</option></select></label>
+ <p class="hint">Моды и матрицы рассеяния рассчитываются на CPU. Коэффициенты материалов и проектора границ можно собрать на OpenCL FP64.</p></section>
  <section id="labPhysical"><div class="labGrid">${field('I','Облучённость по лучу, Вт/м²',1000)}</div>
  <div id="labFloquet" hidden><label>Карта потерь<select id="labLossDevice"><option value="">CPU</option></select></label>
  <div class="labGrid">${field('yee_x','Сдвиг Йи X, доля шага',0)}${field('yee_y','Сдвиг Йи Y, доля шага',0)}${field('yee_z','Сдвиг Йи Z, доля шага',0)}</div>
@@ -23,6 +24,7 @@ export function controls(c,index,run){
  <button class="primary" id="labGo">Запустить анализ</button>`,675)
  for(const key of ['factor','key','metric'])if(a[key]!=null&&[...$(key).options].some(o=>o.value==a[key]))$(key).value=a[key]
  $('Mode').value=a.kind||'field'
+ $('Factorization').value=a.rcwa_factorization==='normal'?'normal':'direct'
  $('Mode').onchange=()=>{
   const m=$('Mode').value
   $('Inv').hidden=m!=='inverse'
@@ -51,7 +53,10 @@ export function controls(c,index,run){
    if(device.value!=='')opt.loss_gpu=+device.value
    opt.yee_smoothing=$('YeeSmooth').checked
   }
-  if(opt.kind==='rcwa'&&rcwaDevice.value!=='')opt.rcwa_gpu=+rcwaDevice.value
+  if(opt.kind==='rcwa'){
+   opt.rcwa_factorization=$('Factorization').value
+   if(rcwaDevice.value!=='')opt.rcwa_gpu=+rcwaDevice.value
+  }
   for(let el of document.querySelectorAll('#dialog input[type=number]')){
    const key=el.id.slice(3)
    if(key.startsWith('yee_')&&opt.kind!=='floquet')continue
@@ -77,7 +82,7 @@ export function display(c,a,apply){
  dialog(a.maps?'Карты поля · '+(a.wavelength??c.lo)+' нм':'Спектр RCWA',`${a.maps?`<div class="row labFlex"><select id="labMap">${modes.map(k=>`<option value="${k}">${esc(labels[k])}</option>`).join('')}</select><select id="labPlane"><option>XY</option><option>XZ</option><option>YZ</option></select><input id="labSlice" type="range" min="0"><b id="labCoord"></b><button id="labSave">CSV среза</button><button id="labPNG">PNG</button><button id="labVTK">VTK · объём</button></div>
  <canvas id="labCanvas" width="1000" height="460"></canvas><div id="labRead">Наведите курсор на карту для измерения</div>
  <p>Поглощение по объёму · ${fmt(a.volumeA)}${a.mean!=null?'　Средняя T · '+fmt(a.mean)+' К　Теплоотвод · '+fmt(a.sink)+' Вт':''}</p>`:
- `<p>Гармоник ${a.harmonics} · коэффициенты материалов ${esc(a.coefficient_device)}</p>`}
+ `<p>Гармоник ${a.harmonics} · факторизация ${a.factorization==='normal'?'по нормалям':'прямая'} · коэффициенты ${esc(a.coefficient_device)}</p>`}
  ${a.balance?`<p class="hint">Поглощение по потокам ${fmt(a.balance.flux_a)} · невязка поток − объём ${fmt(a.balance.residual)} · карта ${esc(a.loss_device)}</p>`:''}
  ${a.yee?`<p class="hint">Сдвиг Йи X ${fmt(a.yee.x)}, Y ${fmt(a.yee.y??0)}, Z ${fmt(a.yee.z)} шага · субпиксельное усреднение ${a.yee.smoothing?'включено':'выключено'}</p>`:''}
  ${a.materials?.length?`<details><summary>Потери по материалам</summary>${table(['ID','Материал','Объекты','Вт','Доля падающей мощности'],a.materials.map(m=>[m.id,m.label,m.objects.join(', '),fmt(m.watts),fmt(m.A)]))}</details>`:''}
@@ -91,13 +96,15 @@ export function display(c,a,apply){
  function drawOrders(){
  const selected=spectra.length?spectra[+$('Spectrum').value]:a
  const orders=selected.complex_orders||selected.orders,columns=a.order_columns||headers
- const yeeColumns=a.yee?['yee_x_cells','yee_z_cells','yee_subpixel','yee_y_cells']:[]
- const yeeValues=a.yee?[a.yee.x,a.yee.z,+a.yee.smoothing,a.yee.y??0]:[]
+ const analysisColumns=a.yee?['yee_x_cells','yee_z_cells','yee_subpixel','yee_y_cells']:
+  a.factorization?['rcwa_factorization','rcwa_harmonics']:[]
+ const analysisValues=a.yee?[a.yee.x,a.yee.z,+a.yee.smoothing,a.yee.y??0]:
+  a.factorization?[a.factorization,a.harmonics]:[]
  $('OrderTable').innerHTML=table(columns,orders.slice(0,120).map(r=>r.map(fmt)))+
   (orders.length>120?`<p class="hint">Первые 120 из ${orders.length} порядков. CSV содержит все строки.</p>`:'')
  $('Orders').onclick=()=>selected.planes_nm?
-  csv('orders',['incident_pol','R_plane_nm','T_plane_nm',...columns,...yeeColumns],
-   orders.map(order=>[c.pol,...selected.planes_nm,...order,...yeeValues])):csv('orders',columns,orders)
+  csv('orders',['incident_pol','R_plane_nm','T_plane_nm',...columns,...analysisColumns],
+   orders.map(order=>[c.pol,...selected.planes_nm,...order,...analysisValues])):csv('orders',columns,orders)
  if(spectra.length){
   const base=selected.row
   const byTheta=spectra.filter(s=>s.row.wavelength===base.wavelength&&s.row.phi===base.phi)
@@ -108,9 +115,9 @@ export function display(c,a,apply){
   const {balance,planes_nm}=selected
   $('Flow').textContent=`Сумма порядков R ${fmt(balance?.order_r??base.R)} · T ${fmt(balance?.order_t??base.T)} · A ${fmt(base.A)} · плоскости R/T ${planes_nm.map(fmt).join(' / ')} нм от передней границы`
   $('SpectrumCSV').onclick=()=>csv('floquet-spectrum',['λ_nm','θ_in_deg','φ_in_deg','incident_pol','R_plane_nm',
-   'T_plane_nm','R_total','T_total','A_total',...columns,...yeeColumns],
+   'T_plane_nm','R_total','T_total','A_total',...columns,...analysisColumns],
    spectra.flatMap(({row,orders,planes_nm})=>orders.map(order=>
-    [row.wavelength,row.theta,row.phi,c.pol,...planes_nm,row.R,row.T,row.A,...order,...yeeValues])))
+    [row.wavelength,row.theta,row.phi,c.pol,...planes_nm,row.R,row.T,row.A,...order,...analysisValues])))
  }
  far.clearRect(0,0,270,240)
  for(const r of [45,90]){far.strokeStyle='#bccddd';far.beginPath();far.arc(135,107,r,0,7);far.stroke()}
