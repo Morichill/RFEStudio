@@ -25,7 +25,7 @@ def channels(nx,ny,px,py,f,direction):
     return mx[i],my[j],u[i,j],v[i,j]
 
 
-def amplitudes(x,y,px,py,f,direction,polarization,blank,sample,*,offset=(0.,0.)):
+def amplitudes(x,y,px,py,f,direction,polarization,blank,sample,*,offset=(0.,0.,0.)):
     """Complex s/p components at two monitor planes, referred to the empty cell."""
     m,n,u,v = channels(len(x),len(y),px,py,f,direction)
     transverse = np.hypot(u,v)
@@ -53,9 +53,9 @@ def amplitudes(x,y,px,py,f,direction,polarization,blank,sample,*,offset=(0.,0.))
         pp = (p*np.array([[1.],[1.],[dz]])*modes).sum(axis=0)*factor/reference
         complex_data.append((ss,pp))
     (rs,rp),(ts,tp) = complex_data
-    xshift,zshift=offset
-    if xshift or zshift:
-        lateral=m*xshift/px
+    xshift,yshift,zshift=offset
+    if any(offset):
+        lateral=m*xshift/px+n*yshift/py
         reflection=np.exp(2j*np.pi*(lateral-f*(cosine[inc]+cosine)*zshift))
         transmission=np.exp(2j*np.pi*(lateral-f*(cosine[inc]-cosine)*zshift))
         rs,rp,ts,tp=rs*reflection,rp*reflection,ts*transmission,tp*transmission

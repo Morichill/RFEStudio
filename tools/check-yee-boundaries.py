@@ -124,7 +124,7 @@ def lamellar(c,wavelength,step,theta,placements,*,capture=False):
             final=np.array([mp.get_fluxes(monitor)[0] for monitor in ports])/incident
             r_value,t_value=final*[-1,1]
             orders,normalization=floquet.amplitudes(x,np.array([0.]),sx,c['py']/1000,f,direction,'s',
-                                                    blank,values,offset=(ox*dx,oz*dx))
+                                                    blank,values,offset=(ox*dx,0.,oz*dx))
             if capture:
                 gx,gz,*_=sample.get_array_metadata(dft_cell=probe)
                 field=sample.get_dft_array(probe,mp.Ez,0)/normalization

@@ -9,9 +9,9 @@ export function controls(c,index,run){
  <p class="hint">Моды и матрицы рассеяния рассчитываются на CPU. Коэффициенты материалов можно собрать на OpenCL FP64.</p></section>
  <section id="labPhysical"><div class="labGrid">${field('I','Облучённость по лучу, Вт/м²',1000)}</div>
  <div id="labFloquet" hidden><label>Карта потерь<select id="labLossDevice"><option value="">CPU</option></select></label>
- <div class="labGrid">${field('yee_x','Сдвиг Йи X, доля шага',0)}${field('yee_z','Сдвиг Йи Z, доля шага',0)}</div>
+ <div class="labGrid">${field('yee_x','Сдвиг Йи X, доля шага',0)}${field('yee_y','Сдвиг Йи Y, доля шага',0)}${field('yee_z','Сдвиг Йи Z, доля шага',0)}</div>
  <label><input id="labYeeSmooth" type="checkbox" ${a.yee_smoothing===true?'checked':''}> Субпиксельное усреднение Meep</label>
- <p class="hint">Сдвиги ±0,5 шага меняют положение границ относительно сетки. Амплитуды приводятся к исходным плоскостям. Усреднение Meep не усредняет диссипацию материала.</p>
+ <p class="hint">Сдвиги от −0,5 до +0,5 шага меняют положение границ относительно сетки. Амплитуды приводятся к исходным плоскостям. Усреднение Meep не усредняет диссипацию материала.</p>
  <p class="hint">Поле и порядки вычисляются в Meep на CPU. Карту потерь можно отдельно рассчитывать на OpenCL FP64.</p></div>
  <div id="labHeat"><p>Стационарная теплопроводность однородной среды. Верх изолирован, снизу термостат. Сгущение тепловой сетки по габаритам выбранного объекта до поворота.</p>
  <div class="labGrid">${field('K','κ, Вт/(м·К)',1.4)}${field('T0','Термостат, К',300)}<label>Сетка тепла<select id="labfactor"><option>1</option>${o?'<option>2</option><option>3</option>':''}</select></label></div></div>
@@ -79,7 +79,7 @@ export function display(c,a,apply){
  <p>Поглощение по объёму · ${fmt(a.volumeA)}${a.mean!=null?'　Средняя T · '+fmt(a.mean)+' К　Теплоотвод · '+fmt(a.sink)+' Вт':''}</p>`:
  `<p>Гармоник ${a.harmonics} · коэффициенты материалов ${esc(a.coefficient_device)}</p>`}
  ${a.balance?`<p class="hint">Поглощение по потокам ${fmt(a.balance.flux_a)} · невязка поток − объём ${fmt(a.balance.residual)} · карта ${esc(a.loss_device)}</p>`:''}
- ${a.yee?`<p class="hint">Сдвиг Йи X ${fmt(a.yee.x)}, Z ${fmt(a.yee.z)} шага · субпиксельное усреднение ${a.yee.smoothing?'включено':'выключено'}</p>`:''}
+ ${a.yee?`<p class="hint">Сдвиг Йи X ${fmt(a.yee.x)}, Y ${fmt(a.yee.y??0)}, Z ${fmt(a.yee.z)} шага · субпиксельное усреднение ${a.yee.smoothing?'включено':'выключено'}</p>`:''}
  ${a.materials?.length?`<details><summary>Потери по материалам</summary>${table(['ID','Материал','Объекты','Вт','Доля падающей мощности'],a.materials.map(m=>[m.id,m.label,m.objects.join(', '),fmt(m.watts),fmt(m.A)]))}</details>`:''}
  ${a.iv?`<details open><summary>Перенос заряда · Jsc = ${fmt(a.jsc)} А/см² · Jген = ${fmt(a.jgen)} А/см²</summary>${table(['U, В','J, А/см²'],a.iv.map(r=>[fmt(r.V),fmt(r.J)]))}<button id="labGen">G(z) · CSV</button></details>`:''}
  <details open><summary>Распространяющиеся порядки в воздухе</summary>
@@ -91,8 +91,8 @@ export function display(c,a,apply){
  function drawOrders(){
  const selected=spectra.length?spectra[+$('Spectrum').value]:a
  const orders=selected.complex_orders||selected.orders,columns=a.order_columns||headers
- const yeeColumns=a.yee?['yee_x_cells','yee_z_cells','yee_subpixel']:[]
- const yeeValues=a.yee?[a.yee.x,a.yee.z,+a.yee.smoothing]:[]
+ const yeeColumns=a.yee?['yee_x_cells','yee_z_cells','yee_subpixel','yee_y_cells']:[]
+ const yeeValues=a.yee?[a.yee.x,a.yee.z,+a.yee.smoothing,a.yee.y??0]:[]
  $('OrderTable').innerHTML=table(columns,orders.slice(0,120).map(r=>r.map(fmt)))+
   (orders.length>120?`<p class="hint">Первые 120 из ${orders.length} порядков. CSV содержит все строки.</p>`:'')
  $('Orders').onclick=()=>selected.planes_nm?

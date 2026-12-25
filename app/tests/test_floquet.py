@@ -11,29 +11,33 @@ from lab import loss_maps,material_losses
 class FloquetTests(unittest.TestCase):
     def test_translated_order_references_restore_complex_phase(self):
         x=np.arange(24)/12-.96
-        y=np.arange(12)/12-.44
+        y=np.arange(12)/6-.94
         d=dict(kx=.125,ky=0.,phi=0.)
         blank=np.exp(2j*np.pi*d['kx']*x)[:,None]*np.ones((1,len(y)))
-        harmonic=blank*np.exp(1j*np.pi*x)[:,None]
+        harmonic=blank*np.exp(1j*np.pi*(x[:,None]+y))
         incoming=np.stack((blank*0,blank,blank*0))
-        u=.625; cosine=math.sqrt(1-u*u); incident_cosine=math.sqrt(1-d['kx']**2)
+        u,v=.625,.5
+        cosine=math.sqrt(1-u*u-v*v); incident_cosine=math.sqrt(1-d['kx']**2)
         scale=math.sqrt(cosine/incident_cosine)
-        xshift,zshift=.023,-.037
+        xshift,yshift,zshift=.023,.031,-.037
         r,t=.13+.33j,-.17+.28j
-        shifted_r=r*np.exp(2j*np.pi*(-xshift/2+(incident_cosine+cosine)*zshift))
-        shifted_t=t*np.exp(2j*np.pi*(-xshift/2+(incident_cosine-cosine)*zshift))
-        reflected=np.stack((harmonic*0,harmonic*shifted_r,harmonic*0))
-        transmitted=np.stack((harmonic*0,harmonic*shifted_t,harmonic*0))
-        rows,_=floquet.amplitudes(x,y,2,1,1,d,'s',[incoming,incoming],[incoming+reflected,transmitted],
-                                 offset=(xshift,zshift))
-        order=next(row for row in rows if row[:2]==[1,0])
+        lateral=-(xshift+yshift)/2
+        shifted_r=r*np.exp(2j*np.pi*(lateral+(incident_cosine+cosine)*zshift))
+        shifted_t=t*np.exp(2j*np.pi*(lateral+(incident_cosine-cosine)*zshift))
+        azimuth=math.atan2(v,u)
+        reflected=np.array([-math.sin(azimuth),math.cos(azimuth),0.])[:,None,None]*harmonic*shifted_r
+        transmitted=np.array([cosine*math.cos(azimuth),cosine*math.sin(azimuth),-math.hypot(u,v)])[:,None,None]
+        transmitted=transmitted*harmonic*shifted_t
+        rows,_=floquet.amplitudes(x,y,2,2,1,d,'s',[incoming,incoming],[incoming+reflected,transmitted],
+                                 offset=(xshift,yshift,zshift))
+        order=next(row for row in rows if row[:2]==[1,1])
         self.assertAlmostEqual(complex(*order[6:8]),r*scale)
-        self.assertAlmostEqual(complex(*order[10:12]),t*scale)
+        self.assertAlmostEqual(complex(*order[12:14]),t*scale)
 
     def test_yee_defaults_and_validation(self):
-        self.assertEqual(yee_boundary({}),((0.,0.),False))
-        self.assertEqual(yee_boundary(dict(yee_x=.25,yee_z=-.5,yee_smoothing=True)),((.25,-.5),True))
-        for options in (dict(yee_x=.51),dict(yee_z='0'),dict(yee_x=math.nan),dict(yee_smoothing=1)):
+        self.assertEqual(yee_boundary({}),((0.,0.,0.),False))
+        self.assertEqual(yee_boundary(dict(yee_x=.25,yee_y=-.25,yee_z=-.5,yee_smoothing=True)),((.25,-.25,-.5),True))
+        for options in (dict(yee_x=.51),dict(yee_y=-.51),dict(yee_z='0'),dict(yee_x=math.nan),dict(yee_smoothing=1)):
             with self.assertRaises(ValueError):
                 yee_boundary(options)
 

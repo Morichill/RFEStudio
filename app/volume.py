@@ -168,11 +168,11 @@ def preview(c):
 
 def geometry(mp,s,i,z):
     result=[];cache={}
-    (ox,oz),_=solver.yee_boundary(s['illum'].get('lab',{}))
-    dx,dz=ox*s['dx'],oz*s['dx']
+    offsets,_=solver.yee_boundary(s['illum'].get('lab',{}))
+    dx,dy,dz=(offset*s['dx'] for offset in offsets)
     for j,x,y,t,a,b,h in s['bricks']:
         if j not in cache:cache[j]=solver._medium(mp,*s['media'][j][i],1000/s['wavelengths'][i])
-        result.append(mp.Block(material=cache[j],center=mp.Vector3((x+dx)/1000,y/1000,z+(t+dz)/1000),
+        result.append(mp.Block(material=cache[j],center=mp.Vector3((x+dx)/1000,(y+dy)/1000,z+(t+dz)/1000),
             size=mp.Vector3(a/1000,b/1000,h/1000)))
     return result
 
@@ -254,7 +254,7 @@ def solve(spec,opts,report):
     result=dict(rows=rows,warnings=list(dict.fromkeys(notes)))
     if angular:
         analysis['spectra']=spectra
-        analysis['yee']=dict(x=shifts[0],z=shifts[1],smoothing=smooth)
+        analysis['yee']={**dict(zip('xyz',shifts)), 'smoothing':smooth}
         result['analysis']=analysis
     elif study:
         result['analysis']=lab.finish(s,rows[0],result['warnings'])

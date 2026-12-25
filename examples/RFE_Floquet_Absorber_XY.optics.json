@@ -1,0 +1,114 @@
+{
+  "version": 3,
+  "workspace": "volume",
+  "project": {
+    "name": "Флоке · поглотитель с периодичностью XY",
+    "mode": "tmm",
+    "lo": 96000,
+    "hi": 96000,
+    "count": 1,
+    "px": 120000,
+    "py": 108000,
+    "dx": 6000,
+    "r": 48000,
+    "t": 48000,
+    "pad": 48000,
+    "pml": 96000,
+    "decay": 24,
+    "pol": "Ex",
+    "layers": [
+      {
+        "name": "Подложка примера",
+        "shape": "film",
+        "x": 120000,
+        "y": 108000,
+        "thickness": 24000,
+        "mat": {
+          "id": "constant",
+          "n": 1.5,
+          "k": 0.04
+        },
+        "color": "#8ba674"
+      }
+    ]
+  },
+  "materials": {},
+  "result": null,
+  "ownPhysics": [],
+  "groups": [
+    "Мои материалы"
+  ],
+  "settings": {
+    "volume": {
+      "config": {
+        "objects": [
+          {
+            "enabled": true,
+            "shape": "box",
+            "op": "add",
+            "x": -12000,
+            "y": -12000,
+            "z": 12000,
+            "a": 48000,
+            "b": 36000,
+            "h": 24000,
+            "rx": 0,
+            "ry": 0,
+            "rz": 0,
+            "n": 1.85,
+            "k": 0.22,
+            "wall": 1,
+            "name": "Поглощающий островок",
+            "color": "#73b3df",
+            "mat": ""
+          },
+          {
+            "enabled": true,
+            "shape": "box",
+            "op": "add",
+            "x": 0,
+            "y": 0,
+            "z": 36000,
+            "a": 120000,
+            "b": 108000,
+            "h": 24000,
+            "rx": 0,
+            "ry": 0,
+            "rz": 0,
+            "n": 1.5,
+            "k": 0.04,
+            "wall": 1,
+            "name": "Поглощающая подложка",
+            "color": "#8ba674",
+            "mat": ""
+          }
+        ],
+        "axes": [],
+        "px": 120000,
+        "py": 108000,
+        "depth": 48000,
+        "dx": 6000,
+        "theta": 16,
+        "phi": 36,
+        "pol": "s",
+        "kx": 0,
+        "ky": 0,
+        "fixed": false,
+        "r": 48000,
+        "t": 48000,
+        "pad": 48000,
+        "pml": 96000,
+        "decay": 24,
+        "lo": 96000,
+        "hi": 96000,
+        "count": 1,
+        "study35": {
+          "kind": "floquet",
+          "I": 1000
+        }
+      },
+      "index": 0,
+      "last": null
+    }
+  }
+}
