@@ -25,6 +25,8 @@ def main():
     parser.add_argument('--order',type=int,default=13,choices=(7,9,11,13))
     parser.add_argument('--gpu',type=int)
     parser.add_argument('--stage',choices=('all','pml','grid','projector','report'),default='all')
+    parser.add_argument('--projector-refinement',type=int,choices=(1,2,4),
+                        help='run one projector refinement and use it for the optional OpenCL check')
     parser.add_argument('--pml-step-nm',type=int,choices=STEPS,default=3000,
                         help='Yee spacing for the isolated PML doubling test')
     parser.add_argument('--only-step-nm',type=int,choices=STEPS,help='run just this Yee spacing in grid stage')
@@ -124,14 +126,15 @@ def main():
             previous_key=f'{pol}/analytic/729'
             if ratio==2 and count==729 and previous_key in old_rcwa:
                 rcwa.setdefault(key,old_rcwa[previous_key])
-            if args.stage in ('all','projector'):
+            if args.stage in ('all','projector') and args.projector_refinement in (None,ratio):
                 if key not in rcwa:
                     rcwa[key]=common['rcwa'](c,w,args.order,scheduler,method='analytic',
                                               geometry='analytic',refinement=ratio)
                     assert rcwa[key]['projector_refinement']==ratio
                     save(path,rcwa)
                 print('RCWA',key,f'A={rcwa[key]["row"]["A"]:.8f}',flush=True)
-                if ratio==4 and args.gpu is not None and parity.get(key,{}).get('adapter')!=args.gpu:
+                if (ratio==(args.projector_refinement or 4) and args.gpu is not None
+                        and parity.get(key,{}).get('adapter')!=args.gpu):
                     device=common['rcwa'](c,w,args.order,scheduler,args.gpu,method='analytic',
                                           geometry='analytic',refinement=ratio)
                     delta=score(device,rcwa[key],pol)
