@@ -174,13 +174,10 @@ def geometry(mp,s,i,z):
             size=mp.Vector3(a/1000,b/1000,h/1000)))
     return result
 
-def prepare(c,ws,notes,cache,case=1):
+def material_data(c,used,ws,notes,cache):
     from optics import sample,ri
-    s=proxy(c,ws);v=preview(c)
-    notes.extend(v['warnings'])
-    if not v['filled']:notes.append(f'Вариант {case} пуст. Рассчитывается воздух.')
-    media={};s.update(bricks=v['blocks'],media=media,illum=c)
-    for j in sorted({b[0] for b in s['bricks']}):
+    media={}
+    for j in used:
         obj=c['objects'][j];key=obj.get('mat')
         if not key:
             nk=sample(dict(id='constant',n=obj['n'],k=obj['k']),ws)
@@ -190,6 +187,15 @@ def prepare(c,ws,notes,cache,case=1):
                 cache[key]=sample(c.get('custom',{}).get(key,{'id':key}),ws)
             nk=cache[key]
         media[j]=nk
+    return media
+
+
+def prepare(c,ws,notes,cache,case=1):
+    s=proxy(c,ws);v=preview(c)
+    notes.extend(v['warnings'])
+    if not v['filled']:notes.append(f'Вариант {case} пуст. Рассчитывается воздух.')
+    media=material_data(c,sorted({b[0] for b in v['blocks']}),ws,notes,cache)
+    s.update(bricks=v['blocks'],media=media,illum=c)
     nmax=max([1]+[math.hypot(*p) for arr in media.values() for p in arr])
     if any(k>0 for arr in media.values() for _,k in arr):notes.append('Потери заданы на отдельных частотах. Проверьте сходимость A.')
     s['layers'][0].update(nk=[[nmax,0]]*len(ws),shape='film')
@@ -207,6 +213,9 @@ def gpu(c,ws):
     return s,notes
 
 def solve(spec,opts,report):
+    if opts.get('lab',{}).get('kind')=='rcwa':
+        import rcwa
+        return rcwa.solve(spec,opts,report)
     import lab
     if opts.get('lab',{}).get('kind')=='inverse':return lab.inverse(spec,opts,report)
 

@@ -270,6 +270,19 @@ def estimate(kind,d,nbytes=0):
             gpu = 68*MiB+56*points
             ram += gpu
         label='Радиочастотный спектр'
+    elif kind=='volume' and d.get('options',{}).get('lab',{}).get('kind')=='rcwa':
+        import rcwa,volume
+        c,ws=d['options'],d['project']['wavelengths']
+        mx,my,device,frames=rcwa.settings(c,ws)
+        nx,ny,nz=volume.bounds(c)
+        modes=(2*mx+1)*(2*my+1)
+        ram+=nx*ny*nz*32+256*(2*modes)**2+len(ws)*len(frames)*modes*640
+        disk+=len(ws)*len(frames)*modes*768
+        if device is not None:
+            from particle_gpu import RESERVE
+            gpu=RESERVE+sum(rcwa.gpu_sizes(nx,ny,mx,my))
+            ram+=gpu
+        label='RCWA · CPU'+(' + OpenCL FP64' if gpu else '')
     elif kind in studies.LABELS:
         # A refinement or search is admitted at the largest requested mesh.
         upper,pixels=studies.envelope(kind,d['project'],d.get('options',{}))

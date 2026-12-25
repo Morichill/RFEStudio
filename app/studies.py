@@ -33,7 +33,7 @@ def envelope(kind, project, options):
 def run(kind, spec, options, report):
     if kind not in LABELS:
         raise ValueError('Неизвестный тип исследования.')
-    if kind in ('processing', 'convergence','rf_network'):
+    if kind in ('processing', 'convergence','rf_network') or (kind=='volume' and options.get('lab',{}).get('kind')=='rcwa'):
         return import_module(kind).solve(spec, options, report)
     if kind == 'ttm':
         import deposition

@@ -53,12 +53,16 @@ def amplitudes(x,y,px,py,f,direction,polarization,blank,sample):
         pp = (p*np.array([[1.],[1.],[dz]])*modes).sum(axis=0)*factor/reference
         complex_data.append((ss,pp))
     (rs,rp),(ts,tp) = complex_data
+    return order_rows(m,n,transverse,phi,rs,rp,ts,tp),abs(input_amplitudes[0])
+
+
+def order_rows(m,n,transverse,phi,rs,rp,ts,tp):
     r,t = abs(rs)**2+abs(rp)**2,abs(ts)**2+abs(tp)**2
     rows = np.column_stack((m,n,np.rad2deg(np.arcsin(transverse)),np.rad2deg(phi),r,t,
                             rs.real,rs.imag,rp.real,rp.imag,ts.real,ts.imag,tp.real,tp.imag))
     if not np.isfinite(rows).all():
         raise ArithmeticError('Комплексный спектр Флоке не является конечным.')
-    return [[int(row[0]),int(row[1]),*row[2:].tolist()] for row in rows],abs(input_amplitudes[0])
+    return [[int(row[0]),int(row[1]),*row[2:].tolist()] for row in rows]
 
 
 def power_balance(orders,flux):

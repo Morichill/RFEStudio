@@ -328,7 +328,7 @@ async function study(kind,project,options,report=()=>{}){
  if(busy||studyJob)throw Error('Дождитесь завершения предыдущего расчёта.')
  const rf=kind==='rf_network'
  if(!rf){
-  if(deviceChoice()==='GPU'&&!options?.coupled&&options?.lab?.kind!=='floquet'&&!window.confirm('В этом разделе используется процессор. Запустить расчёт на CPU? Для обычного спектра останется выбран GPU.'))throw Error('Расчёт отменён.')
+  if(deviceChoice()==='GPU'&&!options?.coupled&&!['floquet','rcwa'].includes(options?.lab?.kind)&&!window.confirm('В этом разделе используется процессор. Запустить расчёт на CPU? Для обычного спектра останется выбран GPU.'))throw Error('Расчёт отменён.')
   validate(project)
   if(project.count>1&&project.hi<=project.lo)throw Error('Верхняя граница спектра должна быть больше нижней.')
  }

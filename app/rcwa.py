@@ -1,0 +1,241 @@
+"""Vector Fourier-modal solver for finite, periodic dielectric layers in air."""
+from contextlib import closing,nullcontext
+import math
+
+import numpy as np
+from scipy import linalg
+
+import floquet
+import volume
+
+MAX_MODES = 121
+MAX_LAYERS = 128
+MAX_CELLS = 1_000_000
+MAX_WORK = 2_000_000_000
+
+
+def complete_basis(mx,my,u,v,gx,gy):
+    """Test the nearest omitted orders without allocating their grid."""
+    i,j=round(-u/gx),round(-v/gy)
+    near_x,near_y=abs(u+i*gx),abs(v+j*gy)
+    outside_x=min(abs(u+min(i,-mx-1)*gx),abs(u+max(i,mx+1)*gx))
+    outside_y=min(abs(v+min(j,-my-1)*gy),abs(v+max(j,my+1)*gy))
+    return min(outside_x**2+near_y**2,near_x**2+outside_y**2)>=1.-1.e-12
+
+
+def settings(c,ws):
+    a=c['lab']
+    mx,my=a.get('harmonics_x'),a.get('harmonics_y')
+    if any(type(m)!=int or m<0 for m in (mx,my)) or (2*mx+1)*(2*my+1)>MAX_MODES:
+        raise ValueError('Укажите неотрицательные порядки по X и Y. Допускается до 121 гармоники.')
+    device=a.get('rcwa_gpu')
+    if device is not None and (type(device)!=int or not 0<=device<=1024):
+        raise ValueError('Выберите адаптер OpenCL для коэффициентов RCWA.')
+    axes=c.get('axes',[])
+    if not isinstance(axes,list) or len(axes)>2 or any(
+            not isinstance(axis,dict) or type(axis.get('count'))!=int or axis['count']<1 for axis in axes):
+        raise ValueError('Проверьте оси угловой серии RCWA.')
+    count=math.prod(axis['count'] for axis in axes)*len(ws)
+    if (not 1<=count<=floquet.MAX_RUNS or
+            any(axis['index']!=-1 or axis['key'] not in ('theta','phi') for axis in axes)):
+        raise ValueError('Для RCWA допускаются только оси θ и φ и до 128 пар угол–длина волны.')
+    frames=list(volume.frames(c))
+    nx,ny,nz=volume.bounds(c)
+    if nx*ny*nz>MAX_CELLS:
+        raise ValueError('Сетка геометрии RCWA содержит более миллиона ячеек.')
+    if min(c['r'],c['t'])<0:
+        raise ValueError('Положения плоскостей Флоке должны лежать вне структуры.')
+    for frame,_ in frames:
+        for w in ws:
+            if not math.isfinite(w) or not 1.e-6<=w<=1.e10:
+                raise ValueError('Допустимая длина волны RCWA от 10⁻⁶ до 10¹⁰ нм.')
+            # The harmonic basis and the geometric voxel grid are independent.
+            direction=volume.direction(frame,w)
+            u,v=(direction[k]*w/1000 for k in ('kx','ky'))
+            if not complete_basis(mx,my,u,v,w/c['px'],w/c['py']):
+                raise ValueError('Увеличьте число гармоник, чтобы включить все распространяющиеся порядки.')
+    return mx,my,device,frames
+
+
+def gpu_sizes(nx,ny,mx,my):
+    return 48*nx*ny,32*(4*mx+1)*(4*my+1)
+
+
+def layers_of(tags):
+    first=0
+    for stop in range(1,tags.shape[2]+1):
+        if stop==tags.shape[2] or not np.array_equal(tags[:,:,first],tags[:,:,stop]):
+            yield tags[:,:,first],stop-first
+            first=stop
+
+
+def harmonics(mx,my):
+    return np.mgrid[-mx:mx+1,-my:my+1].reshape(2,-1)
+
+
+def fourier(values,m,n):
+    """Analytic integration of a piecewise-constant pixel basis via a DFT."""
+    nx,ny=values.shape
+    phase=np.exp(-2j*np.pi*(m*(.5/nx-.5)+n*(.5/ny-.5)))
+    return np.fft.fft2(values)[m%nx,n%ny]*np.sinc(m/nx)*np.sinc(n/ny)*phase/(nx*ny)
+
+
+def convolution(section,epsilon,m,n,mx,my,c,gpu):
+    dm,dn=m[:,None]-m,n[:,None]-n
+    if gpu is None:
+        pixels=epsilon[section]
+        return fourier(pixels,dm,dn),fourier(1/pixels,dm,dn)
+    # Rectangles partition the same piecewise-constant section as the CPU DFT.
+    bricks=volume.blocks(section[:,:,None],c['dx'])
+    data=[]
+    for tag,x,y,_,width,height,_ in bricks:
+        contrast=epsilon[tag+1]-1
+        data.append((x/c['px'],y/c['py'],width/c['px'],height/c['py'],contrast.real,contrast.imag))
+    rows=(4*mx+1)*(4*my+1)
+    values=gpu.run('rcwa_coefficients',rows,[len(data),mx,my],[data],4*rows).reshape(-1,4)
+    index=(dm+2*mx)*(4*my+1)+dn+2*my
+    return (values[:,0]+1j*values[:,1])[index],(values[:,2]+1j*values[:,3])[index]
+
+
+def forward_root(values):
+    q=np.sqrt(np.asarray(values,dtype=complex))
+    return np.where((q.imag < -1.e-12)|((abs(q.imag)<=1.e-12)&(q.real<0)),-q,q)
+
+
+def homogeneous(kx,ky,epsilon,azimuth):
+    q=forward_root(epsilon-kx*kx-ky*ky)
+    if np.min(abs(q))<1.e-9:
+        raise ValueError('Точка находится на отсечке порядка. Измените угол или частоту.')
+    phi=np.where(np.hypot(kx,ky)>1.e-13,np.arctan2(ky,kx),azimuth)
+    cos,sin=np.cos(phi),np.sin(phi)
+    index=forward_root(epsilon)
+    w=np.block([[-np.diag(sin),np.diag(q/index*cos)],[np.diag(cos),np.diag(q/index*sin)]])
+    v=np.block([[-np.diag(q*cos),-np.diag(index*sin)],[-np.diag(q*sin),np.diag(index*cos)]])
+    return w,v,np.tile(q,2),phi
+
+
+def modal_layer(kx,ky,eps,eps_inverse,uniform_x,uniform_y):
+    count=len(kx)
+    eye=np.eye(count)
+    x,y=np.diag(kx),np.diag(ky)
+    ez=linalg.solve(eps,np.column_stack((x,y)))
+    ex,ey=ez[:,:count],ez[:,count:]
+    # Along a lamellar interface, the normal component uses the inverse rule.
+    normal=linalg.solve(eps_inverse,eye) if uniform_x or uniform_y else eps
+    eps_x=normal if uniform_y else eps
+    eps_y=normal if uniform_x else eps
+    p=np.block([[x@ey,eye-x@ex],[y@ey-eye,-y@ex]])
+    q=np.block([[-x@y,x@x-eps_y],[eps_x-y@y,y@x]])
+    eigen,w=linalg.eig(p@q)
+    kz=forward_root(eigen)
+    if np.min(abs(kz))<1.e-9:
+        raise ValueError('Мода слоя находится на отсечке. Измените угол или частоту.')
+    return w,(q@w)/kz,kz
+
+
+def interface(left,right):
+    wl,vl=left[:2]
+    wr,vr=right[:2]
+    coeff=linalg.solve(np.block([[wl,-wr],[-vl,-vr]]),np.block([[-wl,wr],[-vl,-vr]]))
+    n=len(wl)
+    return coeff[:n,:n],coeff[:n,n:],coeff[n:,:n],coeff[n:,n:]
+
+
+def cascade(a,b):
+    a11,a12,a21,a22=a
+    b11,b12,b21,b22=b
+    n=len(a11)
+    response=linalg.solve(np.eye(n)-b11@a22,np.column_stack((b11@a21,b12)))
+    x,y=response[:,:n],response[:,n:]
+    return a11+a12@x,a12@y,b21@(a21+a22@x),b22+b21@a22@y
+
+
+def propagation(kz,distance):
+    advance=np.diag(np.exp(1j*kz*distance))
+    zero=np.zeros_like(advance)
+    return zero,advance,advance,zero
+
+
+def point(c,wavelength,layers,epsilon,mx,my,gpu=None):
+    direction=volume.direction(c,wavelength)
+    m,n=harmonics(mx,my)
+    kx=(direction['kx']+1000*m/c['px'])*wavelength/1000
+    ky=(direction['ky']+1000*n/c['py'])*wavelength/1000
+    azimuth=math.radians(direction['phi'])
+    exterior=homogeneous(kx,ky,1.,azimuth)
+    count=len(m)
+    zero=np.zeros((2*count,2*count),complex)
+    eye=np.eye(2*count,dtype=complex)
+    network=(zero,eye,eye,zero)
+    previous=exterior
+    scale=2*np.pi/wavelength
+    for section,steps in layers:
+        if np.all(section==section.flat[0]):
+            modes=homogeneous(kx,ky,epsilon[section.flat[0]],azimuth)
+        else:
+            eps,inv=convolution(section,epsilon,m,n,mx,my,c,gpu)
+            modes=modal_layer(kx,ky,eps,inv,np.all(section==section[:1,:]),
+                              np.all(section==section[:,:1]))
+        network=cascade(network,interface(previous,modes))
+        network=cascade(network,propagation(modes[2],scale*steps*c['dx']))
+        previous=modes
+    r,_,t,_=cascade(network,interface(previous,exterior))
+    incident=np.flatnonzero((m==0)&(n==0))[0]
+    channel=incident if c['pol']=='s' else incident+count
+    kz=exterior[2][:count]
+    live=np.flatnonzero(kx*kx+ky*ky<1.-1.e-12)
+    live=live[np.lexsort((n[live]%(2*my+1),m[live]%(2*mx+1)))]
+    q0=kz[incident].real
+    q=kz[live].real
+    normal=np.sqrt(q/q0)
+    reflection=normal*np.exp(1j*scale*(q+q0)*c['r'])
+    transmission=normal*np.exp(1j*scale*((q-q0)*c['t']-q0*c['depth']))
+    rs,rp=r[live,channel]*reflection,r[live+count,channel]*reflection
+    ts,tp=t[live,channel]*transmission,t[live+count,channel]*transmission
+    orders=floquet.order_rows(m[live],n[live],np.hypot(kx[live],ky[live]),exterior[3][live],rs,rp,ts,tp)
+    r_total=math.fsum(order[4] for order in orders)
+    t_total=math.fsum(order[5] for order in orders)
+    angles={k:direction[k] for k in ('theta','phi','kx','ky')}
+    return dict(wavelength=wavelength,**angles,R=r_total,T=t_total,A=1-r_total-t_total),orders
+
+
+def solve(project,c,report):
+    ws=project['wavelengths']
+    mx,my,device,frames=settings(c,ws)
+    tags,notes=volume.solid(c)
+    layers=list(layers_of(tags))
+    if len(layers)>MAX_LAYERS:
+        raise ValueError('Допускается до 128 различных последовательных слоёв RCWA.')
+    used=sorted(int(j)-1 for j in np.unique(tags) if j)
+    media=volume.material_data(c,used,ws,notes,{})
+    points=len(ws)*len(frames)
+    modes=(2*mx+1)*(2*my+1)
+    patterned=[section for section,_ in layers if np.any(section!=section.flat[0])]
+    targets=(4*mx+1)*(4*my+1)
+    if (points*len(layers)*modes**3>MAX_WORK or
+            (device is not None and points*len(patterned)*tags.shape[0]*tags.shape[1]*targets>MAX_WORK)):
+        raise ValueError('Сократите спектр, число гармоник или сложность геометрии RCWA.')
+    if any(abs(complex(n,k))<1.e-5 for table in media.values() for n,k in table):
+        raise ValueError('RCWA требует ненулевой проницаемости материала.')
+    rows,spectra=[],[]
+    if device is None:
+        context=nullcontext()
+    else:
+        from particle_gpu import GPU
+        context=closing(GPU(device,1,rcwa_sizes=gpu_sizes(*tags.shape[:2],mx,my)))
+    with context as gpu:
+        for case,(frame,values) in enumerate(frames,1):
+            for index,w in enumerate(ws):
+                report(100*len(rows)/points,f'RCWA · вариант {case} · {w:g} нм')
+                epsilon=np.ones(len(c['objects'])+1,dtype=complex)
+                for j,table in media.items():
+                    epsilon[j+1]=complex(*table[index])**2
+                row,orders=point(frame,w,layers,epsilon,mx,my,gpu)
+                if min(row['R'],row['T'],row['A'])<-.001:
+                    notes.append(f'Вариант {case} · {w:g} нм — отрицательный остаток мощности. Проверьте сходимость RCWA.')
+                row.update(case=case,values=values)
+                rows.append(row)
+                spectra.append(dict(row=row,orders=orders,planes_nm=[-c['r'],c['depth']+c['t']]))
+    return dict(rows=rows,warnings=list(dict.fromkeys(notes)),backend='RCWA · CPU',
+                analysis=dict(spectra=spectra,order_columns=floquet.ORDER_COLUMNS,harmonics=modes,
+                              coefficient_device=gpu.name if gpu is not None else 'CPU'))

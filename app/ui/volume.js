@@ -193,7 +193,7 @@ export function mount(root,ctx){
   const [p,cad]=input()
   if(opt){
    cad.lab=opt
-   if(opt.kind!=='floquet'){cad.axes=[];p.count=cad.count=1}
+   if(!['floquet','rcwa'].includes(opt.kind)){cad.axes=[];p.count=cad.count=1}
   }
   p.layers[0].shape='circle';p.layers[0].x=p.layers[0].y=c.dx
   p.wavelengths=Array.from({length:p.count},(_,i)=>+(p.lo+(p.hi-p.lo)*i/Math.max(1,p.count-1)).toPrecision(12))
@@ -207,7 +207,7 @@ export function mount(root,ctx){
    const [p,options]=input()
    if(opt){
     options.lab=opt
-    if(opt.kind!=='floquet'){options.axes=[];p.count=options.count=1}
+    if(!['floquet','rcwa'].includes(opt.kind)){options.axes=[];p.count=options.count=1}
    }
    busy=true;last=null;studyData=null;plot();buttons()
    const progress=(v,msg)=>{$('Prog').value=v;status(msg)}
@@ -218,7 +218,7 @@ export function mount(root,ctx){
    }else last=await ctx.study('volume',p,options,progress)
    studyData=last.analysis;delete last.analysis
    if(opt){
-    if(opt.kind!=='floquet')last.rows.forEach(r=>r.values=c.axes.map(a=>(a.index<0?c:c.objects[a.index])[a.key]))
+    if(!['floquet','rcwa'].includes(opt.kind))last.rows.forEach(r=>r.values=c.axes.map(a=>(a.index<0?c:c.objects[a.index])[a.key]))
     if(!root.hidden&&!document.getElementById('dialog').open)maps()
    }
 

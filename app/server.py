@@ -53,7 +53,7 @@ def read_result(path):
         try:
             return json.loads(path.read_text('utf8'))
         except FileNotFoundError:
-            return dict(rows=[], done=False, stage='Загрузка PyMeep')
+            return dict(rows=[], done=False, progress=0, stage='Загрузка расчётного модуля')
         except PermissionError:
             if attempt == 9:
                 raise
@@ -106,8 +106,11 @@ def launch_study(kind,data):
     with lock:
         if 'process' in job and job['process'].poll() is None:
             raise ValueError('Уже идёт расчёт. Дождитесь окончания или остановите его.')
+        rcwa=kind=='volume' and data.get('options',{}).get('lab',{}).get('kind')=='rcwa'
         if kind=='rf_network':
             s,notes = {},[]
+        elif rcwa:
+            s,notes=dict(wavelengths=data['project']['wavelengths']),[]
         elif kind == 'pulse_train':
             p=data['project']
             options = data['options']
@@ -120,7 +123,7 @@ def launch_study(kind,data):
                 p = dict(p, wavelengths=[data['options']['laser']['wavelength']])
             s,notes=spec(p,data.get('materials',{}))
             s['mode']=p['mode']
-        if (kind in ('volume','nearfield','refine') or (kind=='design' and s['mode']=='meep')) and not has_meep:
+        if not rcwa and (kind in ('volume','nearfield','refine') or (kind=='design' and s['mode']=='meep')) and not has_meep:
             raise ValueError('Для запуска этой задачи нужен PyMeep.')
         tmp=tempfile.TemporaryDirectory(prefix='optics-study-')
         path=Path(tmp.name)

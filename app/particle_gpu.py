@@ -209,7 +209,8 @@ def pic_buffers(cfg):
 
 
 class GPU:
-    def __init__(self, index, maximum, extended=False, spatial=False, angular=False, pic=None, *, rf_rows=0,loss_rows=0):
+    def __init__(self, index, maximum, extended=False, spatial=False, angular=False, pic=None, *,
+                 rf_rows=0,loss_rows=0,rcwa_sizes=()):
         try:
             self.cl = library()
         except OSError as exc:
@@ -235,7 +236,10 @@ class GPU:
         if loss_rows:
             sizes = ()
             extra = (56*loss_rows,16*loss_rows)
-        standalone = bool(rf_rows or loss_rows)
+        if rcwa_sizes:
+            sizes = ()
+            extra = rcwa_sizes
+        standalone = bool(rf_rows or loss_rows or rcwa_sizes)
         # One AMR generation per device. No allocation per time step.
         self.static_sizes = dict(poisson=4<<20, ordinates=7<<20, gas_rays=4<<20, subfaces=1<<20, eos=128<<10) if angular else {}
         self.static_sizes.update(pic or {})
@@ -291,6 +295,9 @@ class GPU:
             if loss_rows:
                 from loss_gpu import KERNELS as LOSS
                 code += LOSS
+            if rcwa_sizes:
+                from rcwa_gpu import KERNELS as RCWA
+                code += RCWA
             source = ct.c_char_p(code.encode())
             prog = new('Program', self.context, 1, ct.byref(source), None, method='ProgramWithSource')
             if cl.clBuildProgram(prog, 0, None, None, None, None):
@@ -328,6 +335,8 @@ class GPU:
                 self.kernels = {'rf_power':new('Kernel', prog, b'rf_power')}
             if loss_rows:
                 self.kernels = {'dielectric_loss':new('Kernel', prog, b'dielectric_loss')}
+            if rcwa_sizes:
+                self.kernels = {'rcwa_coefficients':new('Kernel', prog, b'rcwa_coefficients')}
             if extra:
                 self.scratch = [new('MemObject', self.context, 1, size, None, method='Buffer') for size in extra]
                 self.sizes = extra
