@@ -9,6 +9,20 @@ def scene(kind='field'):
 def run(c):
  return volume.solve({'wavelengths':[600]},c,lambda *a:None)
 class Lab(unittest.TestCase):
+ def test_volume_components_are_interpolated_to_cad_centres(self):
+  raw=(np.array([0.,1.,2.]),np.array([0.,2.,4.]),np.array([1.,2.,3.]))
+  probe=object.__new__(lab.Probes)
+  probe.components=(1,2,3)
+  probe.xyz=[np.array([.25,1.75]),np.array([1.,3.]),np.array([1.25,2.25])]
+  def field(axes):
+   x,y,z=np.ix_(*axes)
+   return x+2*y+3j*z
+  class Monitor:
+   def get_dft_array(self,_,component,index):
+    return component*field(raw)
+  result=probe.volume_field(Monitor(),None,raw)
+  np.testing.assert_allclose(result,np.stack([k*field(probe.xyz) for k in probe.components]))
+
  def test_air(self):
   c=scene();c['objects']=[]
   a=run(c)['analysis']

@@ -11,20 +11,27 @@ POLARIZATIONS=('s','p')
 STEPS=(3000,2400,2000,1500,1000)
 STANDARD_PML=72000
 THICK_PML=144000
-COMPACT=(36000,12000)
+COMPACT_PAD=12000
+COMPACT_PMLS=(36000,72000)
 
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out',required=True,type=Path)
     parser.add_argument('--meep-cache',type=Path)
+    parser.add_argument('--read-meep-dir',type=Path,action='append',default=[],
+                        help='read points produced by independent runs, without copying files')
     parser.add_argument('--rcwa-cache',type=Path,help='reuse the previous ×2 projector spectra at 729 harmonics')
     parser.add_argument('--order',type=int,default=13,choices=(7,9,11,13))
     parser.add_argument('--gpu',type=int)
     parser.add_argument('--stage',choices=('all','pml','grid','projector','report'),default='all')
     parser.add_argument('--pml-step-nm',type=int,choices=STEPS,default=3000,
                         help='Yee spacing for the isolated PML doubling test')
+    parser.add_argument('--only-step-nm',type=int,choices=STEPS,help='run just this Yee spacing in grid stage')
+    parser.add_argument('--polarization',choices=POLARIZATIONS,help='restrict a run to one incident polarization')
     parser.add_argument('--compact',action='store_true',help='use 36 µm PML and 12 µm padding for the 1 µm run')
+    parser.add_argument('--compact-pml-nm',type=int,choices=COMPACT_PMLS,default=COMPACT_PMLS[0],
+                        help='PML thickness to run in the compact cell')
     args=parser.parse_args()
     args.out.mkdir(parents=True,exist_ok=True)
     common=runpy.run_path(str(ROOT/'tools'/'check-yee-xy.py'))
@@ -35,6 +42,7 @@ def main():
     score=common['scores']
     save=common['solver']._save
     w=config['lo']
+    polarizations=(args.polarization,) if args.polarization else POLARIZATIONS
 
     def cached(path):
         state=json.loads(path.read_text('utf-8')) if path.exists() else {'fixture':config}
@@ -45,6 +53,9 @@ def main():
     for path in (args.meep_cache,args.rcwa_cache):
         if path is not None and not path.is_file():
             parser.error(f'The supplied cache does not exist: {path}')
+    for path in args.read_meep_dir:
+        if not path.is_dir():
+            parser.error(f'The supplied results directory does not exist: {path}')
     previous=cached(args.meep_cache) if args.meep_cache else {}
     old_rcwa=cached(args.rcwa_cache) if args.rcwa_cache else {}
     meep={}
@@ -53,11 +64,22 @@ def main():
         suffix=f'-{padding}' if padding!=config['pad'] else ''
         path=args.out/f'meep-{step}-{thickness}{suffix}.json'
         state=cached(path)
-        for pol in POLARIZATIONS:
+        imported_points=[(source,cached(source/path.name)) for source in args.read_meep_dir]
+        for pol in polarizations:
             key=f'{step}/{pol}/outline'
+            for source,imported in imported_points:
+                if pol in imported:
+                    if pol in state and imported[pol]!=state[pol]:
+                        parser.error(f'Conflicting {pol} data for {path.name} in {source}.')
+                    state[pol]=imported[pol]
             if thickness==STANDARD_PML and padding==config['pad'] and key in previous:
                 state.setdefault(pol,previous[key])
             if pol not in state and run:
+                import meep as mp
+
+                precision='single' if mp.is_single_precision() else 'double'
+                if any(other in state and state[other].get('precision','double')!=precision for other in POLARIZATIONS):
+                    parser.error(f'Meep precision differs from existing points in {path}. Use a new output directory.')
                 last=None
 
                 def progress(_,phase,fraction):
@@ -74,25 +96,29 @@ def main():
             if pol in state:
                 meep[f'{step}/{thickness}/{padding}/{pol}']=state[pol]
 
+    def run_grid(step):
+        return args.stage in ('all','grid') and args.only_step_nm in (None,step)
+
     for step in STEPS:
-        run_grid=args.stage in ('all','grid') and (step!=STEPS[-1] or not args.compact)
+        run_standard=not args.compact or (args.only_step_nm is None and step!=STEPS[-1])
+        standard_grid=run_grid(step) and run_standard
         run_pml=args.stage in ('all','pml') and step==args.pml_step_nm
-        run=run_grid or run_pml
-        outline(step,STANDARD_PML,config['pad'],run)
+        outline(step,STANDARD_PML,config['pad'],standard_grid or run_pml)
     for step in STEPS:
         run=args.stage in ('all','pml') and step==args.pml_step_nm
         outline(step,THICK_PML,config['pad'],run)
     if args.compact:
-        for step in (3000,1500,1000):
-            run=args.stage in ('all','grid') or (args.stage=='pml' and step==3000)
-            outline(step,*COMPACT,run)
+        for thickness in COMPACT_PMLS:
+            for step in (3000,1500,1000):
+                run=thickness==args.compact_pml_nm and (run_grid(step) or (args.stage=='pml' and step==3000))
+                outline(step,thickness,COMPACT_PAD,run)
 
     path=args.out/'projectors.json'
     rcwa=cached(path)
     parity=rcwa.setdefault('gpu',{})
     count=(2*args.order+1)**2
     for ratio in (1,2,4):
-        for pol in POLARIZATIONS:
+        for pol in polarizations:
             c=dict(config,dx=1500,pol=pol)
             key=f'{count}/{ratio}/{pol}'
             previous_key=f'{pol}/analytic/729'
@@ -116,22 +142,27 @@ def main():
     rows=[]
 
     def compare(series,current,reference,pol,left,right):
+        if (series!='RCWA to Meep' and left.get('precision','double')!=right.get('precision','double')):
+            return
         rows.append(dict(series=series,pol=pol,current=current,reference=reference,**score(left,right,pol)))
 
-    for pol in POLARIZATIONS:
+    for pol in polarizations:
         for step in STEPS:
             standard=f'{step}/{STANDARD_PML}/{config["pad"]}/{pol}'
             thick=f'{step}/{THICK_PML}/{config["pad"]}/{pol}'
-            compact=f'{step}/{COMPACT[0]}/{COMPACT[1]}/{pol}'
+            compact=f'{step}/{COMPACT_PMLS[0]}/{COMPACT_PAD}/{pol}'
+            compact_thick=f'{step}/{COMPACT_PMLS[1]}/{COMPACT_PAD}/{pol}'
             for name,key in (('PML doubling',thick),('Compact cell',compact)):
                 if key in meep and standard in meep:
                     compare(name,key,standard,pol,meep[key],meep[standard])
+            if compact_thick in meep and compact in meep:
+                compare('Compact PML doubling',compact_thick,compact,pol,meep[compact_thick],meep[compact])
         available=[key for key in (f'{count}/{r}/{pol}' for r in (1,2,4)) if key in rcwa]
         for coarse,fine in zip(available,available[1:]):
             compare('Projector spacing',fine,coarse,pol,rcwa[fine],rcwa[coarse])
         cells=[(STANDARD_PML,config['pad'])]
         if args.compact:
-            cells.append(COMPACT)
+            cells.extend((thickness,COMPACT_PAD) for thickness in COMPACT_PMLS)
         for thickness,padding in cells:
             latest=[key for key in (f'{h}/{thickness}/{padding}/{pol}' for h in STEPS) if key in meep]
             for coarse,fine in zip(latest,latest[1:]):

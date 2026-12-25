@@ -1,15 +1,40 @@
 """Compare raster and analytic boundary normals against 3D Meep."""
 import argparse
 import csv
+import ctypes
 import json
 import math
 from pathlib import Path
 import runpy
+import sys
+import time
 
 
 ROOT=Path(__file__).resolve().parents[1]
 STEPS=(3000,2400)
 FINE_STEP=2000
+
+
+def peak_rss_bytes():
+    if sys.platform!='win32':
+        import resource
+        return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (1 if sys.platform=='darwin' else 1024)
+    from ctypes import wintypes
+
+    class ProcessMemory(ctypes.Structure):
+        _fields_=[('size',wintypes.DWORD),('page_faults',wintypes.DWORD),
+                  ('peak_working_set',ctypes.c_size_t),('counters',ctypes.c_size_t*7)]
+
+    kernel=ctypes.WinDLL('kernel32',use_last_error=True)
+    kernel.GetCurrentProcess.restype=wintypes.HANDLE
+    counters=ProcessMemory()
+    counters.size=ctypes.sizeof(counters)
+    query=kernel.K32GetProcessMemoryInfo
+    query.argtypes=(wintypes.HANDLE,ctypes.POINTER(ProcessMemory),wintypes.DWORD)
+    query.restype=wintypes.BOOL
+    if not query(kernel.GetCurrentProcess(),ctypes.byref(counters),counters.size):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return counters.peak_working_set
 
 
 def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None):
@@ -30,7 +55,11 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None):
     # voxel bricks. Allow 640 B/cell for complex E/H, auxiliary fields,
     # dielectric tensors, conductivity and temporaries, plus a PML budget.
     pml_cells=math.ceil(c['pml']/c['dx'])
-    need=dict(kind='volume',ram=320*2**20+640*nx*ny*nz+512*nx*ny*(1+pml_cells),
+    single=mp.is_single_precision()
+    # Float arrays shrink, but Python, geometry, DFT shape/metadata and allocator
+    # overhead do not scale at the same rate. Keep a separate fixed allowance.
+    cell_bytes,pml_bytes=(384,320) if single else (640,512)
+    need=dict(kind='volume',ram=320*2**20+cell_bytes*nx*ny*nz+pml_bytes*nx*ny*(1+pml_cells),
               disk=32*2**20,vram=0,limits=[])
     _,ticket=scheduler.check(need,True)
     try:
@@ -65,8 +94,11 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None):
                     result.append(mp.Prism(vertices,height=h,material=medium))
             return result
 
+        start=time.perf_counter()
         row,warnings=solver._point(mp,spec,0,progress,patch=geometry)
-        return dict(row=row,orders=spec['orders'],planes_nm=spec['planes_nm'],warnings=notes+warnings)
+        return dict(row=row,orders=spec['orders'],planes_nm=spec['planes_nm'],warnings=notes+warnings,
+                    precision='single' if single else 'double',reserved_ram_bytes=need['ram'],
+                    process_peak_rss_bytes=peak_rss_bytes(),elapsed_seconds=time.perf_counter()-start)
     finally:
         scheduler.release(ticket)
 

@@ -73,31 +73,45 @@ class Probes:
         mp=self.mp;self.components=[mp.Ex,mp.Ey,mp.Ez];d=self.c['depth']/1000
         self.probes=[sim.add_dft_fields(self.components,self.f,0,1,center=mp.Vector3(z=h),size=mp.Vector3(self.s['px']/1000,self.s['py']/1000,length),decimation_factor=1)
             for h,length in [(self.ports[0],0),(self.ports[1],0)]+([(self.z+self.offset[2]+d/2,d)] if sample and self.capture_volume else [])]
+    def volume_field(self,sim,probe,meta):
+        interpolation=[]
+        # Yee readout can straddle the CAD centres by half a step.
+        for axis,(raw,v) in enumerate(zip(meta,self.xyz)):
+            raw=np.asarray(raw)
+            hi=np.clip(np.searchsorted(raw,v),1,len(raw)-1)
+            shape=[1]*3
+            shape[axis]=-1
+            weight=np.clip((v-raw[hi-1])/(raw[hi]-raw[hi-1]),0,1).reshape(shape)
+            interpolation.append((hi,weight))
+        field=np.empty((len(self.components),*(len(v) for v in self.xyz)),dtype=np.complex128)
+        for index,component in enumerate(self.components):
+            value=sim.get_dft_array(probe,component,0)
+            for axis,(hi,weight) in enumerate(interpolation):
+                value=value.take(hi-1,axis)*(1-weight)+value.take(hi,axis)*weight
+            field[index]=value
+        return field
+
     def read(self,sim,sample):
         arrays=[]
+        volume_field=None
         for i,p in enumerate(self.probes):
             meta=sim.get_array_metadata(dft_cell=p)
-            ids=[np.searchsorted((np.asarray(grid)[1:]+np.asarray(grid)[:-1])/2,v) for grid,v in zip(meta,self.monitor_xy)]
-            E=np.stack([sim.get_dft_array(p,k,0) for k in self.components])
             if i==2:
-                # The Yee readout can straddle the CAD centres by half a step.
-                for axis,(raw,v) in enumerate(zip(meta,self.xyz),1):
-                    raw=np.asarray(raw)
-                    hi=np.clip(np.searchsorted(raw,v),1,len(raw)-1)
-                    shape=[1]*4;shape[axis]=-1
-                    w=np.clip((v-raw[hi-1])/(raw[hi]-raw[hi-1]),0,1).reshape(shape)
-                    E=E.take(hi-1,axis)*(1-w)+E.take(hi,axis)*w
-                arrays.append(E)
-            else:arrays.append(E[(slice(None),*np.ix_(*ids))])
+                volume_field=self.volume_field(sim,p,meta)
+                continue
+            ids=[np.searchsorted((np.asarray(grid)[1:]+np.asarray(grid)[:-1])/2,v) for grid,v in zip(meta,self.monitor_xy)]
+            port=np.ix_(*ids)
+            arrays.append(np.stack([sim.get_dft_array(p,k,0)[port] for k in self.components]))
             if i==0:self.xy=[np.asarray(meta[j])[ids[j]] for j in (0,1)]
         if not sample:self.blank=arrays;return
         c=self.c;w=self.s['wavelengths'][self.index];d=volume.direction(c,w)
         orders,reference = floquet.amplitudes(*self.xy,c['px']/1000,c['py']/1000,self.f,d,c['pol'],
-                                              self.blank,arrays[:2],offset=self.offset)
+                                              self.blank,arrays,offset=self.offset)
         self.s['orders']=orders
         self.s['planes_nm']=[1000*(p-self.z) for p in self.ports]
-        if self.capture_volume:
-            self.s['E']=arrays[2]/reference
+        if volume_field is not None:
+            volume_field/=reference
+            self.s['E']=volume_field
 
 def refinement(c):
     a=c['lab'];ratio=a['factor']

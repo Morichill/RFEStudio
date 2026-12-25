@@ -1,4 +1,4 @@
-"""Build serial double-precision PyMeep for Windows using LLVM-MinGW."""
+"""Build serial PyMeep for Windows using LLVM-MinGW."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import argparse
@@ -75,18 +75,23 @@ def prepare(arches, offline):
                                               if p.startswith(("tools/include/", "tools/libs/"))])
 
 
-def compile_meep(arch):
+def build_directory(arch, single):
+    return DEPS / arch / ("build-single" if single else "build")
+
+
+def compile_meep(arch, single=False, jobs=6):
     target = {"amd64": "x86_64", "arm64": "aarch64"}[arch]
     dep = DEPS / arch
-    obj = dep / "build"
+    obj = build_directory(arch, single)
     obj.mkdir(exist_ok=True)
     src, py = MEEP / "src", MEEP / "python"
     inc = [obj, src, src/"support", py, CTL/"src", CTL/"utils", dep/"tools/include",
            dep/"pkgs/numpy/_core/include"]
     includes = ["-I" + str(p) for p in inc]
-    (obj/"config.h").write_text(CONFIG)
+    precision = f"#define MEEP_SINGLE {int(single)}"
+    (obj/"config.h").write_text(CONFIG.replace("#define MEEP_SINGLE 0", precision))
     (obj/"meep").mkdir(exist_ok=True)
-    (obj/"meep/meep-config.h").write_text("#define MEEP_SINGLE 0\n")
+    (obj/"meep/meep-config.h").write_text(precision + "\n")
 
     # Generate the same quadrature table and contiguous loops as src/Makefile.am.
     run(LLVM/"clang++.exe", "-static", src/"sphere-quad.cpp", "-o", obj/"quad.exe")
@@ -120,15 +125,15 @@ def compile_meep(arch):
                CTL/"utils/geom.c", CTL/"utils/geom-ctl-io.c", CTL/"src/ctl-math.c",
                CTL/"src/integrator.c"]
     sources += sorted(p for p in src.glob("*.cpp") if p.name != "sphere-quad.cpp")
-    with ThreadPoolExecutor(max_workers=6) as pool:
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
         objects = list(pool.map(build, sources))
     run(compiler(True), "-static", "-shared", "-s", *objects,
         dep/"tools/libs/python313.lib", "-o", obj/"_meep.pyd")
 
 
-def install_runtime(arch, dest):
+def install_runtime(arch, dest, single=False):
     dep = DEPS / arch
-    obj = dep / "build"
+    obj = build_directory(arch, single)
     dest.mkdir(parents=True)
     with zipfile.ZipFile(CACHE / (arch+".zip")) as python:
         python.extractall(dest)
@@ -187,9 +192,21 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("arch", choices=("amd64", "arm64", "all"))
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--single", action="store_true", help="build an isolated single-precision runtime")
+    parser.add_argument("--runtime", type=Path, help="install an unpacked runtime into a new directory")
+    parser.add_argument("--jobs", type=int, default=6)
     args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error("--jobs must be positive")
+    if args.single and args.runtime is None:
+        parser.error("--single requires --runtime to preserve the packaged runtime")
+    if args.runtime is not None and (args.arch == "all" or args.runtime.exists()):
+        parser.error("--runtime requires one architecture and a new directory")
     arches = ("amd64", "arm64") if args.arch == "all" else (args.arch,)
     prepare(arches, args.offline)
     for arch in arches:
-        compile_meep(arch)
-        package_runtime(arch)
+        compile_meep(arch, args.single, args.jobs)
+        if args.runtime is None:
+            package_runtime(arch)
+        else:
+            install_runtime(arch, args.runtime, args.single)
