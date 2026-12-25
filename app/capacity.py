@@ -276,7 +276,9 @@ def estimate(kind,d,nbytes=0):
         mx,my,device,frames=rcwa.settings(c,ws)
         nx,ny,nz=volume.bounds(c)
         modes=(2*mx+1)*(2*my+1)
-        ram+=nx*ny*nz*32+256*(2*modes)**2+len(ws)*len(frames)*modes*640
+        # Dense modal and interface matrices coexist with the S cascade and
+        # LAPACK scratch. Reserve them before scheduling a high-order point.
+        ram+=nx*ny*nz*32+384*(2*modes)**2+len(ws)*len(frames)*modes*640
         disk+=len(ws)*len(frames)*modes*768
         method=rcwa.factorization(c)
         shapes=len(c['objects']) if rcwa.geometry_method(c)=='analytic' else 0

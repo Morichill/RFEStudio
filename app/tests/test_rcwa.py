@@ -8,10 +8,35 @@ import rcwa
 import rcwa_normals
 import rcwa_shapes
 import volume
+from capacity import estimate
 from tests.test_volume import model
 
 
 class RCWATests(unittest.TestCase):
+    def test_expanded_basis_admission_and_ram_estimate(self):
+        c=dict(model(),lab=dict(kind='rcwa',harmonics_x=13,harmonics_y=13,rcwa_gpu=0))
+        p={'wavelengths':[600.]}
+        mx,my,device,_=rcwa.settings(c,p['wavelengths'])
+        self.assertEqual(((2*mx+1)*(2*my+1),device),(729,0))
+        high=estimate('volume',dict(project=p,options=c))
+        c['lab'].update(harmonics_x=5,harmonics_y=5)
+        small=estimate('volume',dict(project=p,options=c))
+        self.assertGreater(high['ram'],small['ram']+512*2**20)
+        self.assertGreater(high['vram'],small['vram'])
+        c['lab'].update(harmonics_x=14,harmonics_y=13)
+        with self.assertRaisesRegex(ValueError,'729'):
+            rcwa.settings(c,p['wavelengths'])
+
+    def test_diagonal_propagation_matches_full_scattering_cascade(self):
+        rng=np.random.default_rng(42)
+        s=tuple(rng.normal(size=(6,6))+1j*rng.normal(size=(6,6)) for _ in range(4))
+        kz=np.linspace(.2,1.4,6)+1j*np.linspace(0,2,6)
+        distance=.371
+        advance=np.diag(np.exp(1j*kz*distance))
+        zero=np.zeros_like(advance)
+        reference=rcwa.cascade(s,(zero,advance,advance,zero))
+        np.testing.assert_allclose(rcwa.propagate(s,kz,distance),reference,atol=5.e-15)
+
     def test_exact_indicators_match_independent_quadrature(self):
         m=np.array([0,2,-3,19])
         n=np.array([0,-3,2,-11])

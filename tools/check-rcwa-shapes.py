@@ -12,29 +12,11 @@ POLARIZATIONS=('s','p')
 
 
 def extended(c,w,scheduler,common):
-    """CPU diagnostic above the interactive harmonic limit."""
-    import numpy as np
-    import rcwa
-    import rcwa_shapes
-
-    layers,reason=rcwa_shapes.stack(c)
-    if reason:
-        raise ValueError(reason)
-    need=common['estimate']('volume',dict(project={'wavelengths':[w]},options=c))
-    need['ram']+=320*((2*361)**2-(2*121)**2)
-    _,ticket=scheduler.check(need,True)
-    try:
-        epsilon=np.ones(len(c['objects'])+1,dtype=complex)
-        used=range(len(c['objects']))
-        for i,series in common['volume'].material_data(c,used,[w],[],{}).items():
-            epsilon[i+1]=complex(*series[0])**2
-        out={}
-        for order in (7,9):
-            row,orders=rcwa.point(c,w,layers,epsilon,order,order)
-            out[(2*order+1)**2]=dict(row=row,orders=orders)
-        return out
-    finally:
-        scheduler.release(ticket)
+    """CPU continuation of the harmonic series using the normal solve entry point."""
+    lab=c['lab']
+    return {(2*order+1)**2:common['rcwa'](c,w,order,scheduler,
+                                          method=lab['rcwa_factorization'],geometry=lab['rcwa_geometry'])
+            for order in (7,9)}
 
 
 def main():

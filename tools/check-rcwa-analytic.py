@@ -12,7 +12,7 @@ STEPS=(3000,2400)
 FINE_STEP=2000
 
 
-def native_outline(c,wavelength,scheduler,common):
+def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None):
     """Meep rotated block and converging polygonal approximation of the ellipse."""
     import meep as mp
 
@@ -20,12 +20,28 @@ def native_outline(c,wavelength,scheduler,common):
            o['shape'] not in ('box','cylinder') for o in c['objects']):
         raise ValueError('The outline fixture requires additive vertical boxes and elliptical cylinders.')
     solver=common['solver']
+    volume=common['volume']
     c=dict(c,lab=dict(kind='floquet',I=1000,yee_smoothing=True))
     w=wavelength/1000
-    with common['reserved'](scheduler,c,wavelength,probe_only=True):
+    spec=volume.proxy(c,[wavelength])
+    nx,ny,_=volume.bounds(c)
+    nz=solver._cells_z(spec)
+    # One native geometry, one monochromatic port pair, no CAD map or
+    # voxel bricks. Allow 640 B/cell for complex E/H, auxiliary fields,
+    # dielectric tensors, conductivity and temporaries, plus a PML budget.
+    pml_cells=math.ceil(c['pml']/c['dx'])
+    need=dict(kind='volume',ram=320*2**20+640*nx*ny*nz+512*nx*ny*(1+pml_cells),
+              disk=32*2**20,vram=0,limits=[])
+    _,ticket=scheduler.check(need,True)
+    try:
         notes=[]
-        spec=common['volume'].prepare(c,[wavelength],notes,{})
-        spec.update(capture=True,capture_volume=False)
+        media=volume.material_data(c,range(len(c['objects'])),[wavelength],notes,{})
+        if any(v[0][1]>0 for v in media.values()):
+            notes.append('Потери заданы на отдельных частотах. Проверьте сходимость A.')
+        nmax=max([1.]+[math.hypot(*v[0]) for v in media.values()])
+        spec['layers'][0].update(nk=[[nmax,0]],shape='film')
+        spec.update(media=media,bricks=[],illum=c,capture=True,capture_volume=False)
+        notes.extend(solver.validate(spec))
         mp.verbosity(0)
 
         def geometry(front):
@@ -49,8 +65,10 @@ def native_outline(c,wavelength,scheduler,common):
                     result.append(mp.Prism(vertices,height=h,material=medium))
             return result
 
-        row,warnings=solver._point(mp,spec,0,lambda *_:None,patch=geometry)
+        row,warnings=solver._point(mp,spec,0,progress,patch=geometry)
         return dict(row=row,orders=spec['orders'],planes_nm=spec['planes_nm'],warnings=notes+warnings)
+    finally:
+        scheduler.release(ticket)
 
 
 def main():

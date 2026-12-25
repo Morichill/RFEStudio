@@ -9,7 +9,7 @@ import floquet
 import rcwa_shapes
 import volume
 
-MAX_MODES = 121
+MAX_MODES = 729
 MAX_LAYERS = 128
 MAX_CELLS = 1_000_000
 MAX_WORK = 2_000_000_000
@@ -44,7 +44,7 @@ def settings(c,ws):
     geometry_method(c)
     mx,my=a.get('harmonics_x'),a.get('harmonics_y')
     if any(type(m)!=int or m<0 for m in (mx,my)) or (2*mx+1)*(2*my+1)>MAX_MODES:
-        raise ValueError('Укажите неотрицательные порядки по X и Y. Допускается до 121 гармоники.')
+        raise ValueError(f'Укажите неотрицательные порядки по X и Y. Допускается до {MAX_MODES} гармоник.')
     device=a.get('rcwa_gpu')
     if device is not None and (type(device)!=int or not 0<=device<=1024):
         raise ValueError('Выберите адаптер OpenCL для коэффициентов RCWA.')
@@ -228,11 +228,12 @@ def homogeneous(kx,ky,epsilon,azimuth):
 def modal_layer(kx,ky,eps,eps_x,eps_y,eps_xy):
     count=len(kx)
     eye=np.eye(count)
-    x,y=np.diag(kx),np.diag(ky)
-    ez=linalg.solve(eps,np.column_stack((x,y)))
+    ez=linalg.solve(eps,np.column_stack((np.diag(kx),np.diag(ky))))
     ex,ey=ez[:,:count],ez[:,count:]
-    p=np.block([[x@ey,eye-x@ex],[y@ey-eye,-y@ex]])
-    q=np.block([[-x@y-eps_xy,x@x-eps_y],[eps_x-y@y,y@x+eps_xy]])
+    x,y=kx[:,None],ky[:,None]
+    xy=np.diag(kx*ky)
+    p=np.block([[x*ey,eye-x*ex],[y*ey-eye,-y*ex]])
+    q=np.block([[-xy-eps_xy,np.diag(kx*kx)-eps_y],[eps_x-np.diag(ky*ky),xy+eps_xy]])
     eigen,w=linalg.eig(p@q)
     kz=forward_root(eigen)
     if np.min(abs(kz))<1.e-9:
@@ -243,8 +244,15 @@ def modal_layer(kx,ky,eps,eps_x,eps_y,eps_xy):
 def interface(left,right):
     wl,vl=left[:2]
     wr,vr=right[:2]
-    coeff=linalg.solve(np.block([[wl,-wr],[-vl,-vr]]),np.block([[-wl,wr],[-vl,-vr]]))
     n=len(wl)
+    # Give LAPACK ownership of its contiguous work matrices at large bases.
+    system=np.empty((2*n,2*n),dtype=complex,order='F')
+    incident=np.empty_like(system,order='F')
+    system[:n,:n],system[:n,n:]=wl,-wr
+    system[n:,:n],system[n:,n:]=-vl,-vr
+    incident[:n,:n],incident[:n,n:]=-wl,wr
+    incident[n:,:]=system[n:,:]
+    coeff=linalg.solve(system,incident,overwrite_a=True,overwrite_b=True)
     return coeff[:n,:n],coeff[:n,n:],coeff[n:,:n],coeff[n:,n:]
 
 
@@ -252,15 +260,16 @@ def cascade(a,b):
     a11,a12,a21,a22=a
     b11,b12,b21,b22=b
     n=len(a11)
-    response=linalg.solve(np.eye(n)-b11@a22,np.column_stack((b11@a21,b12)))
+    response=linalg.solve(np.eye(n)-b11@a22,np.column_stack((b11@a21,b12)),
+                          overwrite_a=True,overwrite_b=True)
     x,y=response[:,:n],response[:,n:]
     return a11+a12@x,a12@y,b21@(a21+a22@x),b22+b21@a22@y
 
 
-def propagation(kz,distance):
-    advance=np.diag(np.exp(1j*kz*distance))
-    zero=np.zeros_like(advance)
-    return zero,advance,advance,zero
+def propagate(network,kz,distance):
+    a11,a12,a21,a22=network
+    advance=np.exp(1j*kz*distance)
+    return a11,a12*advance,advance[:,None]*a21,advance[:,None]*a22*advance
 
 
 def point(c,wavelength,layers,epsilon,mx,my,gpu=None,*,projectors=None):
@@ -271,9 +280,7 @@ def point(c,wavelength,layers,epsilon,mx,my,gpu=None,*,projectors=None):
     azimuth=math.radians(direction['phi'])
     exterior=homogeneous(kx,ky,1.,azimuth)
     count=len(m)
-    zero=np.zeros((2*count,2*count),complex)
-    eye=np.eye(2*count,dtype=complex)
-    network=(zero,eye,eye,zero)
+    network=None
     previous=exterior
     scale=2*np.pi/wavelength
     method=factorization(c)
@@ -325,10 +332,12 @@ def point(c,wavelength,layers,epsilon,mx,my,gpu=None,*,projectors=None):
                     cross=cached[1][1,index]
             eps_x,eps_y,eps_xy=transverse_permittivity(eps,inv,uniform_x,uniform_y,projector,cross)
             modes=modal_layer(kx,ky,eps,eps_x,eps_y,eps_xy)
-        network=cascade(network,interface(previous,modes))
-        network=cascade(network,propagation(modes[2],scale*thickness))
+        boundary=interface(previous,modes)
+        network=boundary if network is None else cascade(network,boundary)
+        network=propagate(network,modes[2],scale*thickness)
         previous=modes
-    r,_,t,_=cascade(network,interface(previous,exterior))
+    boundary=interface(previous,exterior)
+    r,_,t,_=boundary if network is None else cascade(network,boundary)
     incident=np.flatnonzero((m==0)&(n==0))[0]
     channel=incident if c['pol']=='s' else incident+count
     kz=exterior[2][:count]
