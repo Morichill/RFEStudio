@@ -78,7 +78,7 @@ def boundary_projector(section,canonical,c,z):
     """Return Pxx and Pxy on the 2× quadrature mesh. Pyy is 1−Pxx."""
     nx,ny=section.shape
     samples=[]
-    projectors=[]
+    directions=[]
     for axis in (0,1):
         other=np.roll(section,1,axis=axis)
         i,j=np.nonzero(canonical[section]!=canonical[other])
@@ -95,10 +95,14 @@ def boundary_projector(section,canonical,c,z):
             valid,root,normal=crossings(faces[indices],axis,c,z,obj)
             faces[indices[valid],axis]+=root
             normals[indices[valid]]=normal
-        samples.append(faces%(nx,ny))
-        projectors.append(np.column_stack((normals[:,0]**2,normals[:,0]*normals[:,1])))
-    tree=cKDTree(np.concatenate(samples),boxsize=(nx,ny))
-    tensor=np.concatenate(projectors)
+        samples.append(faces)
+        directions.append(normals)
+    return extend_projector(np.concatenate(samples),np.concatenate(directions),nx,ny)
+
+
+def extend_projector(points,normals,nx,ny):
+    tree=cKDTree(points%(nx,ny),boxsize=(nx,ny))
+    tensor=np.column_stack((normals[:,0]**2,normals[:,0]*normals[:,1]))
     result=np.empty((2,2*nx*2*ny))
     # Limit temporary KNN storage even for a million CAD voxels.
     for start in range(0,result.shape[1],16384):

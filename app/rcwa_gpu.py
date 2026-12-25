@@ -5,6 +5,40 @@ KERNELS=r"""
 double rcwa_sinc(double x){
     return x==0. ? 1. : sin(M_PI*x)/(M_PI*x);
 }
+
+// Gauss–Chebyshev II evaluation of the normalized disk transform 2 J1(q)/q.
+double rcwa_disk(double q){
+    if(q==0.) return 1.;
+    int count=(int)ceil(1.5*q)+24;
+    double angle=M_PI/(count+1.);
+    double result=(count%2) ? 1. : 0.;
+    for(int j=1;j<=count/2;++j){
+        double x, w=sincos(j*angle,&x);
+        result+=2.*w*w*cos(q*x);
+    }
+    return 2.*result/(count+1.);
+}
+
+__kernel void rcwa_shapes(__global const double *shapes, __global double4 *output,
+                          double count, double mx, double my, double px, double py,
+                          double br, double bi, double ir, double ii){
+    size_t i=get_global_id(0);
+    int ny=4*(int)my+1;
+    int m=(int)i/ny-2*(int)mx, n=(int)i%ny-2*(int)my;
+    double kx=2.*M_PI*m/px, ky=2.*M_PI*n/py;
+    double4 total=(m==0 && n==0) ? (double4)(br,bi,ir,ii) : (double4)(0.);
+    for(int j=0;j<(int)count;++j){
+        __global const double *p=shapes+11*j;
+        double u=p[2]*(p[4]*kx+p[5]*ky), v=p[3]*(-p[5]*kx+p[4]*ky);
+        double area=p[2]*p[3]/(px*py);
+        double form=p[6] ? M_PI*rcwa_disk(hypot(u,v)) : 4.*rcwa_sinc(u/M_PI)*rcwa_sinc(v/M_PI);
+        double c, s=sincos(-(kx*p[0]+ky*p[1]),&c);
+        total+=area*form*(double4)(c*p[7]-s*p[8],s*p[7]+c*p[8],
+                                   c*p[9]-s*p[10],s*p[9]+c*p[10]);
+    }
+    output[i]=total;
+}
+
 __kernel void rcwa_coefficients(__global const double *rect, __global double4 *output,
                                 double boxes, double mx, double my){
     size_t i=get_global_id(0);

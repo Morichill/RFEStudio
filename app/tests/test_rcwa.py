@@ -6,11 +6,71 @@ import numpy as np
 
 import rcwa
 import rcwa_normals
+import rcwa_shapes
 import volume
 from tests.test_volume import model
 
 
 class RCWATests(unittest.TestCase):
+    def test_exact_indicators_match_independent_quadrature(self):
+        m=np.array([0,2,-3,19])
+        n=np.array([0,-3,2,-11])
+        period=(100.,88.)
+        angle=math.radians(31)
+        t,w=np.polynomial.legendre.leggauss(48)
+        for ellipse in (False,True):
+            shape=rcwa_shapes.Shape(1,(-13.,7.),(14.,8.),math.cos(angle),math.sin(angle),ellipse)
+            if ellipse:
+                phi=np.linspace(0,2*np.pi,256,endpoint=False)
+                radius=(t+1)/2
+                points=radius[:,None,None]*np.column_stack((np.cos(phi),np.sin(phi)))
+                weights=(w*radius/2)[:,None]*np.ones_like(phi)*(2*np.pi/len(phi))
+            else:
+                points=np.stack(np.meshgrid(t,t,indexing='ij'),axis=-1)
+                weights=w[:,None]*w
+            coords=(points*shape.half)@shape.rotation.T+shape.center
+            k=2*np.pi*np.column_stack((m,n))/period
+            integral=np.einsum('ij,ijk->k',weights,np.exp(-1j*coords@k.T))
+            integral*=np.prod(shape.half)/np.prod(period)
+            np.testing.assert_allclose(shape.indicator(m,n,period),integral,atol=2.e-15)
+
+    def test_exact_material_and_reciprocal_use_the_background_contrast(self):
+        c=dict(px=100.,py=88.)
+        shape=rcwa_shapes.Shape(2,(-13.,7.),(14.,8.),1.,0.,True)
+        epsilon=np.array([1.,2.+.2j,3.+.4j])
+        m,n=rcwa.harmonics(1,1)
+        a,b=rcwa.shape_convolution(1,(shape,),epsilon,m,n,1,1,c,None)
+        fraction=np.pi*14*8/(100*88)
+        self.assertAlmostEqual(a[0,0],epsilon[1]+fraction*(epsilon[2]-epsilon[1]))
+        self.assertAlmostEqual(b[0,0],1/epsilon[1]+fraction*(1/epsilon[2]-1/epsilon[1]))
+        strip=rcwa_shapes.Shape(2,(0.,0.),(50.,8.),1.,0.,False)
+        _,normals=strip.boundary(3.,(100.,88.))
+        self.assertTrue(np.all(normals[:,0]==0))
+
+    def test_off_grid_exact_layer_and_overlap_fallback(self):
+        c=dict(model(),dx=10,depth=120)
+        slab=dict(c['objects'][0],shape='box',enabled=True,op='add',x=0,y=0,z=60,
+                  a=c['px'],b=c['py'],h=87,rx=0,ry=0,rz=0,n=1.6,k=.12)
+        c.update(objects=[slab],lab=dict(kind='rcwa',rcwa_geometry='analytic',
+                                         harmonics_x=1,harmonics_y=1))
+        p={'wavelengths':[720.]}
+        result=rcwa.solve(p,c,lambda *_:None)['analysis']
+        self.assertEqual(result['geometry'],'analytic')
+        exact,_=rcwa_shapes.stack(c)
+        self.assertEqual([height for _,height in exact],[16.5,87.,16.5])
+        single=dict(c,depth=87.,r=c['r']+16.5,t=c['t']+16.5)
+        _,orders=rcwa.point(single,720.,[(rcwa_shapes.Section(1,()),87.)],
+                            np.array([1.,(1.6+.12j)**2]),1,1)
+        np.testing.assert_allclose(result['spectra'][0]['orders'],orders,atol=2.e-13)
+        island=dict(slab,a=56,b=40,h=80,rz=17)
+        c['objects']=[island,dict(island,shape='cylinder',x=20)]
+        result=rcwa.solve(p,c,lambda *_:None)
+        self.assertEqual(result['analysis']['geometry'],'voxel')
+        self.assertTrue(any('пересекаются' in w for w in result['warnings']))
+        outside=dict(slab,op='keep',z=300)
+        layers,_=rcwa_shapes.stack(dict(c,objects=[slab,outside]))
+        self.assertIsNone(layers)
+
     def test_analytic_crossing_matches_a_tilted_plane_and_an_elliptical_cylinder(self):
         c=dict(px=84.,py=84.,dx=3.)
         faces=np.array([[14.,14.5]])
