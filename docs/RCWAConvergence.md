@@ -43,6 +43,8 @@
 
 ## Воспроизведение
 
+Продолжение серии с независимым уточнением PML и квадратуры проектора описано в [отдельном протоколе](RCWAPMLProjector.md).
+
 ```powershell
 python tools/check-rcwa-limit.py --out out/rcwa-limit --gpu 0 --meep-cache out/rcwa-analytic/meep.json
 ```
