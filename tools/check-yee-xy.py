@@ -46,13 +46,14 @@ def reserved(scheduler, config, wavelength, *, probe_only=False):
         scheduler.release(ticket)
 
 
-def rcwa(c, w, order, scheduler, gpu=None, *, method='direct', geometry='voxel'):
+def rcwa(c, w, order, scheduler, gpu=None, *, method='direct', geometry='voxel', refinement=2):
     c = dict(c, lab=dict(kind='rcwa', harmonics_x=order, harmonics_y=order,
-                         rcwa_gpu=gpu,rcwa_factorization=method,rcwa_geometry=geometry))
+                         rcwa_gpu=gpu,rcwa_factorization=method,rcwa_geometry=geometry,
+                         rcwa_projector_refinement=refinement))
     with reserved(scheduler, c, w) as project:
         analysis = volume.solve(project, c, lambda *_: None)['analysis']
     return dict(**analysis['spectra'][0], device=analysis['coefficient_device'],
-                geometry=analysis['geometry'])
+                geometry=analysis['geometry'],projector_refinement=analysis['projector_refinement'])
 
 
 def meep(c, w, placement, smooth, scheduler, gpu=None):

@@ -1,0 +1,151 @@
+"""Separate Yee spacing, PML thickness and normal-projector sampling."""
+import argparse
+import csv
+import json
+from pathlib import Path
+import runpy
+
+
+ROOT=Path(__file__).resolve().parents[1]
+POLARIZATIONS=('s','p')
+STEPS=(3000,2400,2000,1500,1000)
+STANDARD_PML=72000
+THICK_PML=144000
+COMPACT=(36000,12000)
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--out',required=True,type=Path)
+    parser.add_argument('--meep-cache',type=Path)
+    parser.add_argument('--rcwa-cache',type=Path,help='reuse the previous ×2 projector spectra at 729 harmonics')
+    parser.add_argument('--order',type=int,default=13,choices=(7,9,11,13))
+    parser.add_argument('--gpu',type=int)
+    parser.add_argument('--stage',choices=('all','pml','grid','projector','report'),default='all')
+    parser.add_argument('--pml-step-nm',type=int,choices=STEPS,default=3000,
+                        help='Yee spacing for the isolated PML doubling test')
+    parser.add_argument('--compact',action='store_true',help='use 36 µm PML and 12 µm padding for the 1 µm run')
+    args=parser.parse_args()
+    args.out.mkdir(parents=True,exist_ok=True)
+    common=runpy.run_path(str(ROOT/'tools'/'check-yee-xy.py'))
+    native=runpy.run_path(str(ROOT/'tools'/'check-rcwa-analytic.py'))['native_outline']
+    config=json.loads((ROOT/'examples'/'RFE_Floquet_Analytic_Normals.optics.json')
+                      .read_text('utf-8'))['settings']['volume']['config']
+    scheduler=common['Scheduler'](args.out)
+    score=common['scores']
+    save=common['solver']._save
+    w=config['lo']
+
+    def cached(path):
+        state=json.loads(path.read_text('utf-8')) if path.exists() else {'fixture':config}
+        if state.get('fixture')!=config:
+            parser.error(f'The cached fixture differs in {path}.')
+        return state
+
+    for path in (args.meep_cache,args.rcwa_cache):
+        if path is not None and not path.is_file():
+            parser.error(f'The supplied cache does not exist: {path}')
+    previous=cached(args.meep_cache) if args.meep_cache else {}
+    old_rcwa=cached(args.rcwa_cache) if args.rcwa_cache else {}
+    meep={}
+
+    def outline(step,thickness,padding,run):
+        suffix=f'-{padding}' if padding!=config['pad'] else ''
+        path=args.out/f'meep-{step}-{thickness}{suffix}.json'
+        state=cached(path)
+        for pol in POLARIZATIONS:
+            key=f'{step}/{pol}/outline'
+            if thickness==STANDARD_PML and padding==config['pad'] and key in previous:
+                state.setdefault(pol,previous[key])
+            if pol not in state and run:
+                last=None
+
+                def progress(_,phase,fraction):
+                    nonlocal last
+                    current=phase,int(fraction*4)
+                    if current!=last:
+                        print('Meep',step,thickness,padding,pol,('reference','sample')[phase],
+                              f'{25*current[1]}%',flush=True)
+                        last=current
+
+                c=dict(config,dx=step,pml=thickness,pad=padding,pol=pol)
+                state[pol]=native(c,w,scheduler,common,progress)
+                save(path,state)
+            if pol in state:
+                meep[f'{step}/{thickness}/{padding}/{pol}']=state[pol]
+
+    for step in STEPS:
+        run_grid=args.stage in ('all','grid') and (step!=STEPS[-1] or not args.compact)
+        run_pml=args.stage in ('all','pml') and step==args.pml_step_nm
+        run=run_grid or run_pml
+        outline(step,STANDARD_PML,config['pad'],run)
+    for step in STEPS:
+        run=args.stage in ('all','pml') and step==args.pml_step_nm
+        outline(step,THICK_PML,config['pad'],run)
+    if args.compact:
+        for step in (3000,1500,1000):
+            run=args.stage in ('all','grid') or (args.stage=='pml' and step==3000)
+            outline(step,*COMPACT,run)
+
+    path=args.out/'projectors.json'
+    rcwa=cached(path)
+    parity=rcwa.setdefault('gpu',{})
+    count=(2*args.order+1)**2
+    for ratio in (1,2,4):
+        for pol in POLARIZATIONS:
+            c=dict(config,dx=1500,pol=pol)
+            key=f'{count}/{ratio}/{pol}'
+            previous_key=f'{pol}/analytic/729'
+            if ratio==2 and count==729 and previous_key in old_rcwa:
+                rcwa.setdefault(key,old_rcwa[previous_key])
+            if args.stage in ('all','projector'):
+                if key not in rcwa:
+                    rcwa[key]=common['rcwa'](c,w,args.order,scheduler,method='analytic',
+                                              geometry='analytic',refinement=ratio)
+                    assert rcwa[key]['projector_refinement']==ratio
+                    save(path,rcwa)
+                print('RCWA',key,f'A={rcwa[key]["row"]["A"]:.8f}',flush=True)
+                if ratio==4 and args.gpu is not None and parity.get(key,{}).get('adapter')!=args.gpu:
+                    device=common['rcwa'](c,w,args.order,scheduler,args.gpu,method='analytic',
+                                          geometry='analytic',refinement=ratio)
+                    delta=score(device,rcwa[key],pol)
+                    assert delta['complex_error']<1.e-10 and abs(delta['delta_A'])<1.e-10
+                    parity[key]=dict(device=device['device'],adapter=args.gpu,**delta)
+                    save(path,rcwa)
+
+    rows=[]
+
+    def compare(series,current,reference,pol,left,right):
+        rows.append(dict(series=series,pol=pol,current=current,reference=reference,**score(left,right,pol)))
+
+    for pol in POLARIZATIONS:
+        for step in STEPS:
+            standard=f'{step}/{STANDARD_PML}/{config["pad"]}/{pol}'
+            thick=f'{step}/{THICK_PML}/{config["pad"]}/{pol}'
+            compact=f'{step}/{COMPACT[0]}/{COMPACT[1]}/{pol}'
+            for name,key in (('PML doubling',thick),('Compact cell',compact)):
+                if key in meep and standard in meep:
+                    compare(name,key,standard,pol,meep[key],meep[standard])
+        available=[key for key in (f'{count}/{r}/{pol}' for r in (1,2,4)) if key in rcwa]
+        for coarse,fine in zip(available,available[1:]):
+            compare('Projector spacing',fine,coarse,pol,rcwa[fine],rcwa[coarse])
+        cells=[(STANDARD_PML,config['pad'])]
+        if args.compact:
+            cells.append(COMPACT)
+        for thickness,padding in cells:
+            latest=[key for key in (f'{h}/{thickness}/{padding}/{pol}' for h in STEPS) if key in meep]
+            for coarse,fine in zip(latest,latest[1:]):
+                compare('Yee spacing',fine,coarse,pol,meep[fine],meep[coarse])
+            if latest:
+                for key in available:
+                    compare('RCWA to Meep',key,latest[-1],pol,rcwa[key],meep[latest[-1]])
+    save(args.out/'report.json',dict(meep=meep,rcwa=rcwa,comparisons=rows))
+    if rows:
+        with (args.out/'metrics.csv').open('w',encoding='utf-8-sig',newline='') as stream:
+            writer=csv.DictWriter(stream,fieldnames=list(rows[0]))
+            writer.writeheader()
+            writer.writerows(rows)
+
+
+if __name__=='__main__':
+    main()

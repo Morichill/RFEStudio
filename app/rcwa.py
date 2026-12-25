@@ -29,6 +29,18 @@ def geometry_method(c):
     return method
 
 
+def projector_refinement(c):
+    value=c.get('lab',{}).get('rcwa_projector_refinement',2)
+    if type(value)!=int or value not in (1,2,4):
+        raise ValueError('Уточнение сетки проектора RCWA должно быть ×1, ×2 или ×4.')
+    return value
+
+
+def analytic_normals(c):
+    return (factorization(c)=='analytic'
+            and not any(o['enabled'] and o['op']!='add' for o in c['objects']))
+
+
 def complete_basis(mx,my,u,v,gx,gy):
     """Test the nearest omitted orders without allocating their grid."""
     i,j=round(-u/gx),round(-v/gy)
@@ -42,6 +54,7 @@ def settings(c,ws):
     a=c['lab']
     factorization(c)
     geometry_method(c)
+    projector_refinement(c)
     mx,my=a.get('harmonics_x'),a.get('harmonics_y')
     if any(type(m)!=int or m<0 for m in (mx,my)) or (2*mx+1)*(2*my+1)>MAX_MODES:
         raise ValueError(f'Укажите неотрицательные порядки по X и Y. Допускается до {MAX_MODES} гармоник.')
@@ -74,8 +87,9 @@ def settings(c,ws):
     return mx,my,device,frames
 
 
-def gpu_sizes(nx,ny,mx,my,method='direct',shapes=0):
-    return max((64 if method=='analytic' else 48)*nx*ny,88*shapes),32*(4*mx+1)*(4*my+1)
+def gpu_sizes(nx,ny,mx,my,method='direct',shapes=0,refinement=2):
+    input_bytes=max(48,16*refinement**2) if method=='analytic' else 48
+    return max(input_bytes*nx*ny,88*shapes),32*(4*mx+1)*(4*my+1)
 
 
 def layers_of(tags):
@@ -156,7 +170,8 @@ def contour_projector(section,shapes,c,analytic):
     nx,ny=round(c['px']/dx),round(c['py']/dx)
     points,normals=zip(*(shape.boundary(dx,(c['px'],c['py'])) for shape in shapes))
     xy=np.concatenate(points)/dx+np.array([nx,ny])/2
-    projector=extend_projector(xy,np.concatenate(normals),nx,ny)
+    refinement=projector_refinement(c) if analytic else 2
+    projector=extend_projector(xy,np.concatenate(normals),nx,ny,refinement)
     return projector if analytic else projector[0]
 
 
@@ -284,7 +299,7 @@ def point(c,wavelength,layers,epsilon,mx,my,gpu=None,*,projectors=None):
     previous=exterior
     scale=2*np.pi/wavelength
     method=factorization(c)
-    analytic=(method=='analytic' and not any(o['enabled'] and o['op']!='add' for o in c['objects']))
+    analytic=analytic_normals(c)
     if analytic:
         from rcwa_normals import boundary_projector
     if projectors is None:
@@ -321,7 +336,7 @@ def point(c,wavelength,layers,epsilon,mx,my,gpu=None,*,projectors=None):
                     if exact:
                         weights=contour_projector(labels,shapes,c,analytic)
                     else:
-                        weights=(boundary_projector(labels,material,c,middle) if analytic
+                        weights=(boundary_projector(labels,material,c,middle,projector_refinement(c)) if analytic
                                  else normal_projector(section))
                     cached=key,projector_coefficients(weights,mx,my,gpu)
                     projectors[layer_index]=cached
@@ -382,6 +397,7 @@ def solve(project,c,report):
     modes=(2*mx+1)*(2*my+1)
     targets=(4*mx+1)*(4*my+1)
     method=factorization(c)
+    effective_refinement=projector_refinement(c) if analytic_normals(c) else 2
     if method=='analytic':
         if any(o['enabled'] and o['op']!='add' for o in c['objects']):
             notes.append('Для сцены с операциями вычитания или пересечения RCWA использует воксельные нормали.')
@@ -397,7 +413,7 @@ def solve(project,c,report):
         gpu_work=grid_work
     if method!='direct':
         # The projector can be rebuilt if materials coincide only at some wavelengths.
-        gpu_work+=(8 if method=='analytic' else 4)*grid_work
+        gpu_work+=(2*effective_refinement**2 if method=='analytic' else 4)*grid_work
     if (points*len(layers)*modes**3>MAX_WORK or (device is not None and gpu_work>MAX_WORK)):
         raise ValueError('Сократите спектр, число гармоник или сложность геометрии RCWA.')
     if any(abs(complex(n,k))<1.e-5 for table in media.values() for n,k in table):
@@ -409,7 +425,7 @@ def solve(project,c,report):
     else:
         from particle_gpu import GPU
         shapes=max((len(section.shapes) for section in patterns),default=0) if exact else 0
-        context=closing(GPU(device,1,rcwa_sizes=gpu_sizes(nx,ny,mx,my,method,shapes)))
+        context=closing(GPU(device,1,rcwa_sizes=gpu_sizes(nx,ny,mx,my,method,shapes,effective_refinement)))
     with context as gpu:
         for case,(frame,values) in enumerate(frames,1):
             for index,w in enumerate(ws):
@@ -426,4 +442,5 @@ def solve(project,c,report):
     return dict(rows=rows,warnings=list(dict.fromkeys(notes)),backend='RCWA · CPU',
                 analysis=dict(spectra=spectra,order_columns=floquet.ORDER_COLUMNS,harmonics=modes,
                               factorization=method,geometry='analytic' if exact else 'voxel',
+                              projector_refinement=effective_refinement if method!='direct' else None,
                               coefficient_device=gpu.name if gpu is not None else 'CPU'))

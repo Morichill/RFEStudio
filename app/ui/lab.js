@@ -9,6 +9,9 @@ export function controls(c,index,run){
  <select id="labMode"><option value="field">Ближнее поле и дифракция · CPU / GPU</option><option value="floquet">Порядки Флоке и угловой спектр</option><option value="rcwa">RCWA · периодические слои</option><option value="heat">Поле и нагрев · CPU</option><option value="charge">Поле, нагрев и p–n-переход · CPU</option><option value="inverse">Обратное проектирование · CPU</option></select>
  <section id="labRCWA" hidden><div class="labGrid">${field('harmonics_x','Макс. порядок по X',7)}${field('harmonics_y','Макс. порядок по Y',1)}</div>
  <label>Факторизация Фурье<select id="labFactorization">${Object.entries(factorizationNames).map(([id,name])=>`<option value="${id}">${name}</option>`).join('')}</select></label>
+ <label id="labProjectorRow">Сетка проектора нормалей<select id="labProjectorRefinement">
+ <option value="1">Шаг CAD</option><option value="2">½ шага CAD</option><option value="4">¼ шага CAD</option>
+ </select></label>
  <label>Геометрия материалов<select id="labRCWAGeometry">${Object.entries(geometryNames).map(([id,name])=>`<option value="${id}">${name}</option>`).join('')}</select></label>
  <label>Коэффициенты Фурье<select id="labRCWADevice"><option value="">CPU</option></select></label>
  <p class="hint">Моды и матрицы рассеяния рассчитываются на CPU. Коэффициенты материалов и проектора границ можно собрать на OpenCL FP64.</p></section>
@@ -29,6 +32,9 @@ export function controls(c,index,run){
  for(const key of ['factor','key','metric'])if(a[key]!=null&&[...$(key).options].some(o=>o.value==a[key]))$(key).value=a[key]
  $('Mode').value=a.kind||'field'
  $('Factorization').value=Object.hasOwn(factorizationNames,a.rcwa_factorization)?a.rcwa_factorization:'direct'
+ $('ProjectorRefinement').value=[1,2,4].includes(a.rcwa_projector_refinement)?a.rcwa_projector_refinement:2
+ $('Factorization').onchange=()=>$('ProjectorRow').hidden=$('Factorization').value!=='analytic'
+ $('Factorization').onchange()
  $('RCWAGeometry').value=a.rcwa_geometry==='analytic'?'analytic':'voxel'
  $('Mode').onchange=()=>{
   const m=$('Mode').value
@@ -60,6 +66,7 @@ export function controls(c,index,run){
   }
   if(opt.kind==='rcwa'){
    opt.rcwa_factorization=$('Factorization').value
+   if(opt.rcwa_factorization==='analytic')opt.rcwa_projector_refinement=+$('ProjectorRefinement').value
    opt.rcwa_geometry=$('RCWAGeometry').value
    if(rcwaDevice.value!=='')opt.rcwa_gpu=+rcwaDevice.value
   }
@@ -88,7 +95,7 @@ export function display(c,a,apply){
  dialog(a.maps?'Карты поля · '+(a.wavelength??c.lo)+' нм':'Спектр RCWA',`${a.maps?`<div class="row labFlex"><select id="labMap">${modes.map(k=>`<option value="${k}">${esc(labels[k])}</option>`).join('')}</select><select id="labPlane"><option>XY</option><option>XZ</option><option>YZ</option></select><input id="labSlice" type="range" min="0"><b id="labCoord"></b><button id="labSave">CSV среза</button><button id="labPNG">PNG</button><button id="labVTK">VTK · объём</button></div>
  <canvas id="labCanvas" width="1000" height="460"></canvas><div id="labRead">Наведите курсор на карту для измерения</div>
  <p>Поглощение по объёму · ${fmt(a.volumeA)}${a.mean!=null?'　Средняя T · '+fmt(a.mean)+' К　Теплоотвод · '+fmt(a.sink)+' Вт':''}</p>`:
- `<p>Гармоник ${a.harmonics} · ${factorizationNames[a.factorization]??factorizationNames.direct} · ${geometryNames[a.geometry]??geometryNames.voxel} · ${esc(a.coefficient_device)}</p>`}
+ `<p>Гармоник ${a.harmonics} · ${factorizationNames[a.factorization]??factorizationNames.direct} · ${geometryNames[a.geometry]??geometryNames.voxel} · ${esc(a.coefficient_device)}${a.projector_refinement?' · Проектор ×'+fmt(a.projector_refinement):''}</p>`}
  ${a.balance?`<p class="hint">Поглощение по потокам ${fmt(a.balance.flux_a)} · невязка поток − объём ${fmt(a.balance.residual)} · карта ${esc(a.loss_device)}</p>`:''}
  ${a.yee?`<p class="hint">Сдвиг Йи X ${fmt(a.yee.x)}, Y ${fmt(a.yee.y??0)}, Z ${fmt(a.yee.z)} шага · субпиксельное усреднение ${a.yee.smoothing?'включено':'выключено'}</p>`:''}
  ${a.materials?.length?`<details><summary>Потери по материалам</summary>${table(['ID','Материал','Объекты','Вт','Доля падающей мощности'],a.materials.map(m=>[m.id,m.label,m.objects.join(', '),fmt(m.watts),fmt(m.A)]))}</details>`:''}
@@ -103,9 +110,9 @@ export function display(c,a,apply){
  const selected=spectra.length?spectra[+$('Spectrum').value]:a
  const orders=selected.complex_orders||selected.orders,columns=a.order_columns||headers
  const analysisColumns=a.yee?['yee_x_cells','yee_z_cells','yee_subpixel','yee_y_cells']:
-  a.factorization?['rcwa_factorization','rcwa_harmonics','rcwa_material_geometry']:[]
+  a.factorization?['rcwa_factorization','rcwa_harmonics','rcwa_material_geometry','rcwa_projector_refinement']:[]
  const analysisValues=a.yee?[a.yee.x,a.yee.z,+a.yee.smoothing,a.yee.y??0]:
-  a.factorization?[a.factorization,a.harmonics,a.geometry??'voxel']:[]
+  a.factorization?[a.factorization,a.harmonics,a.geometry??'voxel',a.projector_refinement??'']:[]
  $('OrderTable').innerHTML=table(columns,orders.slice(0,120).map(r=>r.map(fmt)))+
   (orders.length>120?`<p class="hint">Первые 120 из ${orders.length} порядков. CSV содержит все строки.</p>`:'')
  $('Orders').onclick=()=>selected.planes_nm?

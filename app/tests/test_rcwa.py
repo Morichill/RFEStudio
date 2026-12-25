@@ -129,6 +129,30 @@ class RCWATests(unittest.TestCase):
         self.assertAlmostEqual(row['A'],0.,places=11)
         self.assertTrue(any(abs(complex(*o[12:14]))>1.e-4 for o in orders))
 
+    def test_projector_refinement_preserves_constant_normal_and_reserves_buffers(self):
+        points=np.array([[.25,1.], [3.75,2.]])
+        normals=np.array([[.6,.8], [-.6,-.8]])
+        c=dict(model(),lab=dict(kind='rcwa',harmonics_x=2,harmonics_y=2,rcwa_gpu=0,
+                                 rcwa_factorization='analytic'))
+        project={'wavelengths':[600.]}
+        self.assertEqual(rcwa.projector_refinement(c),2)
+        np.testing.assert_array_equal(rcwa_normals.extend_projector(points,normals,4,3),
+                                      rcwa_normals.extend_projector(points,normals,4,3,2))
+        budgets=[]
+        for refinement in (1,2,4):
+            xx,xy=rcwa_normals.extend_projector(points,normals,4,3,refinement)
+            self.assertEqual(xx.shape,(4*refinement,3*refinement))
+            np.testing.assert_allclose(xx,.36,atol=2.e-15)
+            np.testing.assert_allclose(xy,.48,atol=2.e-15)
+            c['lab']['rcwa_projector_refinement']=refinement
+            budgets.append(estimate('volume',dict(project=project,options=c)))
+        self.assertLess(budgets[0]['vram'],budgets[1]['vram'])
+        self.assertLess(budgets[1]['vram'],budgets[2]['vram'])
+        self.assertLess(budgets[1]['ram'],budgets[2]['ram'])
+        c['lab']['rcwa_projector_refinement']=3
+        with self.assertRaisesRegex(ValueError,'сетк'):
+            rcwa.settings(c,project['wavelengths'])
+
     def test_lossy_slab_complex_fresnel_airy_s_and_p(self):
         epsilon=(1.61+.17j)**2
         layers=[(np.ones((4,4),int),12)]

@@ -74,8 +74,8 @@ def crossings(faces,axis,c,z,obj):
     return valid,root[valid],normal[valid]/length[valid,None]
 
 
-def boundary_projector(section,canonical,c,z):
-    """Return Pxx and Pxy on the 2× quadrature mesh. Pyy is 1−Pxx."""
+def boundary_projector(section,canonical,c,z,refinement=2):
+    """Return Pxx and Pxy on the refined quadrature mesh. Pyy is 1−Pxx."""
     nx,ny=section.shape
     samples=[]
     directions=[]
@@ -97,21 +97,22 @@ def boundary_projector(section,canonical,c,z):
             normals[indices[valid]]=normal
         samples.append(faces)
         directions.append(normals)
-    return extend_projector(np.concatenate(samples),np.concatenate(directions),nx,ny)
+    return extend_projector(np.concatenate(samples),np.concatenate(directions),nx,ny,refinement)
 
 
-def extend_projector(points,normals,nx,ny):
+def extend_projector(points,normals,nx,ny,refinement=2):
     tree=cKDTree(points%(nx,ny),boxsize=(nx,ny))
     tensor=np.column_stack((normals[:,0]**2,normals[:,0]*normals[:,1]))
-    result=np.empty((2,2*nx*2*ny))
+    qx,qy=refinement*nx,refinement*ny
+    result=np.empty((2,qx*qy))
     # Limit temporary KNN storage even for a million CAD voxels.
     for start in range(0,result.shape[1],16384):
         end=min(start+16384,result.shape[1])
         cell=np.arange(start,end)
-        queries=(np.column_stack(np.divmod(cell,2*ny))+.5)/2
+        queries=(np.column_stack(np.divmod(cell,qy))+.5)/refinement
         distance,index=tree.query(queries,k=min(4,len(tree.data)))
         distance,index=distance.reshape(len(cell),-1),index.reshape(len(cell),-1)
         weight=1/np.maximum(distance,1.e-8)**2
         weight/=weight.sum(axis=1,keepdims=True)
         result[:,start:end]=np.einsum('ij,ijk->ki',weight,tensor[index])
-    return result.reshape(2,2*nx,2*ny)
+    return result.reshape(2,qx,qy)
