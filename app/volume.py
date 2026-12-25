@@ -92,6 +92,15 @@ def estimate(p,opts):
         if n>size:upper,size=s,n
     return upper
 
+def rotation(o):
+    import numpy as np
+    u,v,w=map(math.radians,(o['rx'],o['ry'],o['rz']))
+    C,S=math.cos,math.sin
+    return (np.array([[C(w),-S(w),0],[S(w),C(w),0],[0,0,1]])
+            @ np.array([[C(v),0,S(v)],[0,1,0],[-S(v),0,C(v)]])
+            @ np.array([[1,0,0],[0,C(u),-S(u)],[0,S(u),C(u)]]))
+
+
 def solid(c):
     import numpy as np
     dims=bounds(c);d=c['dx']
@@ -105,9 +114,7 @@ def solid(c):
             raise ValueError(f'Проверьте форму и размеры объекта {i+1}.')
         if kind=='ring' and not 0<2*o['wall']<min(a,b):raise ValueError('Толщина стенки должна быть меньше обоих радиусов.')
         if min(a,b,h)<3*d or kind=='ring' and o['wall']<2*d:notes.append(f'Объект {i+1} содержит детали менее трёх шагов сетки.')
-        u,v,w=map(math.radians,(o['rx'],o['ry'],o['rz']))
-        C,S=math.cos,math.sin
-        R=np.array([[C(w),-S(w),0],[S(w),C(w),0],[0,0,1]])@np.array([[C(v),0,S(v)],[0,1,0],[-S(v),0,C(v)]])@np.array([[1,0,0],[0,C(u),-S(u)],[0,S(u),C(u)]])
+        R=rotation(o)
         mid=np.array([o['x']+c['px']/2,o['y']+c['py']/2,o['z']])
         r=np.abs(R)@np.array([a,b,h])/2
         if np.any(mid-r < -1e-7) or np.any(mid+r>np.array(dims)*d+1e-7):

@@ -278,12 +278,15 @@ def estimate(kind,d,nbytes=0):
         modes=(2*mx+1)*(2*my+1)
         ram+=nx*ny*nz*32+256*(2*modes)**2+len(ws)*len(frames)*modes*640
         disk+=len(ws)*len(frames)*modes*768
-        if rcwa.factorization(c)=='normal':
+        method=rcwa.factorization(c)
+        if method!='direct':
             # Periodic face search, 2× quadrature and one spectrum per layer.
+            ram+=512*nx*ny+16*min(nz,rcwa.MAX_LAYERS)*(4*mx+1)*(4*my+1)
+        if method=='analytic':
             ram+=512*nx*ny+16*min(nz,rcwa.MAX_LAYERS)*(4*mx+1)*(4*my+1)
         if device is not None:
             from particle_gpu import RESERVE
-            gpu=RESERVE+sum(rcwa.gpu_sizes(nx,ny,mx,my))
+            gpu=RESERVE+sum(rcwa.gpu_sizes(nx,ny,mx,my,method))
             ram+=gpu
         label='RCWA · CPU'+(' + OpenCL FP64' if gpu else '')
     elif kind in studies.LABELS:

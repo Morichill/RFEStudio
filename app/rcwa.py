@@ -16,7 +16,7 @@ MAX_WORK = 2_000_000_000
 
 def factorization(c):
     method=c.get('lab',{}).get('rcwa_factorization','direct')
-    if method not in ('direct','normal'):
+    if method not in ('direct','normal','analytic'):
         raise ValueError('Выберите прямую факторизацию RCWA или факторизацию по нормалям.')
     return method
 
@@ -65,8 +65,8 @@ def settings(c,ws):
     return mx,my,device,frames
 
 
-def gpu_sizes(nx,ny,mx,my):
-    return 48*nx*ny,32*(4*mx+1)*(4*my+1)
+def gpu_sizes(nx,ny,mx,my,method='direct'):
+    return (64 if method=='analytic' else 48)*nx*ny,32*(4*mx+1)*(4*my+1)
 
 
 def layers_of(tags):
@@ -127,26 +127,30 @@ def normal_projector(section):
     return (dy2/(dx2+dy2)).reshape(2*nx,2*ny)
 
 
-def projector_coefficients(section,mx,my,gpu):
-    weights=normal_projector(section)
+def projector_coefficients(weights,mx,my,gpu):
+    if weights.ndim==2:
+        weights=weights[None]
+    fields,nx,ny=weights.shape
     m,n=harmonics(2*mx,2*my)
     if gpu is None:
-        return fourier(weights,m,n)
-    values=gpu.run('rcwa_projector',len(m),[*weights.shape,mx,my],[weights],2*len(m)).reshape(-1,2)
-    return values[:,0]+1j*values[:,1]
+        return np.stack([fourier(w,m,n) for w in weights])
+    values=gpu.run('rcwa_projector',len(m),[nx,ny,mx,my,fields],[weights],2*fields*len(m))
+    values=values.reshape(len(m),fields,2)
+    return (values[:,:,0]+1j*values[:,:,1]).T
 
 
-def transverse_permittivity(eps,eps_inverse,uniform_x,uniform_y,projector=None):
+def transverse_permittivity(eps,eps_inverse,uniform_x,uniform_y,projector=None,cross=None):
     if not (uniform_x or uniform_y) and projector is None:
-        return eps,eps
+        return eps,eps,0.
     normal=linalg.solve(eps_inverse,np.eye(len(eps)))
     if uniform_y:
-        return normal,eps
+        return normal,eps,0.
     if uniform_x:
-        return eps,normal
+        return eps,normal,0.
     delta=eps-normal
     correction=(delta@projector+projector@delta)/2
-    return eps-correction,normal+correction
+    coupling=-(delta@cross+cross@delta)/2 if cross is not None else 0.
+    return eps-correction,normal+correction,coupling
 
 
 def forward_root(values):
@@ -166,14 +170,14 @@ def homogeneous(kx,ky,epsilon,azimuth):
     return w,v,np.tile(q,2),phi
 
 
-def modal_layer(kx,ky,eps,eps_x,eps_y):
+def modal_layer(kx,ky,eps,eps_x,eps_y,eps_xy):
     count=len(kx)
     eye=np.eye(count)
     x,y=np.diag(kx),np.diag(ky)
     ez=linalg.solve(eps,np.column_stack((x,y)))
     ex,ey=ez[:,:count],ez[:,count:]
     p=np.block([[x@ey,eye-x@ex],[y@ey-eye,-y@ex]])
-    q=np.block([[-x@y,x@x-eps_y],[eps_x-y@y,y@x]])
+    q=np.block([[-x@y-eps_xy,x@x-eps_y],[eps_x-y@y,y@x+eps_xy]])
     eigen,w=linalg.eig(p@q)
     kz=forward_root(eigen)
     if np.min(abs(kz))<1.e-9:
@@ -217,30 +221,41 @@ def point(c,wavelength,layers,epsilon,mx,my,gpu=None,*,projectors=None):
     network=(zero,eye,eye,zero)
     previous=exterior
     scale=2*np.pi/wavelength
-    use_normals=factorization(c)=='normal'
+    method=factorization(c)
+    analytic=(method=='analytic' and not any(o['enabled'] and o['op']!='add' for o in c['objects']))
+    if analytic:
+        from rcwa_normals import boundary_projector
     if projectors is None:
         projectors={}
     _,first,group=np.unique(epsilon,return_index=True,return_inverse=True)
     material=first[group]
-    for layer_index,(section,steps) in enumerate(layers):
-        section=material[section]
+    bottom=0
+    for layer_index,(labels,steps) in enumerate(layers):
+        middle=(bottom+steps/2)*c['dx']
+        bottom+=steps
+        section=material[labels]
         if np.all(section==section.flat[0]):
             modes=homogeneous(kx,ky,epsilon[section.flat[0]],azimuth)
         else:
             eps,inv=convolution(section,epsilon,m,n,mx,my,c,gpu)
             uniform_x=np.all(section==section[:1,:])
             uniform_y=np.all(section==section[:,:1])
-            projector=None
-            if use_normals and not (uniform_x or uniform_y):
+            projector=cross=None
+            if method!='direct' and not (uniform_x or uniform_y):
                 key=tuple(material)
                 cached=projectors.get(layer_index)
                 if cached is None or cached[0]!=key:
-                    cached=key,projector_coefficients(section,mx,my,gpu)
+                    weights=(boundary_projector(labels,material,c,middle) if analytic
+                             else normal_projector(section))
+                    cached=key,projector_coefficients(weights,mx,my,gpu)
                     projectors[layer_index]=cached
                 dm,dn=m[:,None]-m,n[:,None]-n
-                projector=cached[1][(dm+2*mx)*(4*my+1)+dn+2*my]
-            eps_x,eps_y=transverse_permittivity(eps,inv,uniform_x,uniform_y,projector)
-            modes=modal_layer(kx,ky,eps,eps_x,eps_y)
+                index=(dm+2*mx)*(4*my+1)+dn+2*my
+                projector=cached[1][0,index]
+                if analytic:
+                    cross=cached[1][1,index]
+            eps_x,eps_y,eps_xy=transverse_permittivity(eps,inv,uniform_x,uniform_y,projector,cross)
+            modes=modal_layer(kx,ky,eps,eps_x,eps_y,eps_xy)
         network=cascade(network,interface(previous,modes))
         network=cascade(network,propagation(modes[2],scale*steps*c['dx']))
         previous=modes
@@ -278,10 +293,15 @@ def solve(project,c,report):
     patterned=[section for section,_ in layers if np.any(section!=section.flat[0])]
     targets=(4*mx+1)*(4*my+1)
     method=factorization(c)
+    if method=='analytic':
+        if any(o['enabled'] and o['op']!='add' for o in c['objects']):
+            notes.append('Для сцены с операциями вычитания или пересечения RCWA использует воксельные нормали.')
+        elif any(o['enabled'] and o['shape'] not in volume.SHAPES for o in c['objects']):
+            notes.append('У импортированных сеток и полигонов RCWA использует нормали граней вокселей.')
     gpu_work=points*len(patterned)*tags.shape[0]*tags.shape[1]*targets
-    if method=='normal':
+    if method!='direct':
         # The projector can be rebuilt if materials coincide only at some wavelengths.
-        gpu_work+=4*points*len(patterned)*tags.shape[0]*tags.shape[1]*targets
+        gpu_work+=(8 if method=='analytic' else 4)*gpu_work
     if (points*len(layers)*modes**3>MAX_WORK or (device is not None and gpu_work>MAX_WORK)):
         raise ValueError('Сократите спектр, число гармоник или сложность геометрии RCWA.')
     if any(abs(complex(n,k))<1.e-5 for table in media.values() for n,k in table):
@@ -292,7 +312,7 @@ def solve(project,c,report):
         context=nullcontext()
     else:
         from particle_gpu import GPU
-        context=closing(GPU(device,1,rcwa_sizes=gpu_sizes(*tags.shape[:2],mx,my)))
+        context=closing(GPU(device,1,rcwa_sizes=gpu_sizes(*tags.shape[:2],mx,my,method)))
     with context as gpu:
         for case,(frame,values) in enumerate(frames,1):
             for index,w in enumerate(ws):

@@ -1,0 +1,116 @@
+"""Compare raster and analytic boundary normals against 3D Meep."""
+import argparse
+import csv
+import json
+import math
+from pathlib import Path
+import runpy
+
+
+ROOT=Path(__file__).resolve().parents[1]
+STEPS=(3000,2400)
+FINE_STEP=2000
+
+
+def native_outline(c,wavelength,scheduler,common):
+    """Meep rotated block and converging polygonal approximation of the ellipse."""
+    import meep as mp
+
+    if any(not o['enabled'] or o['op']!='add' or o['rx'] or o['ry'] or
+           o['shape'] not in ('box','cylinder') for o in c['objects']):
+        raise ValueError('The outline fixture requires additive vertical boxes and elliptical cylinders.')
+    solver=common['solver']
+    c=dict(c,lab=dict(kind='floquet',I=1000,yee_smoothing=True))
+    w=wavelength/1000
+    with common['reserved'](scheduler,c,wavelength,probe_only=True):
+        notes=[]
+        spec=common['volume'].prepare(c,[wavelength],notes,{})
+        spec.update(capture=True,capture_volume=False)
+        mp.verbosity(0)
+
+        def geometry(front):
+            result=[]
+            for j,o in enumerate(c['objects']):
+                angle=math.radians(o['rz'])
+                u,v=math.cos(angle),math.sin(angle)
+                a,b,h=(o[key]/1000 for key in ('a','b','h'))
+                x,y,z=o['x']/1000,o['y']/1000,front+o['z']/1000
+                medium=solver._medium(mp,*spec['media'][j][0],1/w)
+                if o['shape']=='box':
+                    result.append(mp.Block(center=mp.Vector3(x,y,z),size=mp.Vector3(a,b,h),
+                                           e1=mp.Vector3(u,v),e2=mp.Vector3(-v,u),
+                                           material=medium))
+                else:
+                    vertices=[]
+                    for i in range(96):
+                        t=2*math.pi*i/96
+                        ex,ey=a*math.cos(t)/2,b*math.sin(t)/2
+                        vertices.append(mp.Vector3(x+u*ex-v*ey,y+v*ex+u*ey,z-h/2))
+                    result.append(mp.Prism(vertices,height=h,material=medium))
+            return result
+
+        row,warnings=solver._point(mp,spec,0,lambda *_:None,patch=geometry)
+        return dict(row=row,orders=spec['orders'],planes_nm=spec['planes_nm'],warnings=notes+warnings)
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--out',required=True,type=Path)
+    parser.add_argument('--gpu',type=int)
+    parser.add_argument('--meep-only',action='store_true',help='populate the cached Meep references')
+    parser.add_argument('--fine',action='store_true',help='also check RCWA and the native Meep outline at 2 µm')
+    args=parser.parse_args()
+    args.out.mkdir(parents=True,exist_ok=True)
+    common=runpy.run_path(str(ROOT/'tools'/'check-yee-xy.py'))
+    scheduler=common['Scheduler'](args.out)
+    config=json.loads((ROOT/'examples'/'RFE_Floquet_Analytic_Normals.optics.json')
+                      .read_text('utf-8'))['settings']['volume']['config']
+    w=config['lo']
+    path=args.out/'meep.json'
+    saved=json.loads(path.read_text('utf-8')) if path.exists() else {'fixture':config}
+    if saved.get('fixture')!=config:
+        parser.error('The cached Meep data use a different geometry.')
+    steps=(*STEPS,FINE_STEP) if args.fine else STEPS
+    for step in steps:
+        for pol in ('s','p'):
+            c=dict(config,dx=step,pol=pol)
+            for kind in (('voxel','outline') if step in STEPS else ('outline',)):
+                key=f'{step}/{pol}/{kind}'
+                if key not in saved:
+                    saved[key]=(common['meep'](c,w,(0.,0.,0.),True,scheduler) if kind=='voxel'
+                                else native_outline(c,w,scheduler,common))
+                    common['solver']._save(path,saved)
+                print(key,f'A={saved[key]["row"]["A"]:.8f}',flush=True)
+    if args.meep_only:
+        return
+    results=dict(meep=saved,rcwa={},gpu={})
+    rows=[]
+    for step in steps:
+        for pol in ('s','p'):
+            c=dict(config,dx=step,pol=pol)
+            for method in ('direct','normal','analytic'):
+                for order in (3,5):
+                    count=(2*order+1)**2
+                    result=common['rcwa'](c,w,order,scheduler,method=method)
+                    key=f'{step}/{pol}/{method}/{count}'
+                    results['rcwa'][key]=result
+                    references={'fine_outline':saved[f'{min(steps)}/{pol}/outline']}
+                    if step in STEPS:
+                        references['same_voxels']=saved[f'{step}/{pol}/voxel']
+                    for ref,model in references.items():
+                        rows.append(dict(step_nm=step,pol=pol,method=method,harmonics=count,reference=ref,
+                                         **common['scores'](result,model,pol)))
+                    if args.gpu is not None and method=='analytic' and order==5 and step==min(steps):
+                        device=common['rcwa'](c,w,order,scheduler,args.gpu,method=method)
+                        score=common['scores'](device,result,pol)
+                        assert score['complex_error']<1.e-10 and abs(score['delta_A'])<1.e-10
+                        results['gpu'][pol]=dict(device=device['device'],**score)
+    common['solver']._save(args.out/'report.json',results)
+    with (args.out/'metrics.csv').open('w',encoding='utf-8-sig',newline='') as stream:
+        writer=csv.DictWriter(stream,fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+if __name__=='__main__':
+    main()

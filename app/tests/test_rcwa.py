@@ -5,10 +5,45 @@ import unittest
 import numpy as np
 
 import rcwa
+import rcwa_normals
+import volume
 from tests.test_volume import model
 
 
 class RCWATests(unittest.TestCase):
+    def test_analytic_crossing_matches_a_tilted_plane_and_an_elliptical_cylinder(self):
+        c=dict(px=84.,py=84.,dx=3.)
+        faces=np.array([[14.,14.5]])
+        z=9.
+        center=np.array([0.,1.5,z])
+        for shape,local,gradient in (
+            ('box',np.array([1.,0.,0.]),np.array([1.,0.,0.])),
+            ('cylinder',np.array([.95,math.sqrt(1-.95**2),0.]),
+                         np.array([.95,math.sqrt(1-.95**2),0.]))):
+            obj=dict(shape=shape,a=24.,b=16.,h=12.,rx=13.,ry=9.,rz=31.)
+            rotation=volume.rotation(obj)
+            half=np.array([12.,8.,6.])
+            obj['x'],obj['y'],obj['z']=center-rotation@(local*half)
+            normal=(rotation@(gradient/half))[:2]
+            valid,root,actual=rcwa_normals.crossings(faces,0,c,z,obj)
+            np.testing.assert_array_equal(valid,[True])
+            np.testing.assert_allclose(root,0.,atol=1.e-7)
+            np.testing.assert_allclose(actual[0],normal/np.linalg.norm(normal),atol=1.e-7)
+
+    def test_analytical_projector_couples_components_and_conserves_power(self):
+        c=dict(model(),px=800,py=720,depth=80,dx=10,theta=14,phi=31)
+        obj=dict(shape='box',enabled=True,op='add',x=0,y=0,z=40,
+                 a=340,b=210,h=80,rx=0,ry=0,rz=31,n=1.6,k=0,wall=1)
+        c['objects']=[obj]
+        section=volume.solid(c)[0][:,:,0]
+        xx,xy=rcwa_normals.boundary_projector(section,np.arange(2),c,40.)
+        self.assertGreater(np.max(abs(xy)),.4)
+        self.assertTrue(np.all(xy**2<=xx*(1-xx)+1.e-12))
+        c['lab']=dict(rcwa_factorization='analytic')
+        row,orders=rcwa.point(c,600.,[(section,8)],np.array([1.,2.56]),2,2)
+        self.assertAlmostEqual(row['A'],0.,places=11)
+        self.assertTrue(any(abs(complex(*o[12:14]))>1.e-4 for o in orders))
+
     def test_lossy_slab_complex_fresnel_airy_s_and_p(self):
         epsilon=(1.61+.17j)**2
         layers=[(np.ones((4,4),int),12)]
@@ -72,9 +107,10 @@ class RCWATests(unittest.TestCase):
         inverse=np.linalg.inv(reciprocal)
         for normal_x in (False,True):
             projection=np.eye(2) if normal_x else np.zeros((2,2))
-            ex,ey=rcwa.transverse_permittivity(epsilon,reciprocal,False,False,projection)
+            ex,ey,exy=rcwa.transverse_permittivity(epsilon,reciprocal,False,False,projection)
             np.testing.assert_allclose(ex,inverse if normal_x else epsilon)
             np.testing.assert_allclose(ey,epsilon if normal_x else inverse)
+            self.assertEqual(exy,0.)
 
     def test_fourier_rectangle_exact_origin_and_integral(self):
         pixels=np.ones((20,16),complex)

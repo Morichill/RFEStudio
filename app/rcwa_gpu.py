@@ -24,22 +24,28 @@ __kernel void rcwa_coefficients(__global const double *rect, __global double4 *o
 }
 
 __kernel void rcwa_projector(__global const double *weights, __global double2 *output,
-                             double width, double height, double mx, double my){
+                             double width, double height, double mx, double my, double fields){
     size_t i=get_global_id(0);
     int nx=(int)width, ny=(int)height, stride=4*(int)my+1;
     int m=(int)i/stride-2*(int)mx, n=(int)i%stride-2*(int)my;
     double ax=-2.*M_PI*m/width, ay=-2.*M_PI*n/height;
     double cy, sy=sincos(ay,&cy);
-    double2 total=(double2)(0.,0.);
+    double2 total=(double2)(0.,0.), cross=(double2)(0.,0.);
+    size_t cells=(size_t)nx*ny;
     for (int x=0; x<nx; ++x){
         double c, s=sincos(ax*(x+.5-width/2.)+ay*(.5-height/2.),&c);
         for (int y=0; y<ny; ++y){
-            total+=weights[(size_t)x*ny+y]*(double2)(c,s);
+            size_t cell=(size_t)x*ny+y;
+            double2 phase=(double2)(c,s);
+            total+=weights[cell]*phase;
+            if (fields==2.) cross+=weights[cell+cells]*phase;
             double next=c*cy-s*sy;
             s=s*cy+c*sy;
             c=next;
         }
     }
-    output[i]=total*(rcwa_sinc(m/width)*rcwa_sinc(n/height)/(width*height));
+    double scale=rcwa_sinc(m/width)*rcwa_sinc(n/height)/(width*height);
+    output[i*(int)fields]=total*scale;
+    if (fields==2.) output[2*i+1]=cross*scale;
 }
 """

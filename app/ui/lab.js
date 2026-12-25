@@ -1,11 +1,13 @@
 import {api,chart,dialog,esc,legend,table,csv,toast,download} from './common.js'
 const $=id=>document.getElementById('lab'+id),fmt=x=>Number(x.toPrecision(5)).toString()
+const factorizationNames={direct:'Прямая для решёток X–Y',normal:'По воксельным нормалям X–Y',
+ analytic:'По аналитическим нормалям CAD'}
 export function controls(c,index,run){
  const a=c.study35||{},o=c.objects[index],field=(key,title,value)=>`<label>${title}<input type="number" step="any" id="lab${key}" value="${esc(a[key]??value)}"></label>`
  dialog('Анализ 3D · '+c.lo+' нм',`<p id="labRunHint">Используется первая длина волны. Оси серии временно отключены.</p>
  <select id="labMode"><option value="field">Ближнее поле и дифракция · CPU / GPU</option><option value="floquet">Порядки Флоке и угловой спектр</option><option value="rcwa">RCWA · периодические слои</option><option value="heat">Поле и нагрев · CPU</option><option value="charge">Поле, нагрев и p–n-переход · CPU</option><option value="inverse">Обратное проектирование · CPU</option></select>
  <section id="labRCWA" hidden><div class="labGrid">${field('harmonics_x','Макс. порядок по X',7)}${field('harmonics_y','Макс. порядок по Y',1)}</div>
- <label>Факторизация Фурье<select id="labFactorization"><option value="direct">Прямая для решёток X–Y</option><option value="normal">По нормалям границ X–Y</option></select></label>
+ <label>Факторизация Фурье<select id="labFactorization">${Object.entries(factorizationNames).map(([id,name])=>`<option value="${id}">${name}</option>`).join('')}</select></label>
  <label>Коэффициенты Фурье<select id="labRCWADevice"><option value="">CPU</option></select></label>
  <p class="hint">Моды и матрицы рассеяния рассчитываются на CPU. Коэффициенты материалов и проектора границ можно собрать на OpenCL FP64.</p></section>
  <section id="labPhysical"><div class="labGrid">${field('I','Облучённость по лучу, Вт/м²',1000)}</div>
@@ -24,7 +26,7 @@ export function controls(c,index,run){
  <button class="primary" id="labGo">Запустить анализ</button>`,675)
  for(const key of ['factor','key','metric'])if(a[key]!=null&&[...$(key).options].some(o=>o.value==a[key]))$(key).value=a[key]
  $('Mode').value=a.kind||'field'
- $('Factorization').value=a.rcwa_factorization==='normal'?'normal':'direct'
+ $('Factorization').value=Object.hasOwn(factorizationNames,a.rcwa_factorization)?a.rcwa_factorization:'direct'
  $('Mode').onchange=()=>{
   const m=$('Mode').value
   $('Inv').hidden=m!=='inverse'
@@ -82,7 +84,7 @@ export function display(c,a,apply){
  dialog(a.maps?'Карты поля · '+(a.wavelength??c.lo)+' нм':'Спектр RCWA',`${a.maps?`<div class="row labFlex"><select id="labMap">${modes.map(k=>`<option value="${k}">${esc(labels[k])}</option>`).join('')}</select><select id="labPlane"><option>XY</option><option>XZ</option><option>YZ</option></select><input id="labSlice" type="range" min="0"><b id="labCoord"></b><button id="labSave">CSV среза</button><button id="labPNG">PNG</button><button id="labVTK">VTK · объём</button></div>
  <canvas id="labCanvas" width="1000" height="460"></canvas><div id="labRead">Наведите курсор на карту для измерения</div>
  <p>Поглощение по объёму · ${fmt(a.volumeA)}${a.mean!=null?'　Средняя T · '+fmt(a.mean)+' К　Теплоотвод · '+fmt(a.sink)+' Вт':''}</p>`:
- `<p>Гармоник ${a.harmonics} · факторизация ${a.factorization==='normal'?'по нормалям':'прямая'} · коэффициенты ${esc(a.coefficient_device)}</p>`}
+ `<p>Гармоник ${a.harmonics} · ${factorizationNames[a.factorization]??factorizationNames.direct} · коэффициенты ${esc(a.coefficient_device)}</p>`}
  ${a.balance?`<p class="hint">Поглощение по потокам ${fmt(a.balance.flux_a)} · невязка поток − объём ${fmt(a.balance.residual)} · карта ${esc(a.loss_device)}</p>`:''}
  ${a.yee?`<p class="hint">Сдвиг Йи X ${fmt(a.yee.x)}, Y ${fmt(a.yee.y??0)}, Z ${fmt(a.yee.z)} шага · субпиксельное усреднение ${a.yee.smoothing?'включено':'выключено'}</p>`:''}
  ${a.materials?.length?`<details><summary>Потери по материалам</summary>${table(['ID','Материал','Объекты','Вт','Доля падающей мощности'],a.materials.map(m=>[m.id,m.label,m.objects.join(', '),fmt(m.watts),fmt(m.A)]))}</details>`:''}
