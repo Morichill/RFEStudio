@@ -3,9 +3,13 @@ import math
 import numpy as np
 import volume
 import floquet
+from solver import yee_boundary
 
 def check(c,ws):
     a=c['lab']
+    offsets,smooth=yee_boundary(a)
+    if a['kind']!='floquet' and (any(offsets) or smooth):
+        raise ValueError('Настройки границ Йи доступны в расчёте порядков Флоке.')
     if a.get('loss_gpu') is not None and (type(a['loss_gpu'])!=int or not 0<=a['loss_gpu']<=1024):
         raise ValueError('Выберите адаптер OpenCL для карты потерь.')
     if a['kind']=='floquet':
@@ -60,16 +64,21 @@ class Probes:
         self.mp=mp;self.s=s;self.c=s['illum'];self.f=f;self.z=z
         self.ports=[r,t];self.xyz=[(np.arange(n)+.5)*self.c['dx']/1000 for n in volume.bounds(self.c)]
         self.xyz[0]-=s['px']/2000;self.xyz[1]-=s['py']/2000;self.xyz[2]+=z
+        self.monitor_xy=self.xyz[:2]
+        (ox,oz),_=yee_boundary(self.c.get('lab',{}))
+        self.shift_x,self.shift_z=ox*self.c['dx']/1000,oz*self.c['dx']/1000
+        self.xyz[0]=self.xyz[0]+self.shift_x
+        self.xyz[2]+=self.shift_z
         self.index,self.capture_volume = index,capture_volume
     def add(self,sim,sample):
         mp=self.mp;self.components=[mp.Ex,mp.Ey,mp.Ez];d=self.c['depth']/1000
         self.probes=[sim.add_dft_fields(self.components,self.f,0,1,center=mp.Vector3(z=h),size=mp.Vector3(self.s['px']/1000,self.s['py']/1000,length),decimation_factor=1)
-            for h,length in [(self.ports[0],0),(self.ports[1],0)]+([(self.z+d/2,d)] if sample and self.capture_volume else [])]
+            for h,length in [(self.ports[0],0),(self.ports[1],0)]+([(self.z+self.shift_z+d/2,d)] if sample and self.capture_volume else [])]
     def read(self,sim,sample):
         arrays=[]
         for i,p in enumerate(self.probes):
             meta=sim.get_array_metadata(dft_cell=p)
-            ids=[np.searchsorted((np.asarray(grid)[1:]+np.asarray(grid)[:-1])/2,v) for grid,v in zip(meta,self.xyz[:3 if i==2 else 2])]
+            ids=[np.searchsorted((np.asarray(grid)[1:]+np.asarray(grid)[:-1])/2,v) for grid,v in zip(meta,self.monitor_xy)]
             E=np.stack([sim.get_dft_array(p,k,0) for k in self.components])
             if i==2:
                 # The Yee readout can straddle the CAD centres by half a step.
@@ -85,7 +94,7 @@ class Probes:
         if not sample:self.blank=arrays;return
         c=self.c;w=self.s['wavelengths'][self.index];d=volume.direction(c,w)
         orders,reference = floquet.amplitudes(*self.xy,c['px']/1000,c['py']/1000,self.f,d,c['pol'],
-                                              self.blank,arrays[:2])
+                                              self.blank,arrays[:2],offset=(self.shift_x,self.shift_z))
         self.s['orders']=orders
         self.s['planes_nm']=[1000*(p-self.z) for p in self.ports]
         if self.capture_volume:

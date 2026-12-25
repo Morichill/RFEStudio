@@ -168,9 +168,11 @@ def preview(c):
 
 def geometry(mp,s,i,z):
     result=[];cache={}
+    (ox,oz),_=solver.yee_boundary(s['illum'].get('lab',{}))
+    dx,dz=ox*s['dx'],oz*s['dx']
     for j,x,y,t,a,b,h in s['bricks']:
         if j not in cache:cache[j]=solver._medium(mp,*s['media'][j][i],1000/s['wavelengths'][i])
-        result.append(mp.Block(material=cache[j],center=mp.Vector3(x/1000,y/1000,z+t/1000),
+        result.append(mp.Block(material=cache[j],center=mp.Vector3((x+dx)/1000,y/1000,z+(t+dz)/1000),
             size=mp.Vector3(a/1000,b/1000,h/1000)))
     return result
 
@@ -226,8 +228,11 @@ def solve(spec,opts,report):
     total=math.prod(a['count'] for a in opts.get('axes',[]))*len(ws)
     study=opts.get('lab',{});angular=study.get('kind')=='floquet'
     rows=[];notes=[];cache={};spectra=[];analysis=None
+    shifts,smooth=solver.yee_boundary(study)
     for case,(c,values) in enumerate(frames(opts),1):
         s=prepare(c,ws,notes,cache,case)
+        if smooth and any(k>0 for media in s['media'].values() for _,k in media):
+            notes.append('Субпиксельное усреднение Meep не усредняет диссипацию материала. Сравните потоки и объёмный интеграл.')
         if opts.get('lab'):s['capture']=True
         for i,w in enumerate(ws):
             s['capture_volume']=not angular or not rows
@@ -249,6 +254,7 @@ def solve(spec,opts,report):
     result=dict(rows=rows,warnings=list(dict.fromkeys(notes)))
     if angular:
         analysis['spectra']=spectra
+        analysis['yee']=dict(x=shifts[0],z=shifts[1],smoothing=smooth)
         result['analysis']=analysis
     elif study:
         result['analysis']=lab.finish(s,rows[0],result['warnings'])

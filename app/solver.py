@@ -223,6 +223,15 @@ def _courant(spec, i):
     return c
 
 
+def yee_boundary(options):
+    """Offsets in fractions of a cell; preserve the historical CAD default."""
+    shifts=tuple(options.get(key,0.) for key in ('yee_x','yee_z'))
+    smooth=options.get('yee_smoothing',False)
+    if any(type(v) not in (int,float) or not -.5<=v<=.5 for v in shifts) or type(smooth)!=bool:
+        raise ValueError('Сдвиг границы Йи должен лежать от −0,5 до 0,5 ячейки, усреднение задаётся переключателем.')
+    return shifts,smooth
+
+
 def _point(mp, spec, i, update, patch=None):
     periodic = _periodic(spec)
     wavelength = spec["wavelengths"][i]
@@ -249,7 +258,8 @@ def _point(mp, spec, i, update, patch=None):
     if "bricks" in spec:
         import volume,cmath
         illum=volume.direction(spec["illum"],wavelength)
-        options=dict(dimensions=3,k_point=mp.Vector3(illum['kx'],illum['ky']),force_complex_fields=True,eps_averaging=False)
+        _,smooth=yee_boundary(spec['illum'].get('lab',{}))
+        options=dict(dimensions=3,k_point=mp.Vector3(illum['kx'],illum['ky']),force_complex_fields=True,eps_averaging=smooth)
     elif periodic:
         options = dict(dimensions=3, k_point=mp.Vector3())
         # A lateral shift or a tilted island can break either mirror plane.
