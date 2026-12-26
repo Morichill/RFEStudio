@@ -1,9 +1,11 @@
 """Separate Yee spacing, PML thickness and normal-projector sampling."""
 import argparse
+from contextlib import contextmanager, nullcontext
 import csv
 import json
 from pathlib import Path
 import runpy
+import sys
 
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -14,6 +16,31 @@ STANDARD_PML=72000
 THICK_PML=144000
 COMPACT_PAD=12000
 COMPACT_PMLS=(36000,72000)
+
+
+@contextmanager
+def bounded_case_lock(path,mp):
+    # Windows releases this byte-range lock if the owning rank is interrupted.
+    import msvcrt
+
+    stream=None
+    error=None
+    if mp.am_master():
+        try:
+            stream=path.with_suffix('.lock').open('a+b')
+            stream.seek(0)
+            msvcrt.locking(stream.fileno(),msvcrt.LK_NBLCK,1)
+        except OSError as failure:
+            error=failure
+    try:
+        if not mp.broadcast(0,error is None):
+            if error is not None:
+                raise OSError(f'Could not lock the bounded Meep case in {path.parent}: {error}') from error
+            raise SystemExit(1)
+        yield
+    finally:
+        if stream is not None:
+            stream.close()
 
 
 def main():
@@ -38,8 +65,8 @@ def main():
     parser.add_argument('--memory-budget-mib',type=int,help='hard Windows commit budget shared by the Meep ranks')
     args=parser.parse_args()
     if args.memory_budget_mib is not None and (args.memory_budget_mib<=0 or args.stage!='grid'
-            or args.only_step_nm is None or args.polarization is None):
-        parser.error('A memory budget requires a positive size and a single grid and polarization.')
+            or args.only_step_nm is None or args.polarization is None or sys.platform!='win32'):
+        parser.error('A hard memory budget requires Windows, a positive size and a single grid and polarization.')
     memory_budget=args.memory_budget_mib*2**20 if args.memory_budget_mib else None
     master=True
     if args.stage in ('grid','pml','all'):
@@ -106,10 +133,15 @@ def main():
                         last=current
 
                 c=dict(config,dx=step,pml=thickness,pad=padding,pol=pol)
-                state[pol]=native(c,w,scheduler,common,progress,memory_budget=memory_budget)
-                if master:
-                    save(path,state)
-                mp.all_wait()
+                lock=bounded_case_lock(path,mp) if memory_budget is not None else nullcontext()
+                with lock:
+                    if memory_budget is not None:
+                        state.update(cached(path))
+                    if pol not in state:
+                        state[pol]=native(c,w,scheduler,common,progress,memory_budget=memory_budget)
+                        if master:
+                            save(path,state)
+                        mp.all_wait()
             if pol in state:
                 meep[f'{step}/{thickness}/{padding}/{pol}']=state[pol]
 
