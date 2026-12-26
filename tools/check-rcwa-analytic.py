@@ -72,7 +72,26 @@ def windows_memory_job(limit):
     return lambda: kernel.CloseHandle(job)
 
 
-def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memory_budget=None,fold_reference=False):
+def native_slab_chunks(mp,c):
+    """Keep lossy material and its subpixel interface inside a thin band."""
+    ranks=mp.count_processors()
+    if ranks==2:
+        xy=[(mp.X,0.),0,1]
+    elif ranks==4:
+        xy=[(mp.Y,0.),[(mp.X,0.),0,1],[(mp.X,0.),2,3]]
+    else:
+        raise ValueError('Axial chunks require two or four Meep ranks.')
+    halo=2*c['dx']/1000
+    thickness=c['depth']/1000
+
+    def layout(front):
+        return mp.BinaryPartition(data=[(mp.Z,front-halo),xy,[(mp.Z,front+thickness+halo),xy,xy]])
+
+    return layout
+
+
+def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memory_budget=None,
+                   fold_reference=False,axial_chunks=False):
     """Meep rotated block and converging polygonal approximation of the ellipse."""
     import meep as mp
 
@@ -83,8 +102,8 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memor
     volume=common['volume']
     c=dict(c,lab=dict(kind='floquet',I=1000,yee_smoothing=True))
     w=wavelength/1000
-    spec=volume.proxy(c,[wavelength])
-    nx,ny,_=volume.bounds(c)
+    spec=volume.proxy(c,[wavelength],native_geometry=True)
+    nx,ny,_=volume.lattice_shape(c)
     nz=solver._cells_z(spec)
     # One native geometry, one monochromatic port pair, no CAD map or
     # voxel bricks. Allow 640 B/cell for complex E/H, auxiliary fields,
@@ -155,13 +174,16 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memor
             return result
 
         start=time.perf_counter()
-        row,warnings=solver._point(mp,spec,0,progress,patch=geometry,fold_reference=fold_reference)
+        layout=native_slab_chunks(mp,c) if axial_chunks else None
+        row,warnings=solver._point(mp,spec,0,progress,patch=geometry,fold_reference=fold_reference,
+                                   sample_chunks=layout)
         peak=peak_rss_bytes()
         aggregate=int(mp.sum_to_all(float(peak)))
         return dict(row=row,orders=spec['orders'],planes_nm=spec['planes_nm'],warnings=notes+warnings,
                     precision='single' if single else 'double',reserved_ram_bytes=need['ram'],
                     process_peak_rss_bytes=peak,sum_rank_peak_rss_bytes=aggregate,ranks=ranks,
-                    reference='folded' if fold_reference else 'full',elapsed_seconds=time.perf_counter()-start)
+                    reference='folded' if fold_reference else 'full',
+                    partition='axial bands' if axial_chunks else 'default',elapsed_seconds=time.perf_counter()-start)
     finally:
         if close_job is not None:
             close_job()

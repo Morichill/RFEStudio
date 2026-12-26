@@ -14,17 +14,17 @@ from tests.test_volume import model
 
 class RCWATests(unittest.TestCase):
     def test_expanded_basis_admission_and_ram_estimate(self):
-        c=dict(model(),lab=dict(kind='rcwa',harmonics_x=15,harmonics_y=15,rcwa_gpu=0))
+        c=dict(model(),lab=dict(kind='rcwa',harmonics_x=17,harmonics_y=17,rcwa_gpu=0))
         p={'wavelengths':[600.]}
         mx,my,device,_=rcwa.settings(c,p['wavelengths'])
-        self.assertEqual(((2*mx+1)*(2*my+1),device),(961,0))
+        self.assertEqual(((2*mx+1)*(2*my+1),device),(1225,0))
         high=estimate('volume',dict(project=p,options=c))
         c['lab'].update(harmonics_x=5,harmonics_y=5)
         small=estimate('volume',dict(project=p,options=c))
         self.assertGreater(high['ram'],small['ram']+512*2**20)
         self.assertGreater(high['vram'],small['vram'])
-        c['lab'].update(harmonics_x=16,harmonics_y=15)
-        with self.assertRaisesRegex(ValueError,'961'):
+        c['lab'].update(harmonics_x=18,harmonics_y=17)
+        with self.assertRaisesRegex(ValueError,'1225'):
             rcwa.settings(c,p['wavelengths'])
 
     def test_diagonal_propagation_matches_full_scattering_cascade(self):
@@ -36,6 +36,18 @@ class RCWATests(unittest.TestCase):
         zero=np.zeros_like(advance)
         reference=rcwa.cascade(s,(zero,advance,advance,zero))
         np.testing.assert_allclose(rcwa.propagate(s,kz,distance),reference,atol=5.e-15)
+
+    def test_uniform_interface_reduction_matches_full_matching_system(self):
+        kx=np.array([.13,.91,1.31])
+        ky=np.array([-.31,.14,.12])
+        air=rcwa.homogeneous(kx,ky,1.,.4)
+        slab=rcwa.homogeneous(kx,ky,2.1+.08j,.4)
+        eps=np.diag([2.1+.1j]*3)+.03
+        grating=rcwa.modal_layer(kx,ky,eps,eps,eps,0.)
+        for left,right in ((air,slab),(air,grating),(grating,slab)):
+            with self.subTest(left=len(left),right=len(right)):
+                ref=rcwa.dense_interface(left,right)
+                np.testing.assert_allclose(rcwa.interface(left,right),ref,atol=2.e-14)
 
     def test_exact_indicators_match_independent_quadrature(self):
         m=np.array([0,2,-3,19])

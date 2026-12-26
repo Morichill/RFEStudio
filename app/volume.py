@@ -50,7 +50,7 @@ def direction(c,w):
     return dict(theta=theta,phi=math.degrees(phi),kx=u*1000/w,ky=v*1000/w,
                 currents=[-y,x] if c['pol']=='s' else [x,y])
 
-def bounds(c):
+def lattice_shape(c):
     for k in GLOBAL:number(c[k])
     d=c['dx']
     if d<=0 or c['pol'] not in ('s','p') or type(c['fixed'])!=bool:raise ValueError('Проверьте шаг, режим и поляризацию.')
@@ -59,11 +59,16 @@ def bounds(c):
         q=c[key]/d
         if not (1<=q<=100000 and abs(q-round(q))<1e-6):raise ValueError('Размеры области X, Y, Z должны быть кратны шагу.')
         dims.append(round(q))
-    if min(dims[:2])<4 or math.prod(dims)>4_000_000:raise ValueError('Проверьте сетку. Требуется ≥ 4 ячеек по X и Y и ≤ 4 млн внутри сцены.')
+    if min(dims[:2])<4:raise ValueError('Требуется ≥ 4 ячеек по X и Y.')
     return dims
 
-def proxy(c,ws):
-    bounds(c)
+def bounds(c):
+    dims=lattice_shape(c)
+    if math.prod(dims)>4_000_000:raise ValueError('Требуется ≤ 4 млн вокселей внутри сцены.')
+    return dims
+
+def proxy(c,ws,*,native_geometry=False):
+    (lattice_shape if native_geometry else bounds)(c)
     for w in ws:direction(c,w)
     p={k:c[k] for k in ('px','py','r','t','pml','pad','decay','dx')}
     p.update(mode='meep',pol='Ex',wavelengths=ws,layers=[dict(shape='circle',x=c['dx'],thickness=c['depth'],nk=[[1,0]]*len(ws))])

@@ -9,7 +9,7 @@ import floquet
 import rcwa_shapes
 import volume
 
-MAX_MODES = 961
+MAX_MODES = 1225
 MAX_LAYERS = 128
 MAX_CELLS = 1_000_000
 MAX_WORK = 4_000_000_000
@@ -249,14 +249,54 @@ def modal_layer(kx,ky,eps,eps_x,eps_y,eps_xy):
     xy=np.diag(kx*ky)
     p=np.block([[x*ey,eye-x*ex],[y*ey-eye,-y*ex]])
     q=np.block([[-xy-eps_xy,np.diag(kx*kx)-eps_y],[eps_x-np.diag(ky*ky),xy+eps_xy]])
-    eigen,w=linalg.eig(p@q)
+    operator=np.empty(q.shape,dtype=q.dtype,order='F')
+    np.matmul(p,q,out=operator)
+    del p
+    eigen,w=linalg.eig(operator,overwrite_a=True)
     kz=forward_root(eigen)
     if np.min(abs(kz))<1.e-9:
         raise ValueError('Мода слоя находится на отсечке. Измените угол или частоту.')
     return w,(q@w)/kz,kz
 
 
+def homogeneous_interface(left,right):
+    """Eliminate incident and outgoing amplitudes on a uniform left side."""
+    wl,vl=left[:2]
+    wr,vr=right[:2]
+    count=len(wl)//2
+    j=np.arange(count)
+
+    def normalized(matrix,field):
+        a,b=matrix[j,j,None],matrix[j,j+count,None]
+        c,d=matrix[j+count,j,None],matrix[j+count,j+count,None]
+        upper,lower=field[:count],field[count:]
+        det=a*d-b*c
+        return np.concatenate(((d*upper-b*lower)/det,(a*lower-c*upper)/det))
+
+    electric,magnetic=normalized(wl,wr),normalized(vl,vr)
+    outgoing=np.asfortranarray(electric+magnetic)
+    lu=linalg.lu_factor(outgoing,overwrite_a=True)
+    identity=np.eye(len(electric),dtype=electric.dtype,order='F')
+    identity*=2
+    transmit_right=linalg.lu_solve(lu,identity,overwrite_b=True)
+    reflect_right=linalg.lu_solve(lu,np.asfortranarray(magnetic-electric),overwrite_b=True)
+    reflect_left=electric@transmit_right
+    reflect_left.flat[::len(electric)+1]-=1
+    transmit_left=electric@reflect_right
+    transmit_left+=electric
+    return reflect_left,transmit_left,transmit_right,reflect_right
+
+
 def interface(left,right):
+    if len(left)==4:
+        return homogeneous_interface(left,right)
+    if len(right)==4:
+        rr,tr,tl,rl=homogeneous_interface(right,left)
+        return rl,tl,tr,rr
+    return dense_interface(left,right)
+
+
+def dense_interface(left,right):
     wl,vl=left[:2]
     wr,vr=right[:2]
     n=len(wl)

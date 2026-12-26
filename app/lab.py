@@ -62,7 +62,8 @@ def poly(o,x,y):
 class Probes:
     def __init__(self,mp,s,f,z,r,t,index=0,capture_volume=True):
         self.mp=mp;self.s=s;self.c=s['illum'];self.f=f;self.z=z
-        self.ports=[r,t];self.xyz=[(np.arange(n)+.5)*self.c['dx']/1000 for n in volume.bounds(self.c)]
+        dims=volume.bounds(self.c) if capture_volume else volume.lattice_shape(self.c)
+        self.ports=[r,t];self.xyz=[(np.arange(n)+.5)*self.c['dx']/1000 for n in dims]
         self.xyz[0]-=s['px']/2000;self.xyz[1]-=s['py']/2000;self.xyz[2]+=z
         self.monitor_xy=self.xyz[:2]
         offsets,_=yee_boundary(self.c.get('lab',{}))

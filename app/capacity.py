@@ -278,7 +278,15 @@ def estimate(kind,d,nbytes=0):
         modes=(2*mx+1)*(2*my+1)
         # Dense modal and interface matrices coexist with the S cascade and
         # LAPACK scratch. Reserve them before scheduling a high-order point.
-        ram+=nx*ny*nz*32+384*(2*modes)**2+len(ws)*len(frames)*modes*640
+        matrix_bytes=384
+        if len(frames)==1 and rcwa.geometry_method(c)=='analytic':
+            import rcwa_shapes
+            sections,_=rcwa_shapes.stack(c)
+            if sections is not None and not any(a.shapes and b.shapes
+                                                for (a,_),(b,_) in zip(sections,sections[1:])):
+                # Uniform interfaces reduce the matching system from 4N to 2N.
+                matrix_bytes=304
+        ram+=nx*ny*nz*32+matrix_bytes*(2*modes)**2+len(ws)*len(frames)*modes*640
         disk+=len(ws)*len(frames)*modes*768
         method=rcwa.factorization(c)
         refinement=rcwa.projector_refinement(c) if rcwa.analytic_normals(c) else 2

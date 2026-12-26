@@ -5,6 +5,13 @@ def model():
 def execute(c):
  return volume.solve({'wavelengths':[600]},c,lambda *a:None)['rows']
 class Volume(unittest.TestCase):
+ def test_native_geometry_lattice_does_not_allocate_cad_voxels(self):
+  c=dict(model(),px=84000,py=84000,depth=36000,dx=375,r=36000,t=36000,pad=12000,pml=36000)
+  self.assertEqual(volume.lattice_shape(c),[224,224,96])
+  with self.assertRaises(ValueError):
+   volume.proxy(c,[72000])
+  native=volume.proxy(c,[72000],native_geometry=True)
+  self.assertEqual(solver._cells_z(native),577)
  def test_box(self):
   self.assertEqual(volume.preview(model())['blocks'],[[0,0,0,60,120,120,120]])
  def test_boolean(self):

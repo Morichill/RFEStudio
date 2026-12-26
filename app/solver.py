@@ -232,7 +232,7 @@ def yee_boundary(options):
     return shifts,smooth
 
 
-def _point(mp, spec, i, update, patch=None, *, fold_reference=False):
+def _point(mp, spec, i, update, patch=None, *, fold_reference=False, sample_chunks=None):
     periodic = _periodic(spec)
     wavelength = spec["wavelengths"][i]
     wave = wavelength / 1000
@@ -270,7 +270,7 @@ def _point(mp, spec, i, update, patch=None, *, fold_reference=False):
             options["symmetries"] = [
                 mp.Mirror(mp.X, phase=-1 if ex else 1),
                 mp.Mirror(mp.Y, phase=1 if ex else -1)]
-    def create(geometry,span):
+    def create(geometry,span,layout=None):
         src = mp.Source(mp.GaussianSource(f, fwidth=.5*f, cutoff=4),
                         component=component, center=mp.Vector3(z=z_source), size=span)
         sources=[src]
@@ -281,7 +281,7 @@ def _point(mp, spec, i, update, patch=None, *, fold_reference=False):
                         size=span,amp_func=phase,amplitude=amp) for axis,amp in zip((mp.Ex,mp.Ey),illum['currents']) if abs(amp)>1e-12]
         return mp.Simulation(cell_size=mp.Vector3(span.x,span.y,sz), resolution=1/dx,
             Courant=_courant(spec,i), geometry=geometry, sources=sources,
-            boundary_layers=[mp.PML(pml,direction=mp.Z)], **options)
+            boundary_layers=[mp.PML(pml,direction=mp.Z)],chunk_layout=layout, **options)
     def flux(sim, z,span):
         # No DFT time decimation: avoid spurious residual absorption when
         # subtracting broadband incident fields in a lossless reference.
@@ -351,7 +351,8 @@ def _point(mp, spec, i, update, patch=None, *, fold_reference=False):
             data = ref.get_flux_data(incoming)
     finally:
         ref.reset_meep()
-    sample = create(patch(z_front) if patch else _geometry(mp,spec,i,z_front),cross)
+    sample = create(patch(z_front) if patch else _geometry(mp,spec,i,z_front),cross,
+                    sample_chunks(z_front) if sample_chunks else None)
     try:
         update(i,1,0)
         front, back = flux(sample,z_refl,cross), flux(sample,z_trans,cross)

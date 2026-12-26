@@ -56,33 +56,48 @@ def main():
     parser.add_argument('--fine',type=Path,action='append',default=[],help='FP32 Meep 750 nm run directory')
     parser.add_argument('--double',type=Path,action='append',default=[],help='FP64 Meep 1000 nm run directory')
     parser.add_argument('--finer',type=Path,action='append',default=[],help='FP32 Meep 500 nm run directory')
+    parser.add_argument('--finest',type=Path,action='append',default=[],help='FP32 Meep 375 nm run directory')
     parser.add_argument('--extended',action='store_true',help='use the published 750 nm baseline and 961 harmonics')
+    parser.add_argument('--375nm',dest='step375',action='store_true',
+                        help='use the published 500 nm baseline and extend to 1225 harmonics')
     parser.add_argument('--partial',action='store_true',help='allow missing new points for a status report')
     args=parser.parse_args()
     common=runpy.run_path(str(ROOT/'tools/check-yee-xy.py'))
     score=common['scores']
-    baseline_path=args.baseline or ROOT/'docs/validation'/('meep-075.json' if args.extended else 'meep-1um.json')
+    if args.step375 and (args.extended or args.finer or args.fine or args.double):
+        parser.error('--375nm uses the 500 nm baseline and accepts only --finest for new Meep points.')
+    if args.finest and not args.step375:
+        parser.error('--finest requires --375nm.')
+    extended=args.extended or args.step375
+    baseline_name='meep-050.json' if args.step375 else 'meep-075.json' if extended else 'meep-1um.json'
+    baseline_path=args.baseline or ROOT/'docs/validation'/baseline_name
     baseline=load(baseline_path)
     cache=load(args.rcwa_cache)
-    fixture=baseline['fixture'] if args.extended else baseline['rcwa']['fixture']
+    fixture=baseline['fixture'] if extended else baseline['rcwa']['fixture']
     if cache['fixture']!=fixture:
         parser.error('RCWA cache and Meep baseline must use the same fixture.')
     if args.extended and (args.fine or args.double):
         parser.error('The extended baseline already includes 750 nm FP32 and 1000 nm FP64.')
-    if args.finer and not args.extended:
+    if args.finer and not extended:
         parser.error('--finer requires --extended.')
+    smallest=375 if args.step375 else 500 if extended else 750
     try:
-        if args.extended:
-            fine=points(args.finer,500,'single',fixture)
+        if extended:
+            fine=points(args.finest if args.step375 else args.finer,smallest,'single',fixture)
             double={pol:baseline['meep'][f'1000/double/{pol}'] for pol in POLARIZATIONS}
         else:
             fine=points(args.fine,750,'single',fixture)
             double=points(args.double,1000,'double',fixture)
     except (OSError,ValueError) as error:
         parser.error(str(error))
-    smallest=500 if args.extended else 750
-    steps=(*STEPS,500) if args.extended else STEPS
-    counts=(729,841,961) if args.extended else BASIS
+    old_steps=(*STEPS,500) if args.step375 else STEPS
+    steps=(*old_steps,smallest) if extended else STEPS
+    counts=(961,1089,1225) if args.step375 else (729,841,961) if extended else BASIS
+    source={**baseline['rcwa'],**cache} if args.step375 else cache
+    missing_basis=[f'{pol}/{method}/{count}' for pol in POLARIZATIONS for method in METHODS
+                   for count in counts if f'{pol}/{method}/{count}' not in source]
+    if missing_basis:
+        parser.error('Missing RCWA results: '+', '.join(missing_basis))
     missing=[f'{name}/{pol}' for name,available in ((f'{smallest} FP32',fine),('1000 FP64',double))
              for pol in POLARIZATIONS if pol not in available]
     if missing and not args.partial:
@@ -93,8 +108,8 @@ def main():
     meep={}
     rcwa={}
     for pol in POLARIZATIONS:
-        if args.extended:
-            grid={step:baseline['meep'][f'{step}/single/{pol}'] for step in STEPS}
+        if extended:
+            grid={step:baseline['meep'][f'{step}/single/{pol}'] for step in old_steps}
         else:
             grid={step:baseline['meep'][f'{step}/{PML}/{PAD}/{pol}'] for step in (1500,1000)}
         if any(point.get('precision')!='single' for point in grid.values()):
@@ -106,7 +121,7 @@ def main():
         if pol in double:
             meep[f'1000/double/{pol}']=double[pol]
 
-        basis={f'{pol}/{method}/{count}':cache[f'{pol}/{method}/{count}']
+        basis={f'{pol}/{method}/{count}':source[f'{pol}/{method}/{count}']
                for method in METHODS for count in counts}
         rcwa.update(basis)
         expected=(-fixture['r'],fixture['depth']+fixture['t'])
@@ -136,12 +151,16 @@ def main():
                 harmonic=compare('RCWA basis',pol,method,str(high_count),str(low_count),high,low,score)
                 rows.append(harmonic)
             for step in valid:
-                gap=compare('RCWA to Meep',pol,method,str(counts[-1]),f'{step}/single',high,grid[step],score)
-                rows.append(gap)
-                if step==smallest:
-                    diagnostic.append(dict(pol=pol,method=method,**refinement_scale(gap,yee[-1],harmonic)))
+                # The crossed comparison separates changes in Yee spacing from changes in basis.
+                compared_counts=counts if args.step375 and step in (500,375) else counts[-1:]
+                for count in compared_counts:
+                    gap=compare('RCWA to Meep',pol,method,str(count),f'{step}/single',
+                                basis[f'{pol}/{method}/{count}'],grid[step],score)
+                    rows.append(gap)
+                    if step==smallest and count==counts[-1]:
+                        diagnostic.append(dict(pol=pol,method=method,**refinement_scale(gap,yee[-1],harmonic)))
 
-    gpu=cache.get('gpu') or (baseline['gpu'] if args.extended else baseline['rcwa']['gpu'])
+    gpu=cache.get('gpu') or (baseline['gpu'] if extended else baseline['rcwa']['gpu'])
     args.out.mkdir(parents=True,exist_ok=True)
     common['solver']._save(args.out/'report.json',dict(fixture=fixture,pml_nm=PML,pad_nm=PAD,missing=missing,
         meep=meep,rcwa=rcwa,gpu=gpu,comparisons=rows,diagnostic=diagnostic))

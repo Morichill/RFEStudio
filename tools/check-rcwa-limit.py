@@ -19,11 +19,15 @@ def main():
     parser.add_argument('--meep-cache',type=Path,help='reuse previously checked outline spectra')
     parser.add_argument('--gpu',type=int)
     parser.add_argument('--extended',action='store_true',help='also solve the 841- and 961-harmonic bases')
+    parser.add_argument('--orders',type=int,nargs='+',choices=range(5,18),
+                        help='solve only these square half-orders in RCWA-only mode')
     stage=parser.add_mutually_exclusive_group()
     stage.add_argument('--rcwa-only',action='store_true')
     stage.add_argument('--meep-only',action='store_true')
     args=parser.parse_args()
-    orders=(*ORDERS,14,15) if args.extended else ORDERS
+    if args.orders and (not args.rcwa_only or args.extended):
+        parser.error('--orders requires --rcwa-only without --extended.')
+    orders=tuple(sorted(set(args.orders))) if args.orders else (*ORDERS,14,15) if args.extended else ORDERS
     args.out.mkdir(parents=True,exist_ok=True)
     common=runpy.run_path(str(ROOT/'tools'/'check-yee-xy.py'))
     native=runpy.run_path(str(ROOT/'tools'/'check-rcwa-analytic.py'))['native_outline']

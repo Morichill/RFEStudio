@@ -10,8 +10,8 @@ import sys
 
 ROOT=Path(__file__).resolve().parents[1]
 POLARIZATIONS=('s','p')
-STEPS=(3000,2400,2000,1500,1000,750,500)
-COMPACT_STEPS=(3000,1500,1000,750,500)
+STEPS=(3000,2400,2000,1500,1000,750,500,375)
+COMPACT_STEPS=(3000,1500,1000,750,500,375)
 STANDARD_PML=72000
 THICK_PML=144000
 COMPACT_PAD=12000
@@ -50,7 +50,7 @@ def main():
     parser.add_argument('--read-meep-dir',type=Path,action='append',default=[],
                         help='read points produced by independent runs, without copying files')
     parser.add_argument('--rcwa-cache',type=Path,help='reuse the previous ×2 projector spectra at 729 harmonics')
-    parser.add_argument('--order',type=int,default=13,choices=(7,9,11,13,14,15))
+    parser.add_argument('--order',type=int,default=13,choices=(7,9,11,13,14,15,16,17))
     parser.add_argument('--gpu',type=int)
     parser.add_argument('--stage',choices=('all','pml','grid','projector','report'),default='all')
     parser.add_argument('--projector-refinement',type=int,choices=(1,2,4),
@@ -64,6 +64,8 @@ def main():
                         help='PML thickness to run in the compact cell')
     parser.add_argument('--memory-budget-mib',type=int,help='hard Windows commit budget shared by the Meep ranks')
     parser.add_argument('--fold-reference',action='store_true',help='use a four-cell vacuum Bloch reference in X and Y')
+    parser.add_argument('--axial-chunks',action='store_true',
+                        help='isolate the material in axial bands over two or four MPI ranks')
     args=parser.parse_args()
     if args.memory_budget_mib is not None and (args.memory_budget_mib<=0 or args.stage!='grid'
             or args.only_step_nm is None or args.polarization is None or sys.platform!='win32'):
@@ -76,6 +78,9 @@ def main():
         master=mp.am_master()
         if mp.count_processors()>1 and (args.stage!='grid' or args.only_step_nm is None):
             parser.error('Run one Meep grid spacing per MPI invocation.')
+    if args.axial_chunks and (args.stage!='grid' or args.only_step_nm is None or
+                              mp.count_processors() not in (2,4)):
+        parser.error('Axial chunks require one grid spacing and two or four MPI ranks.')
     args.out.mkdir(parents=True,exist_ok=True)
     common=runpy.run_path(str(ROOT/'tools'/'check-yee-xy.py'))
     native=runpy.run_path(str(ROOT/'tools'/'check-rcwa-analytic.py'))['native_outline']
@@ -119,6 +124,8 @@ def main():
                 state.setdefault(pol,previous[key])
             if run and pol in state and args.fold_reference!=(state[pol].get('reference')=='folded'):
                 parser.error(f'Reference protocol differs in {path}. Use a separate output directory.')
+            if run and pol in state and args.axial_chunks!=(state[pol].get('partition')=='axial bands'):
+                parser.error(f'Chunk layout differs in {path}. Use a separate output directory.')
             if pol not in state and run:
                 import meep as mp
 
@@ -142,7 +149,7 @@ def main():
                         state.update(cached(path))
                     if pol not in state:
                         state[pol]=native(c,w,scheduler,common,progress,memory_budget=memory_budget,
-                                          fold_reference=args.fold_reference)
+                                          fold_reference=args.fold_reference,axial_chunks=args.axial_chunks)
                         if master:
                             save(path,state)
                         mp.all_wait()
