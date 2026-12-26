@@ -63,6 +63,7 @@ def main():
     parser.add_argument('--compact-pml-nm',type=int,choices=COMPACT_PMLS,default=COMPACT_PMLS[0],
                         help='PML thickness to run in the compact cell')
     parser.add_argument('--memory-budget-mib',type=int,help='hard Windows commit budget shared by the Meep ranks')
+    parser.add_argument('--fold-reference',action='store_true',help='use a four-cell vacuum Bloch reference in X and Y')
     args=parser.parse_args()
     if args.memory_budget_mib is not None and (args.memory_budget_mib<=0 or args.stage!='grid'
             or args.only_step_nm is None or args.polarization is None or sys.platform!='win32'):
@@ -116,6 +117,8 @@ def main():
                     state[pol]=imported[pol]
             if thickness==STANDARD_PML and padding==config['pad'] and key in previous:
                 state.setdefault(pol,previous[key])
+            if run and pol in state and args.fold_reference!=(state[pol].get('reference')=='folded'):
+                parser.error(f'Reference protocol differs in {path}. Use a separate output directory.')
             if pol not in state and run:
                 import meep as mp
 
@@ -138,7 +141,8 @@ def main():
                     if memory_budget is not None:
                         state.update(cached(path))
                     if pol not in state:
-                        state[pol]=native(c,w,scheduler,common,progress,memory_budget=memory_budget)
+                        state[pol]=native(c,w,scheduler,common,progress,memory_budget=memory_budget,
+                                          fold_reference=args.fold_reference)
                         if master:
                             save(path,state)
                         mp.all_wait()

@@ -232,7 +232,7 @@ def yee_boundary(options):
     return shifts,smooth
 
 
-def _point(mp, spec, i, update, patch=None):
+def _point(mp, spec, i, update, patch=None, *, fold_reference=False):
     periodic = _periodic(spec)
     wavelength = spec["wavelengths"][i]
     wave = wavelength / 1000
@@ -270,22 +270,22 @@ def _point(mp, spec, i, update, patch=None):
             options["symmetries"] = [
                 mp.Mirror(mp.X, phase=-1 if ex else 1),
                 mp.Mirror(mp.Y, phase=1 if ex else -1)]
-    def create(geometry):
+    def create(geometry,span):
         src = mp.Source(mp.GaussianSource(f, fwidth=.5*f, cutoff=4),
-                        component=component, center=mp.Vector3(z=z_source), size=cross)
+                        component=component, center=mp.Vector3(z=z_source), size=span)
         sources=[src]
         if illum:
             def phase(v):
                 return cmath.exp(2j*math.pi*(illum['kx']*v.x+illum['ky']*v.y))
             sources=[mp.Source(mp.GaussianSource(f,fwidth=.5*f,cutoff=4),component=axis,center=mp.Vector3(z=z_source),
-                        size=cross,amp_func=phase,amplitude=amp) for axis,amp in zip((mp.Ex,mp.Ey),illum['currents']) if abs(amp)>1e-12]
-        return mp.Simulation(cell_size=mp.Vector3(sx,sy,sz), resolution=1/dx,
+                        size=span,amp_func=phase,amplitude=amp) for axis,amp in zip((mp.Ex,mp.Ey),illum['currents']) if abs(amp)>1e-12]
+        return mp.Simulation(cell_size=mp.Vector3(span.x,span.y,sz), resolution=1/dx,
             Courant=_courant(spec,i), geometry=geometry, sources=sources,
             boundary_layers=[mp.PML(pml,direction=mp.Z)], **options)
-    def flux(sim, z):
+    def flux(sim, z,span):
         # No DFT time decimation: avoid spurious residual absorption when
         # subtracting broadband incident fields in a lossless reference.
-        port = mp.FluxRegion(center=mp.Vector3(z=z),size=cross,direction=mp.Z)
+        port = mp.FluxRegion(center=mp.Vector3(z=z),size=span,direction=mp.Z)
         return sim.add_flux(f,0,1,port,decimation_factor=1)
     # Both simulations run for the same time. Compare the sample's final flux
     # with a probe taken a few periods earlier as a simple tail diagnostic.
@@ -296,41 +296,71 @@ def _point(mp, spec, i, update, patch=None):
     if illum:run_time+=(traversal+tail)*(1/math.cos(math.radians(illum["theta"]))-1)
     check_time = run_time-min(tail*.25, 4*wave)
     checkpoint = {}
+    def flux_values():
+        # A vacuum plane carrying the incident and outgoing waves measures
+        # their net flux. The unfolded run subtracts the incident DFT fields.
+        reflection=-mp.get_fluxes(front)[0]/inc
+        if fold_reference:
+            reflection+=1.
+        return reflection,mp.get_fluxes(back)[0]/inc_t
+
     def callback(sim):
         when = sim.meep_time()
         if when >= check_time and not checkpoint and sim is sample:
-            checkpoint.update(R=-mp.get_fluxes(front)[0]/inc, T=mp.get_fluxes(back)[0]/inc_t)
+            checkpoint['R'],checkpoint['T']=flux_values()
         phase = 0 if sim is ref else 1
         update(i,phase,min(when/run_time,1))
     sample = None
-    ref = create([])
+    reference_span=cross
+    reference_spec=spec
+    area_ratio=1
+    if fold_reference:
+        # Four Yee cells per lateral axis preserve the vacuum lattice and its
+        # Bloch wave while leaving the source and both Z planes at the same nodes.
+        nx,ny=round(sx/dx),round(sy/dx)
+        span=4*dx
+        if (illum is None or not spec.get('capture') or spec.get('capture_volume',True)
+                or not nx or not ny or nx%4 or ny%4):
+            raise ValueError('Свёрнутая опора требует плоских портов и сетки XY, кратной четырём.')
+        reference_span=mp.Vector3(span,span)
+        period=4*spec['dx']
+        reference_spec=dict(spec,px=period,py=period,illum=dict(spec['illum'],px=period,py=period))
+        area_ratio=nx*ny//16
+    ref = create([],reference_span)
     try:
         update(i,0,0)
-        incoming = flux(ref,z_refl)
-        outgoing = flux(ref,z_trans)
+        incoming = flux(ref,z_refl,reference_span)
+        outgoing = flux(ref,z_trans,reference_span)
         if spec.get('capture'):
             import lab
             cap=lab.Probes(mp,spec,f,z_front,z_refl,z_trans,index=i,
                            capture_volume=spec.get('capture_volume',True))
-            cap.add(ref,False)
+            captures=(lab.Probes(mp,reference_spec,f,z_front,z_refl,z_trans,index=i,capture_volume=False)
+                      if fold_reference else cap)
+            captures.add(ref,False)
         ref.run(mp.at_every(wave/2, callback), until=run_time)
-        inc = mp.get_fluxes(incoming)[0]
-        inc_t = mp.get_fluxes(outgoing)[0]
+        inc = mp.get_fluxes(incoming)[0]*area_ratio
+        inc_t = mp.get_fluxes(outgoing)[0]*area_ratio
         if not all(math.isfinite(p) and p > 0 for p in (inc,inc_t)):
             raise ArithmeticError("Опорная мощность неположительна. Уточните сетку и PML.")
-        if spec.get('capture'):cap.read(ref,False)
-        data = ref.get_flux_data(incoming)
+        if spec.get('capture'):
+            captures.read(ref,False)
+            if fold_reference:
+                cap.use_folded_reference(captures)
+        if not fold_reference:
+            data = ref.get_flux_data(incoming)
     finally:
         ref.reset_meep()
-    sample = create(patch(z_front) if patch else _geometry(mp,spec,i,z_front))
+    sample = create(patch(z_front) if patch else _geometry(mp,spec,i,z_front),cross)
     try:
         update(i,1,0)
-        front, back = flux(sample,z_refl), flux(sample,z_trans)
-        sample.load_minus_flux_data(front,data)
+        front, back = flux(sample,z_refl,cross), flux(sample,z_trans,cross)
+        if not fold_reference:
+            sample.load_minus_flux_data(front,data)
         if spec.get('capture'):cap.add(sample,True)
         sample.run(mp.at_every(wave/2,callback),until=run_time)
         if spec.get('capture'):cap.read(sample,True)
-        R, T = -mp.get_fluxes(front)[0]/inc, mp.get_fluxes(back)[0]/inc_t
+        R,T=flux_values()
     finally:
         sample.reset_meep()
     A = 1-R-T

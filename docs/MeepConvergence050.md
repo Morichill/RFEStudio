@@ -20,7 +20,18 @@ $D_S$ — максимум модуля комплексной разности 
 
 Обычная оценка для последовательного FP32 на 0,5 мкм составила 5,30 ГиБ. Для этой серии собрана отдельная нативная среда Windows x64 с MS‑MPI. Ранг 0 проверяет суммарный бюджет ОЗУ и диска перед расчётом, а каждый ранг получает верхний предел выделяемой памяти через Windows Job Object. При бюджете 2 150 МиБ для четырёх MPI-рангов предел на ранг составляет 537,5 МиБ. Применяется разделение расчётной области Meep, опорная ячейка и поглотитель считаются последовательно. Журнал и файлы результатов пишет ранг 0. Сумма пиков рабочих наборов отдельных рангов является верхней оценкой по измеренным пикам, которые могут приходиться на разное время. [Parallel Meep](https://meep.readthedocs.io/en/latest/Parallel_Meep/) · [Статья о разбиении и масштабировании Meep](https://arxiv.org/abs/2003.04287) · [Описание ограничения памяти Microsoft](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-jobobject_extended_limit_information).
 
-Контроль при 3 мкм с двумя MPI-рангами воспроизвёл сохранённые результаты последовательной FP32 побитно по комплексным порядкам и поглощению для s и p. Ускоренная постановка с расширенным импульсом в контрольном запуске не достигла допуска по хвосту Фурье. Серия 0,5 мкм использует исходный спектр импульса и исходную длительность интегрирования.
+Контроль при 3 мкм с двумя MPI-рангами воспроизвёл сохранённые результаты последовательной FP32 побитно по комплексным порядкам и поглощению для s и p. Серия 0,5 мкм использует исходный спектр импульса и исходную длительность интегрирования.
+
+## Уменьшенная поперечная ячейка опоры
+
+В пустой вакуумной области плоская волна сохраняет поперечный множитель Блоха на сетке Йи. Опорная область использует по четыре ячейки вдоль X и Y с прежним вектором Блоха, источником, сеткой вдоль Z и мониторами. Дискретные амплитуды портов разворачиваются по полной поперечной ячейке с тем же фазовым множителем. Опорный поток масштабируется по площади. Отражение определяется через чистый поток перед образцом, $R=1-\Phi_\mathrm{front}/\Phi_{\rm inc}$, а пропускание — через поток за образцом. Геометрия и расчёт поля в образце сохраняют полную область.
+
+| Контроль полной и уменьшенной опоры | $D_S$, s | $D_S$, p | $\lvert\Delta A_s\rvert$, п. п. | $\lvert\Delta A_p\rvert$, п. п. |
+|---|---:|---:|---:|---:|
+| 3,00 мкм | 3,14·10⁻⁷ | 2,06·10⁻⁷ | 0,00080 | 0,00056 |
+| 1,50 мкм | 4,10·10⁻⁷ | 1,73·10⁻⁷ | 0,00018 | 0,000026 |
+
+Уменьшенная опорная ячейка применяется к вакууму с плоскими портами, периодической решёткой XY и одиночной блоховской волной. Приведённые разности относятся к двум контрольным сеткам. [Исходные контрольные прогоны](validation/meep-folded-reference.json).
 
 ## CPU и OpenCL
 
@@ -36,8 +47,8 @@ $D_S$ — максимум модуля комплексной разности 
 
 ```powershell
 python tools/native.py amd64 --offline --single --msmpi out/msmpi-sdk --mpi4py-wheel out/msmpi-sdk/mpi4py-4.1.1-cp313-cp313-win_amd64.whl --runtime out/meep-mpi
-mpiexec -n 4 out/meep-mpi/python.exe tools/check-rcwa-pml.py --out out/meep-050/s --stage grid --only-step-nm 500 --polarization s --compact --memory-budget-mib 2150
-mpiexec -n 4 out/meep-mpi/python.exe tools/check-rcwa-pml.py --out out/meep-050/p --stage grid --only-step-nm 500 --polarization p --compact --memory-budget-mib 2150
+mpiexec -n 4 out/meep-mpi/python.exe tools/check-rcwa-pml.py --out out/meep-050/s --stage grid --only-step-nm 500 --polarization s --compact --memory-budget-mib 2150 --fold-reference
+mpiexec -n 4 out/meep-mpi/python.exe tools/check-rcwa-pml.py --out out/meep-050/p --stage grid --only-step-nm 500 --polarization p --compact --memory-budget-mib 2150 --fold-reference
 python tools/check-rcwa-limit.py --out out/rcwa-limit --rcwa-only --extended --gpu 0
 python tools/check-rcwa-coefficients.py --out out/meep-050/coefficients --gpu 0 --extended --refine-projector
 python tools/check-meep-convergence.py --out out/meep-050/report --extended --finer out/meep-050/s --finer out/meep-050/p --rcwa-cache out/rcwa-limit/rcwa.json

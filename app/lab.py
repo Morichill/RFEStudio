@@ -69,6 +69,7 @@ class Probes:
         self.offset=tuple(o*self.c['dx']/1000 for o in offsets)
         self.xyz=[axis+shift for axis,shift in zip(self.xyz,self.offset)]
         self.index,self.capture_volume = index,capture_volume
+        self.reference_carrier=None
     def add(self,sim,sample):
         mp=self.mp;self.components=[mp.Ex,mp.Ey,mp.Ez];d=self.c['depth']/1000
         self.probes=[sim.add_dft_fields(self.components,self.f,0,1,center=mp.Vector3(z=h),size=mp.Vector3(self.s['px']/1000,self.s['py']/1000,length),decimation_factor=1)
@@ -105,6 +106,10 @@ class Probes:
             if i==0:self.xy=[np.asarray(meta[j])[ids[j]] for j in (0,1)]
         if not sample:self.blank=arrays;return
         c=self.c;w=self.s['wavelengths'][self.index];d=volume.direction(c,w)
+        if self.reference_carrier is not None:
+            x,y=self.xy
+            phase=np.exp(2j*np.pi*(x[:,None]*d['kx']+y*d['ky']))
+            self.blank=[a[:,None,None]*phase for a in self.reference_carrier]
         orders,reference = floquet.amplitudes(*self.xy,c['px']/1000,c['py']/1000,self.f,d,c['pol'],
                                               self.blank,arrays,offset=self.offset)
         self.s['orders']=orders
@@ -112,6 +117,13 @@ class Probes:
         if volume_field is not None:
             volume_field/=reference
             self.s['E']=volume_field
+
+    def use_folded_reference(self,probe):
+        """Expand a vacuum Bloch carrier from its smaller periodic cross-section."""
+        d=volume.direction(self.c,self.s['wavelengths'][self.index])
+        x,y=probe.xy
+        phase=np.exp(-2j*np.pi*(x[:,None]*d['kx']+y*d['ky']))
+        self.reference_carrier=[np.mean(field*phase,axis=(1,2)) for field in probe.blank]
 
 def refinement(c):
     a=c['lab'];ratio=a['factor']

@@ -72,7 +72,7 @@ def windows_memory_job(limit):
     return lambda: kernel.CloseHandle(job)
 
 
-def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memory_budget=None):
+def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memory_budget=None,fold_reference=False):
     """Meep rotated block and converging polygonal approximation of the ellipse."""
     import meep as mp
 
@@ -155,13 +155,13 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memor
             return result
 
         start=time.perf_counter()
-        row,warnings=solver._point(mp,spec,0,progress,patch=geometry)
+        row,warnings=solver._point(mp,spec,0,progress,patch=geometry,fold_reference=fold_reference)
         peak=peak_rss_bytes()
         aggregate=int(mp.sum_to_all(float(peak)))
         return dict(row=row,orders=spec['orders'],planes_nm=spec['planes_nm'],warnings=notes+warnings,
                     precision='single' if single else 'double',reserved_ram_bytes=need['ram'],
                     process_peak_rss_bytes=peak,sum_rank_peak_rss_bytes=aggregate,ranks=ranks,
-                    elapsed_seconds=time.perf_counter()-start)
+                    reference='folded' if fold_reference else 'full',elapsed_seconds=time.perf_counter()-start)
     finally:
         if close_job is not None:
             close_job()
