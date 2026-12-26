@@ -8,8 +8,8 @@ import runpy
 
 ROOT=Path(__file__).resolve().parents[1]
 POLARIZATIONS=('s','p')
-STEPS=(3000,2400,2000,1500,1000,750)
-COMPACT_STEPS=(3000,1500,1000,750)
+STEPS=(3000,2400,2000,1500,1000,750,500)
+COMPACT_STEPS=(3000,1500,1000,750,500)
 STANDARD_PML=72000
 THICK_PML=144000
 COMPACT_PAD=12000
@@ -23,7 +23,7 @@ def main():
     parser.add_argument('--read-meep-dir',type=Path,action='append',default=[],
                         help='read points produced by independent runs, without copying files')
     parser.add_argument('--rcwa-cache',type=Path,help='reuse the previous ×2 projector spectra at 729 harmonics')
-    parser.add_argument('--order',type=int,default=13,choices=(7,9,11,13))
+    parser.add_argument('--order',type=int,default=13,choices=(7,9,11,13,14,15))
     parser.add_argument('--gpu',type=int)
     parser.add_argument('--stage',choices=('all','pml','grid','projector','report'),default='all')
     parser.add_argument('--projector-refinement',type=int,choices=(1,2,4),
@@ -35,7 +35,19 @@ def main():
     parser.add_argument('--compact',action='store_true',help='include the cell with 12 µm padding and compact PML')
     parser.add_argument('--compact-pml-nm',type=int,choices=COMPACT_PMLS,default=COMPACT_PMLS[0],
                         help='PML thickness to run in the compact cell')
+    parser.add_argument('--memory-budget-mib',type=int,help='hard Windows commit budget shared by the Meep ranks')
     args=parser.parse_args()
+    if args.memory_budget_mib is not None and (args.memory_budget_mib<=0 or args.stage!='grid'
+            or args.only_step_nm is None or args.polarization is None):
+        parser.error('A memory budget requires a positive size and a single grid and polarization.')
+    memory_budget=args.memory_budget_mib*2**20 if args.memory_budget_mib else None
+    master=True
+    if args.stage in ('grid','pml','all'):
+        import meep as mp
+
+        master=mp.am_master()
+        if mp.count_processors()>1 and (args.stage!='grid' or args.only_step_nm is None):
+            parser.error('Run one Meep grid spacing per MPI invocation.')
     args.out.mkdir(parents=True,exist_ok=True)
     common=runpy.run_path(str(ROOT/'tools'/'check-yee-xy.py'))
     native=runpy.run_path(str(ROOT/'tools'/'check-rcwa-analytic.py'))['native_outline']
@@ -88,14 +100,16 @@ def main():
                 def progress(_,phase,fraction):
                     nonlocal last
                     current=phase,int(fraction*4)
-                    if current!=last:
+                    if master and current!=last:
                         print('Meep',step,thickness,padding,pol,('reference','sample')[phase],
                               f'{25*current[1]}%',flush=True)
                         last=current
 
                 c=dict(config,dx=step,pml=thickness,pad=padding,pol=pol)
-                state[pol]=native(c,w,scheduler,common,progress)
-                save(path,state)
+                state[pol]=native(c,w,scheduler,common,progress,memory_budget=memory_budget)
+                if master:
+                    save(path,state)
+                mp.all_wait()
             if pol in state:
                 meep[f'{step}/{thickness}/{padding}/{pol}']=state[pol]
 
@@ -116,6 +130,9 @@ def main():
             for step in COMPACT_STEPS:
                 run=thickness==args.compact_pml_nm and (run_grid(step) or (args.stage=='pml' and step==3000))
                 outline(step,thickness,COMPACT_PAD,run)
+
+    if not master:
+        return
 
     path=args.out/'projectors.json'
     rcwa=cached(path)

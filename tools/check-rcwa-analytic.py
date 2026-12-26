@@ -37,7 +37,42 @@ def peak_rss_bytes():
     return counters.peak_working_set
 
 
-def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None):
+def windows_memory_job(limit):
+    """Set a hard private-commit limit for this benchmark process."""
+    from ctypes import wintypes
+
+    class Basic(ctypes.Structure):
+        _fields_=[('process_time',ctypes.c_longlong),('job_time',ctypes.c_longlong),
+                  ('flags',wintypes.DWORD),('min_ws',ctypes.c_size_t),('max_ws',ctypes.c_size_t),
+                  ('processes',wintypes.DWORD),('affinity',ctypes.c_size_t),
+                  ('priority',wintypes.DWORD),('scheduling',wintypes.DWORD)]
+
+    class Extended(ctypes.Structure):
+        _fields_=[('basic',Basic),('io',ctypes.c_ulonglong*6),('process_memory',ctypes.c_size_t),
+                  ('job_memory',ctypes.c_size_t),('peak_process',ctypes.c_size_t),('peak_job',ctypes.c_size_t)]
+
+    kernel=ctypes.WinDLL('kernel32',use_last_error=True)
+    kernel.CreateJobObjectW.argtypes=(ctypes.c_void_p,wintypes.LPCWSTR)
+    kernel.CreateJobObjectW.restype=wintypes.HANDLE
+    kernel.GetCurrentProcess.restype=wintypes.HANDLE
+    kernel.SetInformationJobObject.argtypes=(wintypes.HANDLE,ctypes.c_int,ctypes.c_void_p,wintypes.DWORD)
+    kernel.AssignProcessToJobObject.argtypes=(wintypes.HANDLE,wintypes.HANDLE)
+    kernel.CloseHandle.argtypes=(wintypes.HANDLE,)
+    job=kernel.CreateJobObjectW(None,None)
+    if not job:
+        raise ctypes.WinError(ctypes.get_last_error())
+    settings=Extended()
+    settings.basic.flags=0x100  # JOB_OBJECT_LIMIT_PROCESS_MEMORY
+    settings.process_memory=limit
+    if not (kernel.SetInformationJobObject(job,9,ctypes.byref(settings),ctypes.sizeof(settings))
+            and kernel.AssignProcessToJobObject(job,kernel.GetCurrentProcess())):
+        code=ctypes.get_last_error()
+        kernel.CloseHandle(job)
+        raise ctypes.WinError(code)
+    return lambda: kernel.CloseHandle(job)
+
+
+def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memory_budget=None):
     """Meep rotated block and converging polygonal approximation of the ellipse."""
     import meep as mp
 
@@ -59,10 +94,35 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None):
     # Float arrays shrink, but Python, geometry, DFT shape/metadata and allocator
     # overhead do not scale at the same rate. Keep a separate fixed allowance.
     cell_bytes,pml_bytes=(384,320) if single else (640,512)
-    need=dict(kind='volume',ram=320*2**20+cell_bytes*nx*ny*nz+pml_bytes*nx*ny*(1+pml_cells),
+    ranks=mp.count_processors()
+    estimated=(320+96*(ranks-1))*2**20+cell_bytes*nx*ny*nz+pml_bytes*nx*ny*(1+pml_cells)
+    if memory_budget is not None and (sys.platform!='win32' or not single):
+        raise ValueError('The bounded benchmark requires a single-precision Windows Meep runtime.')
+    need=dict(kind='volume',ram=memory_budget or estimated,
               disk=32*2**20,vram=0,limits=[])
-    _,ticket=scheduler.check(need,True)
+    ticket=None
+    admission_error=None
+    if mp.am_master():
+        try:
+            _,ticket=scheduler.check(need,True)
+        except (OSError,ValueError) as error:
+            admission_error=error
+    if not mp.broadcast(0,admission_error is None):
+        if admission_error is not None:
+            raise admission_error
+        raise SystemExit(1)
+    close_job=None
     try:
+        if memory_budget is not None:
+            guard_error=None
+            try:
+                close_job=windows_memory_job(memory_budget//ranks)
+            except OSError as error:
+                guard_error=error
+            if not mp.and_to_all(guard_error is None):
+                if guard_error is not None:
+                    raise guard_error
+                raise SystemExit(1)
         notes=[]
         media=volume.material_data(c,range(len(c['objects'])),[wavelength],notes,{})
         if any(v[0][1]>0 for v in media.values()):
@@ -96,11 +156,17 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None):
 
         start=time.perf_counter()
         row,warnings=solver._point(mp,spec,0,progress,patch=geometry)
+        peak=peak_rss_bytes()
+        aggregate=int(mp.sum_to_all(float(peak)))
         return dict(row=row,orders=spec['orders'],planes_nm=spec['planes_nm'],warnings=notes+warnings,
                     precision='single' if single else 'double',reserved_ram_bytes=need['ram'],
-                    process_peak_rss_bytes=peak_rss_bytes(),elapsed_seconds=time.perf_counter()-start)
+                    process_peak_rss_bytes=peak,sum_rank_peak_rss_bytes=aggregate,ranks=ranks,
+                    elapsed_seconds=time.perf_counter()-start)
     finally:
-        scheduler.release(ticket)
+        if close_job is not None:
+            close_job()
+        if ticket is not None:
+            scheduler.release(ticket)
 
 
 def main():

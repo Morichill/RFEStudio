@@ -18,10 +18,12 @@ def main():
     parser.add_argument('--out',required=True,type=Path)
     parser.add_argument('--meep-cache',type=Path,help='reuse previously checked outline spectra')
     parser.add_argument('--gpu',type=int)
+    parser.add_argument('--extended',action='store_true',help='also solve the 841- and 961-harmonic bases')
     stage=parser.add_mutually_exclusive_group()
     stage.add_argument('--rcwa-only',action='store_true')
     stage.add_argument('--meep-only',action='store_true')
     args=parser.parse_args()
+    orders=(*ORDERS,14,15) if args.extended else ORDERS
     args.out.mkdir(parents=True,exist_ok=True)
     common=runpy.run_path(str(ROOT/'tools'/'check-yee-xy.py'))
     native=runpy.run_path(str(ROOT/'tools'/'check-rcwa-analytic.py'))['native_outline']
@@ -43,7 +45,7 @@ def main():
     rcwa=cached(rcwa_path)
     gpu=rcwa.setdefault('gpu',{})
     if not args.meep_only:
-        for order in ORDERS:
+        for order in orders:
             modes=(2*order+1)**2
             for pol in POLARIZATIONS:
                 c=dict(config,pol=pol,dx=min(STEPS))
@@ -55,7 +57,7 @@ def main():
                         save(rcwa_path,rcwa)
                     print('RCWA',key,f'A={rcwa[key]["row"]["A"]:.8f}',flush=True)
         if args.gpu is not None:
-            order=ORDERS[-1]
+            order=orders[-1]
             for pol in POLARIZATIONS:
                 c=dict(config,pol=pol,dx=min(STEPS))
                 for method in METHODS:
@@ -97,8 +99,8 @@ def main():
     rows=[]
     limits={}
     previous_step,last_step=STEPS[-2:]
-    last_modes=(2*ORDERS[-1]+1)**2
-    previous_modes=(2*ORDERS[-2]+1)**2
+    last_modes=(2*orders[-1]+1)**2
+    previous_modes=(2*orders[-2]+1)**2
     for pol in POLARIZATIONS:
         reference=meep[f'{last_step}/{pol}/outline']
         mesh_change=score(meep[f'{previous_step}/{pol}/outline'],reference,pol)
@@ -112,7 +114,7 @@ def main():
             gap=score(modal_reference,reference,pol)
             # Last-step changes give a comparison scale, not error bounds.
             limits[f'{pol}/{method}']=dict(meep_step_change=mesh_change,rcwa_order_change=modal_change,gap=gap)
-            for order in ORDERS:
+            for order in orders:
                 modes=(2*order+1)**2
                 record=rcwa[f'{pol}/{method}/{modes}']
                 change=score(record,modal_reference,pol)

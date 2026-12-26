@@ -75,21 +75,30 @@ def prepare(arches, offline):
                                               if p.startswith(("tools/include/", "tools/libs/"))])
 
 
-def build_directory(arch, single):
-    return DEPS / arch / ("build-single" if single else "build")
+def build_directory(arch, single, mpi=False):
+    name = "build-single" if single else "build"
+    return DEPS / arch / (name+"-mpi" if mpi else name)
 
 
-def compile_meep(arch, single=False, jobs=6):
+def compile_meep(arch, single=False, jobs=6, msmpi=None):
     target = {"amd64": "x86_64", "arm64": "aarch64"}[arch]
     dep = DEPS / arch
-    obj = build_directory(arch, single)
+    obj = build_directory(arch, single, msmpi is not None)
     obj.mkdir(exist_ok=True)
     src, py = MEEP / "src", MEEP / "python"
     inc = [obj, src, src/"support", py, CTL/"src", CTL/"utils", dep/"tools/include",
            dep/"pkgs/numpy/_core/include"]
     includes = ["-I" + str(p) for p in inc]
     precision = f"#define MEEP_SINGLE {int(single)}"
-    (obj/"config.h").write_text(CONFIG.replace("#define MEEP_SINGLE 0", precision))
+    config = CONFIG.replace("#define MEEP_SINGLE 0", precision)
+    libraries = [dep/"tools/libs/python313.lib"]
+    if msmpi is not None:
+        config += "#define HAVE_MPI 1\n"
+        includes.append("-I"+str(msmpi))
+        library = obj/"libmsmpi.dll.a"
+        run(LLVM/"llvm-dlltool.exe", "-m", "i386:x86-64", "-d", msmpi/"msmpi.def", "-l", library)
+        libraries.append(library)
+    (obj/"config.h").write_text(config)
     (obj/"meep").mkdir(exist_ok=True)
     (obj/"meep/meep-config.h").write_text(precision + "\n")
 
@@ -127,13 +136,12 @@ def compile_meep(arch, single=False, jobs=6):
     sources += sorted(p for p in src.glob("*.cpp") if p.name != "sphere-quad.cpp")
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         objects = list(pool.map(build, sources))
-    run(compiler(True), "-static", "-shared", "-s", *objects,
-        dep/"tools/libs/python313.lib", "-o", obj/"_meep.pyd")
+    run(compiler(True), "-static", "-shared", "-s", *objects, *libraries, "-o", obj/"_meep.pyd")
 
 
-def install_runtime(arch, dest, single=False):
+def install_runtime(arch, dest, single=False, mpi=False):
     dep = DEPS / arch
-    obj = build_directory(arch, single)
+    obj = build_directory(arch, single, mpi)
     dest.mkdir(parents=True)
     with zipfile.ZipFile(CACHE / (arch+".zip")) as python:
         python.extractall(dest)
@@ -195,6 +203,8 @@ if __name__ == "__main__":
     parser.add_argument("--single", action="store_true", help="build an isolated single-precision runtime")
     parser.add_argument("--runtime", type=Path, help="install an unpacked runtime into a new directory")
     parser.add_argument("--jobs", type=int, default=6)
+    parser.add_argument("--msmpi", type=Path, help="directory containing Microsoft's mpi.h and msmpi.def")
+    parser.add_argument("--mpi4py-wheel", type=Path, help="local CPython 3.13 x64 Windows mpi4py wheel")
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error("--jobs must be positive")
@@ -202,11 +212,22 @@ if __name__ == "__main__":
         parser.error("--single requires --runtime to preserve the packaged runtime")
     if args.runtime is not None and (args.arch == "all" or args.runtime.exists()):
         parser.error("--runtime requires one architecture and a new directory")
+    if args.msmpi is not None:
+        sdk_ready=all((args.msmpi/name).is_file() for name in ("mpi.h", "msmpi.def"))
+        wheel=args.mpi4py_wheel
+        if (args.arch != "amd64" or args.runtime is None or not sdk_ready or wheel is None
+                or not wheel.is_file() or not wheel.name.endswith("-cp313-cp313-win_amd64.whl")):
+            parser.error("--msmpi requires amd64, a new runtime directory, mpi.h, msmpi.def and --mpi4py-wheel")
+    elif args.mpi4py_wheel is not None:
+        parser.error("--mpi4py-wheel requires --msmpi")
     arches = ("amd64", "arm64") if args.arch == "all" else (args.arch,)
     prepare(arches, args.offline)
     for arch in arches:
-        compile_meep(arch, args.single, args.jobs)
+        compile_meep(arch, args.single, args.jobs, args.msmpi)
         if args.runtime is None:
             package_runtime(arch)
         else:
-            install_runtime(arch, args.runtime, args.single)
+            install_runtime(arch, args.runtime, args.single, args.msmpi is not None)
+            if args.mpi4py_wheel is not None:
+                with zipfile.ZipFile(args.mpi4py_wheel) as archive:
+                    archive.extractall(args.runtime)

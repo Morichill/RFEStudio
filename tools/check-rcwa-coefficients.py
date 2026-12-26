@@ -25,6 +25,8 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out',required=True,type=Path)
     parser.add_argument('--gpu',required=True,type=int)
+    parser.add_argument('--extended',action='store_true',help='check also 841 and 961 harmonics')
+    parser.add_argument('--refine-projector',action='store_true',help='also sample the largest projector at ×4')
     args=parser.parse_args()
     args.out.mkdir(parents=True,exist_ok=True)
     fixture=json.loads((ROOT/'examples/RFE_Floquet_Analytic_Normals.optics.json')
@@ -46,9 +48,11 @@ def main():
     nx,ny,_=volume.bounds(c)
     scheduler=capacity.Scheduler(args.out)
     results={}
-    for order in (11,13):
+    orders=(11,13,14,15) if args.extended else (11,13)
+    for order in orders:
         count=(2*order+1)**2
-        sizes=rcwa.gpu_sizes(nx,ny,order,order,'analytic',max(len(shapes) for _,shapes in patterned),2)
+        refine=args.refine_projector and order==orders[-1]
+        sizes=rcwa.gpu_sizes(nx,ny,order,order,'analytic',max(len(shapes) for _,shapes in patterned),4 if refine else 2)
         vram=RESERVE+sum(sizes)
         # Two dense material matrix pairs plus construction temporaries and the driver.
         need=dict(kind='volume',ram=160*2**20+192*count**2+128*nx*ny+vram,disk=8*2**20,vram=vram,limits=[])
@@ -57,6 +61,7 @@ def main():
             with closing(GPU(args.gpu,1,rcwa_sizes=sizes)) as gpu:
                 m,n=rcwa.harmonics(order,order)
                 errors=[]
+                refinements=[]
                 for section,shapes in patterned:
                     params=section.background,shapes,epsilon,m,n,order,order,c
                     host=rcwa.shape_convolution(*params,None)
@@ -65,10 +70,21 @@ def main():
                     host_p=rcwa.projector_coefficients(weights,order,order,None)
                     device_p=rcwa.projector_coefficients(weights,order,order,gpu)
                     errors.append([max_error(*pair) for pair in zip((*host,*host_p),(*device,*device_p))])
+                    if refine:
+                        fine=dict(c,lab=dict(c['lab'],rcwa_projector_refinement=4))
+                        weights=rcwa.contour_projector(section,shapes,fine,True)
+                        fine_host=rcwa.projector_coefficients(weights,order,order,None)
+                        fine_device=rcwa.projector_coefficients(weights,order,order,gpu)
+                        refinements.append((max_error(fine_host,fine_device),max_error(fine_host,host_p)))
                 values=np.max(errors,axis=0).tolist()
                 if max(values)>=1.e-10:
                     raise ArithmeticError(f'OpenCL coefficient mismatch at {count} harmonics: {values}')
                 results[str(count)]=dict(zip(('epsilon','inverse_epsilon','projector_xx','projector_xy'),values))
+                if refine:
+                    parity,change=np.max(refinements,axis=0).tolist()
+                    if parity>=1.e-10:
+                        raise ArithmeticError(f'OpenCL ×4 projector mismatch at {count} harmonics: {parity}')
+                    results[str(count)].update(projector_x4_gpu_error=parity,projector_x4_change=change)
                 name=gpu.name
         finally:
             scheduler.release(ticket)

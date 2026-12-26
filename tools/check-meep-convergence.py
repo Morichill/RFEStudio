@@ -51,25 +51,39 @@ def refinement_scale(gap,yee,harmonic):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out',required=True,type=Path)
-    parser.add_argument('--baseline',type=Path,default=ROOT/'docs/validation/meep-1um.json')
+    parser.add_argument('--baseline',type=Path)
     parser.add_argument('--rcwa-cache',required=True,type=Path)
     parser.add_argument('--fine',type=Path,action='append',default=[],help='FP32 Meep 750 nm run directory')
     parser.add_argument('--double',type=Path,action='append',default=[],help='FP64 Meep 1000 nm run directory')
+    parser.add_argument('--finer',type=Path,action='append',default=[],help='FP32 Meep 500 nm run directory')
+    parser.add_argument('--extended',action='store_true',help='use the published 750 nm baseline and 961 harmonics')
     parser.add_argument('--partial',action='store_true',help='allow missing new points for a status report')
     args=parser.parse_args()
     common=runpy.run_path(str(ROOT/'tools/check-yee-xy.py'))
     score=common['scores']
-    baseline=load(args.baseline)
+    baseline_path=args.baseline or ROOT/'docs/validation'/('meep-075.json' if args.extended else 'meep-1um.json')
+    baseline=load(baseline_path)
     cache=load(args.rcwa_cache)
-    fixture=baseline['rcwa']['fixture']
+    fixture=baseline['fixture'] if args.extended else baseline['rcwa']['fixture']
     if cache['fixture']!=fixture:
         parser.error('RCWA cache and Meep baseline must use the same fixture.')
+    if args.extended and (args.fine or args.double):
+        parser.error('The extended baseline already includes 750 nm FP32 and 1000 nm FP64.')
+    if args.finer and not args.extended:
+        parser.error('--finer requires --extended.')
     try:
-        fine=points(args.fine,750,'single',fixture)
-        double=points(args.double,1000,'double',fixture)
+        if args.extended:
+            fine=points(args.finer,500,'single',fixture)
+            double={pol:baseline['meep'][f'1000/double/{pol}'] for pol in POLARIZATIONS}
+        else:
+            fine=points(args.fine,750,'single',fixture)
+            double=points(args.double,1000,'double',fixture)
     except (OSError,ValueError) as error:
         parser.error(str(error))
-    missing=[f'{name}/{pol}' for name,available in (('750 FP32',fine),('1000 FP64',double))
+    smallest=500 if args.extended else 750
+    steps=(*STEPS,500) if args.extended else STEPS
+    counts=(729,841,961) if args.extended else BASIS
+    missing=[f'{name}/{pol}' for name,available in ((f'{smallest} FP32',fine),('1000 FP64',double))
              for pol in POLARIZATIONS if pol not in available]
     if missing and not args.partial:
         parser.error('Missing results: '+', '.join(missing))
@@ -79,18 +93,21 @@ def main():
     meep={}
     rcwa={}
     for pol in POLARIZATIONS:
-        grid={step:baseline['meep'][f'{step}/{PML}/{PAD}/{pol}'] for step in (1500,1000)}
+        if args.extended:
+            grid={step:baseline['meep'][f'{step}/single/{pol}'] for step in STEPS}
+        else:
+            grid={step:baseline['meep'][f'{step}/{PML}/{PAD}/{pol}'] for step in (1500,1000)}
         if any(point.get('precision')!='single' for point in grid.values()):
             parser.error('The baseline must contain paired FP32 Meep 1500/1000 nm points.')
         if pol in fine:
-            grid[750]=fine[pol]
+            grid[smallest]=fine[pol]
         for step,record in grid.items():
             meep[f'{step}/single/{pol}']=record
         if pol in double:
             meep[f'1000/double/{pol}']=double[pol]
 
         basis={f'{pol}/{method}/{count}':cache[f'{pol}/{method}/{count}']
-               for method in METHODS for count in BASIS}
+               for method in METHODS for count in counts}
         rcwa.update(basis)
         expected=(-fixture['r'],fixture['depth']+fixture['t'])
         selected=[*grid.values(),*basis.values()]
@@ -106,7 +123,7 @@ def main():
                 parser.error(f'Incompatible wavelength, reference planes, power or orders for {pol}.')
 
         yee=[]
-        valid=[step for step in STEPS if step in grid]
+        valid=[step for step in steps if step in grid]
         for coarse,step in zip(valid,valid[1:]):
             row=compare('Meep Yee spacing',pol,'',f'{step}/single',f'{coarse}/single',grid[step],grid[coarse],score)
             yee.append(row)
@@ -114,16 +131,17 @@ def main():
         if pol in double:
             rows.append(compare('Meep FP32 to FP64',pol,'','1000/single','1000/double',grid[1000],double[pol],score))
         for method in METHODS:
-            low,high=(basis[f'{pol}/{method}/{count}'] for count in BASIS)
-            harmonic=compare('RCWA basis',pol,method,str(BASIS[1]),str(BASIS[0]),high,low,score)
-            rows.append(harmonic)
+            for low_count,high_count in zip(counts,counts[1:]):
+                low,high=(basis[f'{pol}/{method}/{count}'] for count in (low_count,high_count))
+                harmonic=compare('RCWA basis',pol,method,str(high_count),str(low_count),high,low,score)
+                rows.append(harmonic)
             for step in valid:
-                gap=compare('RCWA to Meep',pol,method,str(BASIS[1]),f'{step}/single',high,grid[step],score)
+                gap=compare('RCWA to Meep',pol,method,str(counts[-1]),f'{step}/single',high,grid[step],score)
                 rows.append(gap)
-                if step==750:
+                if step==smallest:
                     diagnostic.append(dict(pol=pol,method=method,**refinement_scale(gap,yee[-1],harmonic)))
 
-    gpu=cache.get('gpu') or baseline['rcwa']['gpu']
+    gpu=cache.get('gpu') or (baseline['gpu'] if args.extended else baseline['rcwa']['gpu'])
     args.out.mkdir(parents=True,exist_ok=True)
     common['solver']._save(args.out/'report.json',dict(fixture=fixture,pml_nm=PML,pad_nm=PAD,missing=missing,
         meep=meep,rcwa=rcwa,gpu=gpu,comparisons=rows,diagnostic=diagnostic))
