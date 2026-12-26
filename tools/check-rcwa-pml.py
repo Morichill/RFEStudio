@@ -136,10 +136,11 @@ def main():
 
                 def progress(_,phase,fraction):
                     nonlocal last
-                    current=phase,int(fraction*4)
+                    percent=max(p for p in (0,1,5,25,50,75,100) if p<=fraction*100)
+                    current=phase,percent
                     if master and current!=last:
                         print('Meep',step,thickness,padding,pol,('reference','sample')[phase],
-                              f'{25*current[1]}%',flush=True)
+                              f'{percent}%',flush=True)
                         last=current
 
                 c=dict(config,dx=step,pml=thickness,pad=padding,pol=pol)
