@@ -8,7 +8,8 @@ import runpy
 
 ROOT=Path(__file__).resolve().parents[1]
 POLARIZATIONS=('s','p')
-STEPS=(3000,2400,2000,1500,1000)
+STEPS=(3000,2400,2000,1500,1000,750)
+COMPACT_STEPS=(3000,1500,1000,750)
 STANDARD_PML=72000
 THICK_PML=144000
 COMPACT_PAD=12000
@@ -31,7 +32,7 @@ def main():
                         help='Yee spacing for the isolated PML doubling test')
     parser.add_argument('--only-step-nm',type=int,choices=STEPS,help='run just this Yee spacing in grid stage')
     parser.add_argument('--polarization',choices=POLARIZATIONS,help='restrict a run to one incident polarization')
-    parser.add_argument('--compact',action='store_true',help='use 36 µm PML and 12 µm padding for the 1 µm run')
+    parser.add_argument('--compact',action='store_true',help='include the cell with 12 µm padding and compact PML')
     parser.add_argument('--compact-pml-nm',type=int,choices=COMPACT_PMLS,default=COMPACT_PMLS[0],
                         help='PML thickness to run in the compact cell')
     args=parser.parse_args()
@@ -99,10 +100,11 @@ def main():
                 meep[f'{step}/{thickness}/{padding}/{pol}']=state[pol]
 
     def run_grid(step):
-        return args.stage in ('all','grid') and args.only_step_nm in (None,step)
+        selected=args.only_step_nm==step or (args.only_step_nm is None and step>=1000)
+        return args.stage in ('all','grid') and selected
 
     for step in STEPS:
-        run_standard=not args.compact or (args.only_step_nm is None and step!=STEPS[-1])
+        run_standard=not args.compact or (args.only_step_nm is None and step>1000)
         standard_grid=run_grid(step) and run_standard
         run_pml=args.stage in ('all','pml') and step==args.pml_step_nm
         outline(step,STANDARD_PML,config['pad'],standard_grid or run_pml)
@@ -111,7 +113,7 @@ def main():
         outline(step,THICK_PML,config['pad'],run)
     if args.compact:
         for thickness in COMPACT_PMLS:
-            for step in (3000,1500,1000):
+            for step in COMPACT_STEPS:
                 run=thickness==args.compact_pml_nm and (run_grid(step) or (args.stage=='pml' and step==3000))
                 outline(step,thickness,COMPACT_PAD,run)
 

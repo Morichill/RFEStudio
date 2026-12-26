@@ -1,0 +1,107 @@
+{
+  "fixture": {
+    "objects": [
+      {
+        "enabled": true,
+        "shape": "box",
+        "op": "add",
+        "x": -18000,
+        "y": -9000,
+        "z": 6000,
+        "a": 27000,
+        "b": 15000,
+        "h": 12000,
+        "rx": 0,
+        "ry": 0,
+        "rz": 32,
+        "n": 1.7,
+        "k": 0.13,
+        "wall": 1,
+        "name": "Поворотный прямоугольный островок",
+        "color": "#73b3df",
+        "mat": ""
+      },
+      {
+        "enabled": true,
+        "shape": "cylinder",
+        "op": "add",
+        "x": 17000,
+        "y": 12000,
+        "z": 6000,
+        "a": 30000,
+        "b": 20000,
+        "h": 12000,
+        "rx": 0,
+        "ry": 0,
+        "rz": -20,
+        "n": 1.95,
+        "k": 0.16,
+        "wall": 1,
+        "name": "Эллиптический островок",
+        "color": "#c69265",
+        "mat": ""
+      },
+      {
+        "enabled": true,
+        "shape": "box",
+        "op": "add",
+        "x": 0,
+        "y": 0,
+        "z": 24000,
+        "a": 84000,
+        "b": 84000,
+        "h": 24000,
+        "rx": 0,
+        "ry": 0,
+        "rz": 0,
+        "n": 1.5,
+        "k": 0.04,
+        "wall": 1,
+        "name": "Поглощающая подложка",
+        "color": "#8ba674",
+        "mat": ""
+      }
+    ],
+    "axes": [],
+    "px": 84000,
+    "py": 84000,
+    "depth": 36000,
+    "dx": 3000,
+    "theta": 22,
+    "phi": 36,
+    "pol": "s",
+    "kx": 0,
+    "ky": 0,
+    "fixed": false,
+    "r": 36000,
+    "t": 36000,
+    "pad": 36000,
+    "pml": 72000,
+    "decay": 22,
+    "lo": 72000,
+    "hi": 72000,
+    "count": 1,
+    "study35": {
+      "kind": "floquet",
+      "I": 1000
+    }
+  },
+  "device": "OpenCL FP64 · Advanced Micro Devices, Inc. gfx90c",
+  "adapter": 0,
+  "geometry_nm": 1500,
+  "projector_refinement": 2,
+  "bases": {
+    "529": {
+      "epsilon": 1.1860359083043012e-16,
+      "inverse_epsilon": 3.099529033643723e-17,
+      "projector_xx": 6.161737786669619e-15,
+      "projector_xy": 1.8318679906315083e-15
+    },
+    "729": {
+      "epsilon": 1.198465846080909e-16,
+      "inverse_epsilon": 3.132171988336546e-17,
+      "projector_xx": 6.161737786669619e-15,
+      "projector_xy": 1.8318679906315083e-15
+    }
+  }
+}
