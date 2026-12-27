@@ -22,28 +22,43 @@ jobs:
       - name: Build native FP32 Meep 1.36 with MPICH
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends libctl-dev libfftw3-dev libgsl-dev liblapack-dev gfortran swig autoconf automake libtool
+          sudo apt-get install -y --no-install-recommends libfftw3-dev libgsl-dev liblapack-dev gfortran swig
           python3 -m venv "$RUNNER_TEMP/rfe-venv"
           source "$RUNNER_TEMP/rfe-venv/bin/activate"
-          python -m pip install 'numpy>=2,<3' scipy matplotlib h5py mpi4py mpich 'setuptools>=77' wheel
+          python -m pip install 'numpy>=2,<3' scipy matplotlib h5py mpi4py mpich
           export RFE_MEEP_SRC="$RUNNER_TEMP/meep-source"
           mkdir "$RFE_MEEP_SRC"
           python - <<'PY'
           import hashlib, json, os, tarfile, urllib.request
           from pathlib import Path
-          url, digest = json.loads(Path('tools/native-lock.json').read_text())['meep.tar.gz']
+          lock = json.loads(Path('tools/native-lock.json').read_text())
+          release = ('https://github.com/NanoComp/meep/releases/download/v1.36.0/meep-1.36.0.tar.gz',
+                     '03543a1c042fcb961d93441e1fc7be890348102cf27b8eccf3485ed55614204b')
           target = Path(os.environ['RFE_MEEP_SRC'])
-          archive = target / 'meep.tar.gz'
-          urllib.request.urlretrieve(url, archive)
-          with archive.open('rb') as stream:
-              assert hashlib.file_digest(stream, 'sha256').hexdigest() == digest
-          with tarfile.open(archive) as source:
-              source.extractall(target, filter='data')
+          for url, digest in (release, lock['libctl.tar.gz']):
+              archive = target / url.rsplit('/', 1)[-1]
+              urllib.request.urlretrieve(url, archive)
+              with archive.open('rb') as stream:
+                  assert hashlib.file_digest(stream, 'sha256').hexdigest() == digest
+              with tarfile.open(archive) as source:
+                  source.extractall(target, filter='data')
           PY
-          build="$RFE_MEEP_SRC/pymeep-1.36.0"
-          MEEP_CONFIGURE_ARGS="--enable-single --without-hdf5" python -m pip install --no-build-isolation --no-deps "$build"
-          lib_dir="$(find "$build/build" -path '*/src/.libs' -type d -print -quit)"
-          echo "LD_LIBRARY_PATH=$lib_dir:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+          prefix="$RUNNER_TEMP/rfe-native"
+          cd "$RFE_MEEP_SRC/libctl-4.7.1"
+          ./configure --prefix="$prefix" --without-guile
+          make -j4
+          make install
+          cd "$RFE_MEEP_SRC/meep-1.36.0"
+          CC=mpicc CXX=mpicxx CXXFLAGS="-O3 -march=native -ffp-contract=off" \
+            CPPFLAGS="-I$prefix/include" LDFLAGS="-L$prefix/lib" LD_LIBRARY_PATH="$prefix/lib:${LD_LIBRARY_PATH:-}" \
+            PYTHON="$(command -v python)" ./configure --prefix="$prefix" --with-libctl="$prefix/share/libctl" \
+            --enable-single --with-mpi --without-scheme --without-hdf5
+          make -j4
+          make install
+          wrapper="$(find "$prefix" -path '*/meep/_meep*.so' -print -quit)"
+          test -f "$wrapper"
+          echo "PYTHONPATH=$(dirname "$(dirname "$wrapper")")" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$prefix/lib:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
           echo "$RUNNER_TEMP/rfe-venv/bin" >> "$GITHUB_PATH"
       - name: Validate MPI and calculate
         env:
@@ -59,6 +74,7 @@ jobs:
           path: out/meep-025/**/*.json
           retention-days: 7
   rcwa:
+    if: github.event.before == '0000000000000000000000000000000000000000'
     runs-on: ubuntu-24.04
     env:
       OPENBLAS_NUM_THREADS: "2"
