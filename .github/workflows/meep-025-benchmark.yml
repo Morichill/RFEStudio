@@ -49,7 +49,7 @@ jobs:
           make -j4
           make install
           cd "$RFE_MEEP_SRC/meep-1.36.0"
-          cp "$RFE_MEEP_SRC/pymeep-1.36.0/python/numpy.i" python/
+          cp "$RFE_MEEP_SRC/pymeep-1.36.0/python/"{numpy,vec,mpb}.i python/
           python - <<'PY'
           from pathlib import Path
           source = Path('python/meep.i')
