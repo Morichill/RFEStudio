@@ -1,0 +1,78 @@
+name: Meep 250 nm convergence benchmark
+on:
+  push:
+    branches: [bench/meep-025]
+permissions:
+  contents: read
+jobs:
+  meep:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        pol: [s, p]
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MEEP_BUILD_JOBS: "4"
+      MPLBACKEND: Agg
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Build native FP32 Meep 1.36 with MPICH
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libctl-dev libfftw3-dev libgsl-dev liblapack-dev gfortran swig autoconf automake libtool
+          python3 -m venv "$RUNNER_TEMP/rfe-venv"
+          source "$RUNNER_TEMP/rfe-venv/bin/activate"
+          python -m pip install 'numpy>=2,<3' scipy matplotlib h5py mpi4py mpich 'setuptools>=77' wheel
+          export RFE_MEEP_SRC="$RUNNER_TEMP/meep-source"
+          mkdir "$RFE_MEEP_SRC"
+          python - <<'PY'
+          import hashlib, json, os, tarfile, urllib.request
+          from pathlib import Path
+          url, digest = json.loads(Path('tools/native-lock.json').read_text())['meep.tar.gz']
+          target = Path(os.environ['RFE_MEEP_SRC'])
+          archive = target / 'meep.tar.gz'
+          urllib.request.urlretrieve(url, archive)
+          with archive.open('rb') as stream:
+              assert hashlib.file_digest(stream, 'sha256').hexdigest() == digest
+          with tarfile.open(archive) as source:
+              source.extractall(target, filter='data')
+          PY
+          build="$RFE_MEEP_SRC/pymeep-1.36.0"
+          MEEP_CONFIGURE_ARGS="--enable-single --without-hdf5" python -m pip install --no-build-isolation --no-deps "$build"
+          lib_dir="$(find "$build/build" -path '*/src/.libs' -type d -print -quit)"
+          echo "LD_LIBRARY_PATH=$lib_dir:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/rfe-venv/bin" >> "$GITHUB_PATH"
+      - name: Validate MPI and calculate
+        env:
+          POL: ${{ matrix.pol }}
+        run: |
+          mpiexec -n 4 python -c "import meep as m; assert m.is_single_precision() and m.count_processors() == 4"
+          mpiexec -n 4 python tools/check-rcwa-pml.py --out "out/meep-025/control-$POL" --stage grid --only-step-nm 3000 --polarization "$POL" --compact --memory-budget-mib 1600 --fold-reference --axial-chunks
+          mpiexec -n 4 python tools/check-rcwa-pml.py --out "out/meep-025/$POL" --stage grid --only-step-nm 250 --polarization "$POL" --compact --memory-budget-mib 12700 --fold-reference --axial-chunks
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: meep-025-${{ matrix.pol }}
+          path: out/meep-025/**/*.json
+          retention-days: 7
+  rcwa:
+    runs-on: ubuntu-24.04
+    env:
+      OPENBLAS_NUM_THREADS: "2"
+      OMP_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Calculate 1369 and 1521 harmonics
+        run: |
+          python3 -m venv "$RUNNER_TEMP/rfe-rcwa"
+          source "$RUNNER_TEMP/rfe-rcwa/bin/activate"
+          python -m pip install numpy scipy
+          python tools/check-rcwa-limit.py --out out/rcwa-025 --rcwa-only --orders 18 19
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rcwa-025
+          path: out/rcwa-025/rcwa.json
+          retention-days: 7
