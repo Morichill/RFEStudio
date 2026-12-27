@@ -45,7 +45,7 @@ jobs:
           PY
           prefix="$RUNNER_TEMP/rfe-native"
           cd "$RFE_MEEP_SRC/libctl-4.7.1"
-          ./configure --prefix="$prefix" --without-guile
+          CFLAGS="-O2 -fPIC" ./configure --prefix="$prefix" --without-guile
           make -j4
           make install
           cd "$RFE_MEEP_SRC/meep-1.36.0"
