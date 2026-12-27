@@ -232,7 +232,8 @@ def yee_boundary(options):
     return shifts,smooth
 
 
-def _point(mp, spec, i, update, patch=None, *, fold_reference=False, sample_chunks=None):
+def _point(mp, spec, i, update, patch=None, *, fold_reference=False, sample_chunks=None,
+           sample_checkpoint=None):
     periodic = _periodic(spec)
     wavelength = spec["wavelengths"][i]
     wave = wavelength / 1000
@@ -359,7 +360,22 @@ def _point(mp, spec, i, update, patch=None, *, fold_reference=False, sample_chun
         if not fold_reference:
             sample.load_minus_flux_data(front,data)
         if spec.get('capture'):cap.add(sample,True)
-        sample.run(mp.at_every(wave/2,callback),until=run_time)
+        end_time=run_time
+        if sample_checkpoint:
+            path,resuming=sample_checkpoint
+            if resuming:
+                sample.init_sim()
+                sample.load_fields(str(path),single_parallel_file=False)
+                start_time=sample.round_time()
+                if not 0<start_time<check_time:
+                    raise ValueError('Контрольная точка находится вне допустимого временного интервала.')
+                end_time-=start_time
+            else:
+                end_time*=.6
+        sample.run(mp.at_every(wave/2,callback),until=end_time)
+        if sample_checkpoint and not resuming:
+            sample.dump_fields(str(path),single_parallel_file=False)
+            return None,[]
         if spec.get('capture'):cap.read(sample,True)
         R,T=flux_values()
     finally:

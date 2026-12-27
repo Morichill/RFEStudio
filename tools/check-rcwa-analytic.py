@@ -101,7 +101,7 @@ def linux_memory_limit(limit):
 
 
 def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memory_budget=None,
-                   fold_reference=False,axial_chunks=False):
+                   fold_reference=False,axial_chunks=False,checkpoint=None,resume=False):
     """Meep rotated block and converging polygonal approximation of the ellipse."""
     import meep as mp
 
@@ -127,8 +127,10 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memor
     estimated=(320+96*(ranks-1))*2**20+cell_bytes*nx*ny*nz+pml_bytes*nx*ny*(1+pml_cells)
     if memory_budget is not None and (sys.platform not in ('win32','linux') or not single):
         raise ValueError('The bounded benchmark requires a single-precision Windows or Linux Meep runtime.')
-    need=dict(kind='volume',ram=memory_budget or estimated,
-              disk=32*2**20,vram=0,limits=[])
+    disk=32*2**20
+    if checkpoint is not None and not resume:
+        disk+=128*nx*ny*nz
+    need=dict(kind='volume',ram=memory_budget or estimated,disk=disk,vram=0,limits=[])
     ticket=None
     admission_error=None
     if mp.am_master():
@@ -186,15 +188,41 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memor
 
         start=time.perf_counter()
         layout=native_slab_chunks(mp,c) if axial_chunks else None
+        checkpoint_file=None
+        if checkpoint is not None:
+            manifest=checkpoint/'run.json'
+            parameters=dict(config=c,wavelength=wavelength,version=mp.__version__,ranks=ranks,
+                            precision='single' if single else 'double')
+            path=checkpoint/f'rank-{mp.my_rank()}.h5'
+            if resume:
+                compatible=False
+                try:
+                    compatible=path.is_file() and json.loads(manifest.read_text('utf-8'))==parameters
+                except (OSError,ValueError):
+                    pass
+                if not mp.and_to_all(compatible):
+                    raise ValueError('Checkpoint files and benchmark setup must match on every MPI rank.')
+            else:
+                checkpoint.mkdir(parents=True,exist_ok=True)
+                if not mp.and_to_all(not path.exists() and not manifest.exists()):
+                    raise ValueError('Choose an empty checkpoint directory.')
+            checkpoint_file=(path,resume)
         row,warnings=solver._point(mp,spec,0,progress,patch=geometry,fold_reference=fold_reference,
-                                   sample_chunks=layout)
+                                   sample_chunks=layout,sample_checkpoint=checkpoint_file)
+        if row is None:
+            mp.all_wait()
+            if mp.am_master():
+                solver._save(manifest,parameters)
+            mp.all_wait()
+            return None
         peak=peak_rss_bytes()
         aggregate=int(mp.sum_to_all(float(peak)))
         return dict(row=row,orders=spec['orders'],planes_nm=spec['planes_nm'],warnings=notes+warnings,
                     precision='single' if single else 'double',reserved_ram_bytes=need['ram'],
                     process_peak_rss_bytes=peak,sum_rank_peak_rss_bytes=aggregate,ranks=ranks,
                     reference='folded' if fold_reference else 'full',
-                    partition='axial bands' if axial_chunks else 'default',elapsed_seconds=time.perf_counter()-start)
+                    partition='axial bands' if axial_chunks else 'default',elapsed_seconds=time.perf_counter()-start,
+                    **({'resumed':True} if resume else {}))
     finally:
         if close_job is not None:
             close_job()

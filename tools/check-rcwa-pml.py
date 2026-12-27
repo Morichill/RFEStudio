@@ -68,7 +68,14 @@ def main():
     parser.add_argument('--fold-reference',action='store_true',help='use a four-cell vacuum Bloch reference in X and Y')
     parser.add_argument('--axial-chunks',action='store_true',
                         help='isolate the material in axial bands over two or four MPI ranks')
+    checkpoints=parser.add_mutually_exclusive_group()
+    checkpoints.add_argument('--write-checkpoint',type=Path,help='save the sample fields and DFT at 60%% of its runtime')
+    checkpoints.add_argument('--resume-checkpoint',type=Path,help='continue an identical saved benchmark')
     args=parser.parse_args()
+    checkpoint=args.write_checkpoint or args.resume_checkpoint
+    if checkpoint is not None and (sys.platform!='linux' or not args.fold_reference or not args.axial_chunks
+                                   or args.memory_budget_mib is None):
+        parser.error('Checkpoints require bounded Linux MPI runs with HDF5, folded reference and axial chunks.')
     if args.memory_budget_mib is not None and (args.memory_budget_mib<=0 or args.stage!='grid'
             or args.only_step_nm is None or args.polarization is None or sys.platform not in ('win32','linux')):
         parser.error('A hard memory budget requires Windows or Linux, a positive size and a single grid and polarization.')
@@ -151,8 +158,12 @@ def main():
                     if memory_budget is not None:
                         state.update(cached(path))
                     if pol not in state:
-                        state[pol]=native(c,w,scheduler,common,progress,memory_budget=memory_budget,
-                                          fold_reference=args.fold_reference,axial_chunks=args.axial_chunks)
+                        result=native(c,w,scheduler,common,progress,memory_budget=memory_budget,
+                                      fold_reference=args.fold_reference,axial_chunks=args.axial_chunks,
+                                      checkpoint=checkpoint,resume=args.resume_checkpoint is not None)
+                        if result is None:
+                            return
+                        state[pol]=result
                         if master:
                             save(path,state)
                         mp.all_wait()
