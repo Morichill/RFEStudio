@@ -1,12 +1,12 @@
 name: Meep 250 nm convergence benchmark
 on:
   push:
-    branches: [bench/meep-025, bench/meep-025-retry-p, bench/meep-025-retry-s]
+    branches: [bench/meep-025, bench/meep-025-retry-p, bench/meep-025-retry-s, bench/meep-025-arm]
 permissions:
   contents: read
 jobs:
   meep:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.ref_name == 'bench/meep-025-arm' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 360
     strategy:
       fail-fast: false
@@ -58,7 +58,9 @@ jobs:
           assert '%module meep' in wrapper
           source.write_text(wrapper.replace('%module meep', '%module meep\n%ignore meep::fields::populate_maxwell_dielectric;', 1))
           PY
-          CC=mpicc CXX=mpicxx CXXFLAGS="-O3 -march=native -ffp-contract=off" \
+          native_arch="-march=native"
+          if [ "$(uname -m)" = aarch64 ]; then native_arch="-mcpu=native"; fi
+          CC=mpicc CXX=mpicxx CXXFLAGS="-O3 $native_arch -fopenmp-simd -ffp-contract=off" \
             CPPFLAGS="-I$prefix/include" LDFLAGS="-L$prefix/lib" LD_LIBRARY_PATH="$prefix/lib:${LD_LIBRARY_PATH:-}" \
             PYTHON="$(command -v python)" ./configure --prefix="$prefix" --with-libctl="$prefix/share/libctl" \
             --enable-maintainer-mode --enable-single --with-mpi --without-scheme --without-hdf5
