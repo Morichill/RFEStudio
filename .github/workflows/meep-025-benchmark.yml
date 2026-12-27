@@ -35,7 +35,7 @@ jobs:
           release = ('https://github.com/NanoComp/meep/releases/download/v1.36.0/meep-1.36.0.tar.gz',
                      '03543a1c042fcb961d93441e1fc7be890348102cf27b8eccf3485ed55614204b')
           target = Path(os.environ['RFE_MEEP_SRC'])
-          for url, digest in (release, lock['libctl.tar.gz']):
+          for url, digest in (release, lock['libctl.tar.gz'], lock['meep.tar.gz']):
               archive = target / url.rsplit('/', 1)[-1]
               urllib.request.urlretrieve(url, archive)
               with archive.open('rb') as stream:
@@ -49,6 +49,7 @@ jobs:
           make -j4
           make install
           cd "$RFE_MEEP_SRC/meep-1.36.0"
+          cp "$RFE_MEEP_SRC/pymeep-1.36.0/python/numpy.i" python/
           python - <<'PY'
           from pathlib import Path
           source = Path('python/meep.i')
