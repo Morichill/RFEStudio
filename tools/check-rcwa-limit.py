@@ -19,7 +19,7 @@ def main():
     parser.add_argument('--meep-cache',type=Path,help='reuse previously checked outline spectra')
     parser.add_argument('--gpu',type=int)
     parser.add_argument('--extended',action='store_true',help='also solve the 841- and 961-harmonic bases')
-    parser.add_argument('--orders',type=int,nargs='+',choices=range(5,18),
+    parser.add_argument('--orders',type=int,nargs='+',choices=range(5,20),
                         help='solve only these square half-orders in RCWA-only mode')
     stage=parser.add_mutually_exclusive_group()
     stage.add_argument('--rcwa-only',action='store_true')

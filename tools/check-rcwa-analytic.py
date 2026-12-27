@@ -90,6 +90,16 @@ def native_slab_chunks(mp,c):
     return layout
 
 
+def linux_memory_limit(limit):
+    import resource
+
+    original,hard=resource.getrlimit(resource.RLIMIT_AS)
+    if original!=resource.RLIM_INFINITY:
+        limit=min(limit,original)
+    resource.setrlimit(resource.RLIMIT_AS,(limit,hard))
+    return lambda: resource.setrlimit(resource.RLIMIT_AS,(original,hard))
+
+
 def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memory_budget=None,
                    fold_reference=False,axial_chunks=False):
     """Meep rotated block and converging polygonal approximation of the ellipse."""
@@ -115,8 +125,8 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memor
     cell_bytes,pml_bytes=(384,320) if single else (640,512)
     ranks=mp.count_processors()
     estimated=(320+96*(ranks-1))*2**20+cell_bytes*nx*ny*nz+pml_bytes*nx*ny*(1+pml_cells)
-    if memory_budget is not None and (sys.platform!='win32' or not single):
-        raise ValueError('The bounded benchmark requires a single-precision Windows Meep runtime.')
+    if memory_budget is not None and (sys.platform not in ('win32','linux') or not single):
+        raise ValueError('The bounded benchmark requires a single-precision Windows or Linux Meep runtime.')
     need=dict(kind='volume',ram=memory_budget or estimated,
               disk=32*2**20,vram=0,limits=[])
     ticket=None
@@ -135,8 +145,9 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memor
         if memory_budget is not None:
             guard_error=None
             try:
-                close_job=windows_memory_job(memory_budget//ranks)
-            except OSError as error:
+                limiter=windows_memory_job if sys.platform=='win32' else linux_memory_limit
+                close_job=limiter(memory_budget//ranks)
+            except (OSError,ValueError) as error:
                 guard_error=error
             if not mp.and_to_all(guard_error is None):
                 if guard_error is not None:

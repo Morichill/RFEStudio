@@ -9,10 +9,10 @@ import floquet
 import rcwa_shapes
 import volume
 
-MAX_MODES = 1225
+MAX_MODES = 1521
 MAX_LAYERS = 128
 MAX_CELLS = 1_000_000
-MAX_WORK = 4_000_000_000
+MAX_WORK = 7_100_000_000
 
 
 def factorization(c):

@@ -10,8 +10,8 @@ import sys
 
 ROOT=Path(__file__).resolve().parents[1]
 POLARIZATIONS=('s','p')
-STEPS=(3000,2400,2000,1500,1000,750,500,375)
-COMPACT_STEPS=(3000,1500,1000,750,500,375)
+STEPS=(3000,2400,2000,1500,1000,750,500,375,250)
+COMPACT_STEPS=(3000,1500,1000,750,500,375,250)
 STANDARD_PML=72000
 THICK_PML=144000
 COMPACT_PAD=12000
@@ -20,16 +20,18 @@ COMPACT_PMLS=(36000,72000)
 
 @contextmanager
 def bounded_case_lock(path,mp):
-    # Windows releases this byte-range lock if the owning rank is interrupted.
-    import msvcrt
-
     stream=None
     error=None
     if mp.am_master():
         try:
             stream=path.with_suffix('.lock').open('a+b')
-            stream.seek(0)
-            msvcrt.locking(stream.fileno(),msvcrt.LK_NBLCK,1)
+            if sys.platform=='win32':
+                import msvcrt
+                stream.seek(0)
+                msvcrt.locking(stream.fileno(),msvcrt.LK_NBLCK,1)
+            else:
+                import fcntl
+                fcntl.flock(stream,fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as failure:
             error=failure
     try:
@@ -50,7 +52,7 @@ def main():
     parser.add_argument('--read-meep-dir',type=Path,action='append',default=[],
                         help='read points produced by independent runs, without copying files')
     parser.add_argument('--rcwa-cache',type=Path,help='reuse the previous ×2 projector spectra at 729 harmonics')
-    parser.add_argument('--order',type=int,default=13,choices=(7,9,11,13,14,15,16,17))
+    parser.add_argument('--order',type=int,default=13,choices=(7,9,11,13,14,15,16,17,18,19))
     parser.add_argument('--gpu',type=int)
     parser.add_argument('--stage',choices=('all','pml','grid','projector','report'),default='all')
     parser.add_argument('--projector-refinement',type=int,choices=(1,2,4),
@@ -62,14 +64,14 @@ def main():
     parser.add_argument('--compact',action='store_true',help='include the cell with 12 µm padding and compact PML')
     parser.add_argument('--compact-pml-nm',type=int,choices=COMPACT_PMLS,default=COMPACT_PMLS[0],
                         help='PML thickness to run in the compact cell')
-    parser.add_argument('--memory-budget-mib',type=int,help='hard Windows commit budget shared by the Meep ranks')
+    parser.add_argument('--memory-budget-mib',type=int,help='hard Windows commit or Linux address-space budget across ranks')
     parser.add_argument('--fold-reference',action='store_true',help='use a four-cell vacuum Bloch reference in X and Y')
     parser.add_argument('--axial-chunks',action='store_true',
                         help='isolate the material in axial bands over two or four MPI ranks')
     args=parser.parse_args()
     if args.memory_budget_mib is not None and (args.memory_budget_mib<=0 or args.stage!='grid'
-            or args.only_step_nm is None or args.polarization is None or sys.platform!='win32'):
-        parser.error('A hard memory budget requires Windows, a positive size and a single grid and polarization.')
+            or args.only_step_nm is None or args.polarization is None or sys.platform not in ('win32','linux')):
+        parser.error('A hard memory budget requires Windows or Linux, a positive size and a single grid and polarization.')
     memory_budget=args.memory_budget_mib*2**20 if args.memory_budget_mib else None
     master=True
     if args.stage in ('grid','pml','all'):
