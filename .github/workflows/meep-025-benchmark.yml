@@ -1,7 +1,7 @@
 name: Meep 250 nm convergence benchmark
 on:
   push:
-    branches: [bench/meep-025]
+    branches: [bench/meep-025, bench/meep-025-retry-p, bench/meep-025-retry-s]
 permissions:
   contents: read
 jobs:
@@ -11,12 +11,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        pol: [s, p]
+        pol: ${{ fromJSON(github.ref_name == 'bench/meep-025-retry-p' && '["p"]' || github.ref_name == 'bench/meep-025-retry-s' && '["s"]' || '["s","p"]') }}
     env:
       OPENBLAS_NUM_THREADS: "1"
       OMP_NUM_THREADS: "1"
       MEEP_BUILD_JOBS: "4"
       MPLBACKEND: Agg
+      UCX_TLS: sm,self
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - name: Build native FP32 Meep 1.36 with MPICH
@@ -74,7 +75,7 @@ jobs:
         run: |
           mpiexec -n 4 python -c "import meep as m; assert m.is_single_precision() and m.count_processors() == 4"
           mpiexec -n 4 python tools/check-rcwa-pml.py --out "out/meep-025/control-$POL" --stage grid --only-step-nm 3000 --polarization "$POL" --compact --memory-budget-mib 4800 --fold-reference --axial-chunks
-          mpiexec -n 4 python tools/check-rcwa-pml.py --out "out/meep-025/$POL" --stage grid --only-step-nm 250 --polarization "$POL" --compact --memory-budget-mib 12700 --fold-reference --axial-chunks
+          timeout --signal=INT --kill-after=30s 335m mpiexec -n 4 python tools/check-rcwa-pml.py --out "out/meep-025/$POL" --stage grid --only-step-nm 250 --polarization "$POL" --compact --memory-budget-mib 12700 --fold-reference --axial-chunks
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
@@ -82,7 +83,7 @@ jobs:
           path: out/meep-025/**/*.json
           retention-days: 7
   rcwa:
-    if: github.event.before == '0000000000000000000000000000000000000000'
+    if: github.ref_name == 'bench/meep-025' && github.event.before == '0000000000000000000000000000000000000000'
     runs-on: ubuntu-24.04
     env:
       OPENBLAS_NUM_THREADS: "2"
