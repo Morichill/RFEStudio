@@ -362,10 +362,17 @@ def _point(mp, spec, i, update, patch=None, *, fold_reference=False, sample_chun
         if spec.get('capture'):cap.add(sample,True)
         end_time=run_time
         if sample_checkpoint:
+            import numpy as np
+            from meep.simulation import FluxData
+
             path,resuming=sample_checkpoint
+            flux_path=path.with_suffix('.npz')
             if resuming:
                 sample.init_sim()
                 sample.load_fields(str(path),single_parallel_file=False)
+                with np.load(flux_path,allow_pickle=False) as data:
+                    sample.load_flux_data(front,FluxData(data['front_e'],data['front_h']))
+                    sample.load_flux_data(back,FluxData(data['back_e'],data['back_h']))
                 start_time=sample.round_time()
                 if not 0<start_time<check_time:
                     raise ValueError('Контрольная точка находится вне допустимого временного интервала.')
@@ -375,6 +382,10 @@ def _point(mp, spec, i, update, patch=None, *, fold_reference=False, sample_chun
         sample.run(mp.at_every(wave/2,callback),until=end_time)
         if sample_checkpoint and not resuming:
             sample.dump_fields(str(path),single_parallel_file=False)
+            front_data=sample.get_flux_data(front)
+            back_data=sample.get_flux_data(back)
+            np.savez_compressed(flux_path,front_e=front_data.E,front_h=front_data.H,
+                                back_e=back_data.E,back_h=back_data.H)
             return None,[]
         if spec.get('capture'):cap.read(sample,True)
         R,T=flux_values()

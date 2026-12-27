@@ -197,14 +197,16 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memor
             if resume:
                 compatible=False
                 try:
-                    compatible=path.is_file() and json.loads(manifest.read_text('utf-8'))==parameters
+                    compatible=(path.is_file() and path.with_suffix('.npz').is_file()
+                                and json.loads(manifest.read_text('utf-8'))==parameters)
                 except (OSError,ValueError):
                     pass
                 if not mp.and_to_all(compatible):
                     raise ValueError('Checkpoint files and benchmark setup must match on every MPI rank.')
             else:
                 checkpoint.mkdir(parents=True,exist_ok=True)
-                if not mp.and_to_all(not path.exists() and not manifest.exists()):
+                if not mp.and_to_all(not path.exists() and not path.with_suffix('.npz').exists()
+                                     and not manifest.exists()):
                     raise ValueError('Choose an empty checkpoint directory.')
             checkpoint_file=(path,resume)
         row,warnings=solver._point(mp,spec,0,progress,patch=geometry,fold_reference=fold_reference,
