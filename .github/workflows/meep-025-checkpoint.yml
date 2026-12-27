@@ -4,6 +4,9 @@ on:
     branches: [bench/meep-025-checkpoint, bench/meep-025-checkpoint-s]
 permissions:
   contents: read
+concurrency:
+  group: meep-checkpoint-${{ github.ref }}
+  cancel-in-progress: true
 env:
   OPENBLAS_NUM_THREADS: "1"
   OMP_NUM_THREADS: "1"

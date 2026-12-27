@@ -42,7 +42,7 @@ wrapper = source.read_text()
 assert '%module meep' in wrapper
 source.write_text(wrapper.replace('%module meep', '%module meep\n%ignore meep::fields::populate_maxwell_dielectric;', 1))
 PY
-CC=mpicc CXX=mpicxx CXXFLAGS="-O3 -march=x86-64-v3 -fopenmp-simd -ffp-contract=off" \
+CC=mpicc CXX=mpicxx CXXFLAGS="-O3 -march=x86-64-v3 -ffp-contract=off" \
   CPPFLAGS="-I$prefix/include" LDFLAGS="-L$prefix/lib" LD_LIBRARY_PATH="$prefix/lib:${LD_LIBRARY_PATH:-}" \
   PYTHON="$(command -v python)" ./configure --prefix="$prefix" --with-libctl="$prefix/share/libctl" \
   --enable-maintainer-mode --enable-single --with-mpi --without-scheme
