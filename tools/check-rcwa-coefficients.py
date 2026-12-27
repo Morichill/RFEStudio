@@ -26,8 +26,12 @@ def main():
     parser.add_argument('--out',required=True,type=Path)
     parser.add_argument('--gpu',required=True,type=int)
     parser.add_argument('--extended',action='store_true',help='check also 841 and 961 harmonics')
+    parser.add_argument('--orders',type=int,nargs='+',choices=range(5,20),
+                        help='check the specified square half-orders')
     parser.add_argument('--refine-projector',action='store_true',help='also sample the largest projector at ×4')
     args=parser.parse_args()
+    if args.extended and args.orders:
+        parser.error('Choose --extended or --orders.')
     args.out.mkdir(parents=True,exist_ok=True)
     fixture=json.loads((ROOT/'examples/RFE_Floquet_Analytic_Normals.optics.json')
                        .read_text(encoding='utf-8'))['settings']['volume']['config']
@@ -48,7 +52,7 @@ def main():
     nx,ny,_=volume.bounds(c)
     scheduler=capacity.Scheduler(args.out)
     results={}
-    orders=(11,13,14,15) if args.extended else (11,13)
+    orders=tuple(sorted(set(args.orders))) if args.orders else (11,13,14,15) if args.extended else (11,13)
     for order in orders:
         count=(2*order+1)**2
         refine=args.refine_projector and order==orders[-1]
