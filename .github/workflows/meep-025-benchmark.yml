@@ -65,7 +65,7 @@ jobs:
           POL: ${{ matrix.pol }}
         run: |
           mpiexec -n 4 python -c "import meep as m; assert m.is_single_precision() and m.count_processors() == 4"
-          mpiexec -n 4 python tools/check-rcwa-pml.py --out "out/meep-025/control-$POL" --stage grid --only-step-nm 3000 --polarization "$POL" --compact --memory-budget-mib 1600 --fold-reference --axial-chunks
+          mpiexec -n 4 python tools/check-rcwa-pml.py --out "out/meep-025/control-$POL" --stage grid --only-step-nm 3000 --polarization "$POL" --compact --memory-budget-mib 4800 --fold-reference --axial-chunks
           mpiexec -n 4 python tools/check-rcwa-pml.py --out "out/meep-025/$POL" --stage grid --only-step-nm 250 --polarization "$POL" --compact --memory-budget-mib 12700 --fold-reference --axial-chunks
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
