@@ -22,7 +22,7 @@ jobs:
       - name: Build native FP32 Meep 1.36 with MPICH
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends libfftw3-dev libgsl-dev liblapack-dev gfortran swig
+          sudo apt-get install -y --no-install-recommends libfftw3-dev libgsl-dev liblapack-dev gfortran swig autoconf automake libtool autoconf-archive
           python3 -m venv "$RUNNER_TEMP/rfe-venv"
           source "$RUNNER_TEMP/rfe-venv/bin/activate"
           python -m pip install 'numpy>=2,<3' scipy matplotlib h5py mpi4py mpich
@@ -49,10 +49,17 @@ jobs:
           make -j4
           make install
           cd "$RFE_MEEP_SRC/meep-1.36.0"
+          python - <<'PY'
+          from pathlib import Path
+          source = Path('python/meep.i')
+          wrapper = source.read_text()
+          assert '%module meep' in wrapper
+          source.write_text(wrapper.replace('%module meep', '%module meep\n%ignore meep::fields::populate_maxwell_dielectric;', 1))
+          PY
           CC=mpicc CXX=mpicxx CXXFLAGS="-O3 -march=native -ffp-contract=off" \
             CPPFLAGS="-I$prefix/include" LDFLAGS="-L$prefix/lib" LD_LIBRARY_PATH="$prefix/lib:${LD_LIBRARY_PATH:-}" \
             PYTHON="$(command -v python)" ./configure --prefix="$prefix" --with-libctl="$prefix/share/libctl" \
-            --enable-single --with-mpi --without-scheme --without-hdf5
+            --enable-maintainer-mode --enable-single --with-mpi --without-scheme --without-hdf5
           make -j4
           make install
           wrapper="$(find "$prefix" -path '*/meep/_meep*.so' -print -quit)"
