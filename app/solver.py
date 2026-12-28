@@ -232,7 +232,8 @@ def yee_boundary(options):
     return shifts,smooth
 
 
-def _point(mp, spec, i, update, patch=None, *, fold_reference=False, sample_chunks=None):
+def _point(mp, spec, i, update, patch=None, *, fold_reference=False, sample_chunks=None,
+           pml_stretch=1., extra_traversal_nm=0.):
     periodic = _periodic(spec)
     wavelength = spec["wavelengths"][i]
     wave = wavelength / 1000
@@ -281,7 +282,7 @@ def _point(mp, spec, i, update, patch=None, *, fold_reference=False, sample_chun
                         size=span,amp_func=phase,amplitude=amp) for axis,amp in zip((mp.Ex,mp.Ey),illum['currents']) if abs(amp)>1e-12]
         return mp.Simulation(cell_size=mp.Vector3(span.x,span.y,sz), resolution=1/dx,
             Courant=_courant(spec,i), geometry=geometry, sources=sources,
-            boundary_layers=[mp.PML(pml,direction=mp.Z)],chunk_layout=layout, **options)
+            boundary_layers=[mp.PML(pml,direction=mp.Z,mean_stretch=pml_stretch)],chunk_layout=layout, **options)
     def flux(sim, z,span):
         # No DFT time decimation: avoid spurious residual absorption when
         # subtracting broadband incident fields in a lossless reference.
@@ -290,7 +291,7 @@ def _point(mp, spec, i, update, patch=None, *, fold_reference=False, sample_chun
     # Both simulations run for the same time. Compare the sample's final flux
     # with a probe taken a few periods earlier as a simple tail diagnostic.
     traversal = sum(max(1,layer["nk"][i][0])*layer["thickness"]/1000
-                    for layer in spec["layers"]) + 3*pad + r + t
+                    for layer in spec["layers"]) + 3*pad + r + t + extra_traversal_nm/1000
     tail = spec.get("decay",24)*wave
     run_time = 16*wave+traversal+tail
     if illum:run_time+=(traversal+tail)*(1/math.cos(math.radians(illum["theta"]))-1)

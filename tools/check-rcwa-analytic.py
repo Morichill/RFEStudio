@@ -101,7 +101,7 @@ def linux_memory_limit(limit):
 
 
 def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memory_budget=None,
-                   fold_reference=False,axial_chunks=False):
+                   fold_reference=False,axial_chunks=False,pml_stretch=1.,extra_traversal_nm=0.):
     """Meep rotated block and converging polygonal approximation of the ellipse."""
     import meep as mp
 
@@ -187,13 +187,13 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memor
         start=time.perf_counter()
         layout=native_slab_chunks(mp,c) if axial_chunks else None
         row,warnings=solver._point(mp,spec,0,progress,patch=geometry,fold_reference=fold_reference,
-                                   sample_chunks=layout)
+                                   sample_chunks=layout,pml_stretch=pml_stretch,extra_traversal_nm=extra_traversal_nm)
         peak=peak_rss_bytes()
         aggregate=int(mp.sum_to_all(float(peak)))
         return dict(row=row,orders=spec['orders'],planes_nm=spec['planes_nm'],warnings=notes+warnings,
                     precision='single' if single else 'double',reserved_ram_bytes=need['ram'],
                     process_peak_rss_bytes=peak,sum_rank_peak_rss_bytes=aggregate,ranks=ranks,
-                    reference='folded' if fold_reference else 'full',
+                    reference='folded' if fold_reference else 'full',courant=solver._courant(spec,0),
                     partition='axial bands' if axial_chunks else 'default',elapsed_seconds=time.perf_counter()-start)
     finally:
         if close_job is not None:

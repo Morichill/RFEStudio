@@ -28,14 +28,15 @@ def load(path):
 def points(paths,step,precision,fixture):
     result={}
     for folder in paths:
-        path=folder/f'meep-{step}-{PML}-{PAD}.json'
+        path=folder if folder.is_file() else folder/f'meep-{step}-{PML}-{PAD}.json'
         state=load(path)
         if state['fixture']!=fixture:
             raise ValueError(f'Fixture mismatch in {path}.')
         for pol in POLARIZATIONS:
             if pol in state:
-                if pol in result or state[pol].get('precision')!=precision:
-                    raise ValueError(f'Duplicate polarization or unexpected precision in {path}.')
+                if (pol in result or state[pol].get('precision')!=precision
+                        or (folder.is_file() and state.get('step_nm')!=step)):
+                    raise ValueError(f'Duplicate polarization or unexpected spacing or precision in {path}.')
                 result[pol]=state[pol]
     return result
 

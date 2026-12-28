@@ -1,0 +1,66 @@
+"""Compare a shortened axial Meep cell with the archived port convention."""
+import argparse
+import json
+from pathlib import Path
+import runpy
+
+
+ROOT=Path(__file__).resolve().parents[1]
+FULL_PORT=36000
+FULL_PAD=12000
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--out',type=Path,required=True)
+    parser.add_argument('--step-nm',type=float,required=True,choices=(1500,750,500,375,250,187.5))
+    parser.add_argument('--polarization',required=True,choices=('s','p'))
+    parser.add_argument('--pml-nm',type=int,choices=(18000,21000,24000),default=18000)
+    parser.add_argument('--stretch',type=float,choices=(1.,2.,3.,3.5,4.),default=3.5)
+    parser.add_argument('--memory-budget-mib',type=int,required=True)
+    parser.add_argument('--axial-chunks',action='store_true')
+    args=parser.parse_args()
+    if args.memory_budget_mib<=0:
+        parser.error('A positive memory budget is required.')
+
+    import meep as mp
+
+    args.out.mkdir(parents=True,exist_ok=True)
+    common=runpy.run_path(str(ROOT/'tools/check-yee-xy.py'))
+    native=runpy.run_path(str(ROOT/'tools/check-rcwa-analytic.py'))['native_outline']
+    case_lock=runpy.run_path(str(ROOT/'tools/check-rcwa-pml.py'))['bounded_case_lock']
+    fixture=json.loads((ROOT/'examples/RFE_Floquet_Analytic_Normals.optics.json')
+                       .read_text('utf-8'))['settings']['volume']['config']
+    case=dict(fixture,dx=args.step_nm,pol=args.polarization,r=12000,t=12000,pad=3000,pml=args.pml_nm)
+    wavelength=case['lo']
+    phase_bins=(0,1,5,25,50,75,100)
+    previous=None
+
+    def progress(_,phase,fraction):
+        nonlocal previous
+        percent=max(p for p in phase_bins if p<=fraction*100)
+        if mp.am_master() and previous!=(phase,percent):
+            print('Meep',args.step_nm,args.polarization,('reference','sample')[phase],f'{percent}%',flush=True)
+            previous=(phase,percent)
+
+    path=args.out/f'meep-{args.step_nm:g}-{args.pml_nm}-{args.stretch:g}-{args.polarization}.json'
+    with case_lock(path,mp):
+        point=native(case,wavelength,common['Scheduler'](args.out),common,progress,
+                     memory_budget=args.memory_budget_mib*2**20,fold_reference=True,
+                     axial_chunks=args.axial_chunks,pml_stretch=args.stretch,
+                     extra_traversal_nm=3*(FULL_PAD-case['pad'])+2*FULL_PORT-case['r']-case['t'])
+        from floquet import shift_vacuum_ports
+
+        measured=point['planes_nm']
+        canonical=[-FULL_PORT,case['depth']+FULL_PORT]
+        point['orders']=shift_vacuum_ports(point['orders'],common['volume'].direction(case,wavelength),
+            case['px'],case['py'],wavelength,case['dx'],point['courant'],measured[0]-canonical[0],canonical[1]-measured[1])
+        point.update(planes_nm=canonical,measured_planes_nm=measured,
+                     axial_nm=dict(r=case['r'],t=case['t'],pad=case['pad'],pml=case['pml'],stretch=args.stretch))
+        if mp.am_master():
+            common['solver']._save(path,dict(fixture=fixture,step_nm=args.step_nm,**{args.polarization:point}))
+        mp.all_wait()
+
+
+if __name__=='__main__':
+    main()

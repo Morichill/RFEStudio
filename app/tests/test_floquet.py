@@ -9,6 +9,19 @@ from lab import loss_maps,material_losses
 
 
 class FloquetTests(unittest.TestCase):
+    def test_vacuum_yee_port_translation_preserves_powers_and_specular_transmission(self):
+        direction={'kx':0.,'ky':0.}
+        row=[0,0,0.,0.,.25,.25,.5,0.,0.,0.,0.,0.,0.,.5]
+        step,wavelength,courant=187.5,72000,.49
+        kz=2*math.asin(math.sin(math.pi*courant*step/wavelength)/courant)/step
+        distance=24000
+        result=floquet.shift_vacuum_ports([row],direction,84000,84000,wavelength,step,courant,distance,distance)[0]
+        self.assertEqual(row[:6],result[:6])
+        self.assertAlmostEqual(complex(*result[6:8]),.5*np.exp(2j*kz*distance))
+        self.assertAlmostEqual(complex(*result[12:14]),.5j)
+        restored=floquet.shift_vacuum_ports([result],direction,84000,84000,wavelength,step,courant,-distance,-distance)
+        np.testing.assert_allclose(restored,[row],atol=1.e-15)
+
     def test_translated_order_references_restore_complex_phase(self):
         x=np.arange(24)/12-.96
         y=np.arange(12)/6-.94

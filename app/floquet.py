@@ -75,3 +75,31 @@ def power_balance(orders,flux):
     r = math.fsum(order[4] for order in orders)
     t = math.fsum(order[5] for order in orders)
     return dict(order_r=r,order_t=t,order_a=1-r-t,delta_r=r-flux['R'],delta_t=t-flux['T'])
+
+
+def shift_vacuum_ports(orders,direction,px,py,wavelength,step,courant,reflection_nm,transmission_nm):
+    """Translate reflected and transmitted coefficients outward on a vacuum Yee lattice."""
+    dx=direction['kx']/1000
+    dy=direction['ky']/1000
+    frequency_term=(math.sin(math.pi*courant*step/wavelength)/courant)**2
+
+    def kz(m,n):
+        ax=math.sin(math.pi*step*(dx+m/px))
+        ay=math.sin(math.pi*step*(dy+n/py))
+        z=frequency_term-ax*ax-ay*ay
+        if not 0.<=z<=1.:
+            raise ValueError('Порядок не является распространяющимся на сетке Йи.')
+        return 2*math.asin(math.sqrt(z))/step
+
+    incident=kz(0,0)
+    result=[]
+    for row in orders:
+        outgoing=kz(*row[:2])
+        r=np.exp(1j*(outgoing+incident)*reflection_nm)
+        t=np.exp(1j*(outgoing-incident)*transmission_nm)
+        shifted=row[:6]
+        for index,factor in zip((6,8,10,12),(r,r,t,t)):
+            value=complex(*row[index:index+2])*factor
+            shifted.extend((float(value.real),float(value.imag)))
+        result.append(shifted)
+    return result
