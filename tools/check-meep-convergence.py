@@ -14,6 +14,11 @@ STEPS=(1500,1000,750)
 PML=36000
 PAD=12000
 BASIS=(529,729)
+CROSSED_SERIES={
+    375: ('meep-050.json',(500,),(961,1089,1225)),
+    250: ('meep-0375.json',(500,375),(1225,1369,1521)),
+    187.5: ('meep-025.json',(500,375,250),(1521,1681,1849)),
+}
 
 
 def load(path):
@@ -56,26 +61,31 @@ def main():
     parser.add_argument('--fine',type=Path,action='append',default=[],help='FP32 Meep 750 nm run directory')
     parser.add_argument('--double',type=Path,action='append',default=[],help='FP64 Meep 1000 nm run directory')
     parser.add_argument('--finer',type=Path,action='append',default=[],help='FP32 Meep 500 nm run directory')
-    parser.add_argument('--finest',type=Path,action='append',default=[],help='FP32 Meep 375 nm run directory')
-    parser.add_argument('--extended',action='store_true',help='use the published 750 nm baseline and 961 harmonics')
-    parser.add_argument('--375nm',dest='step375',action='store_true',
+    parser.add_argument('--finest',type=Path,action='append',default=[],help='FP32 Meep run directory for the chosen fine spacing')
+    series=parser.add_mutually_exclusive_group()
+    series.add_argument('--extended',action='store_true',help='use the published 750 nm baseline and 961 harmonics')
+    series.add_argument('--375nm',dest='yee_step',action='store_const',const=375,
                         help='use the published 500 nm baseline and extend to 1225 harmonics')
-    parser.add_argument('--250nm',dest='step250',action='store_true',
+    series.add_argument('--250nm',dest='yee_step',action='store_const',const=250,
                         help='use the published 375 nm baseline and extend to 1521 harmonics')
+    series.add_argument('--187p5nm',dest='yee_step',action='store_const',const=187.5,
+                        help='use the published 250 nm baseline and extend to 1849 harmonics')
     parser.add_argument('--partial',action='store_true',help='allow missing new points for a status report')
     args=parser.parse_args()
     common=runpy.run_path(str(ROOT/'tools/check-yee-xy.py'))
     score=common['scores']
-    if sum((args.extended,args.step375,args.step250))>1:
-        parser.error('Choose one convergence series.')
-    crossed=args.step375 or args.step250
+    crossed=args.yee_step is not None
     if crossed and (args.finer or args.fine or args.double):
         parser.error('Use --finest for the new Meep points in this series.')
     if args.finest and not crossed:
-        parser.error('--finest requires --375nm or --250nm.')
+        parser.error('--finest requires --375nm, --250nm or --187p5nm.')
     extended=args.extended or crossed
-    baseline_name='meep-0375.json' if args.step250 else 'meep-050.json' if args.step375 else (
-        'meep-075.json' if extended else 'meep-1um.json')
+    if crossed:
+        baseline_name,additional_steps,counts=CROSSED_SERIES[args.yee_step]
+    elif extended:
+        baseline_name,additional_steps,counts='meep-075.json',(),(729,841,961)
+    else:
+        baseline_name,additional_steps,counts='meep-1um.json',(),BASIS
     baseline_path=args.baseline or ROOT/'docs/validation'/baseline_name
     baseline=load(baseline_path)
     cache=load(args.rcwa_cache)
@@ -86,7 +96,7 @@ def main():
         parser.error('The extended baseline already includes 750 nm FP32 and 1000 nm FP64.')
     if args.finer and not extended:
         parser.error('--finer requires --extended.')
-    smallest=250 if args.step250 else 375 if args.step375 else 500 if extended else 750
+    smallest=args.yee_step if crossed else 500 if extended else 750
     try:
         if extended:
             fine=points(args.finest if crossed else args.finer,smallest,'single',fixture)
@@ -96,10 +106,8 @@ def main():
             double=points(args.double,1000,'double',fixture)
     except (OSError,ValueError) as error:
         parser.error(str(error))
-    old_steps=(*STEPS,500,375) if args.step250 else (*STEPS,500) if args.step375 else STEPS
+    old_steps=(*STEPS,*additional_steps)
     steps=(*old_steps,smallest) if extended else STEPS
-    counts=(1225,1369,1521) if args.step250 else (961,1089,1225) if args.step375 else (
-        (729,841,961) if extended else BASIS)
     source={**baseline['rcwa'],**cache} if crossed else cache
     missing_basis=[f'{pol}/{method}/{count}' for pol in POLARIZATIONS for method in METHODS
                    for count in counts if f'{pol}/{method}/{count}' not in source]
@@ -167,7 +175,7 @@ def main():
                     if step==smallest and count==counts[-1]:
                         diagnostic.append(dict(pol=pol,method=method,**refinement_scale(gap,yee[-1],harmonic)))
 
-    gpu=cache.get('gpu',{}) if args.step250 else (
+    gpu=cache.get('gpu',{}) if crossed and args.yee_step<=250 else (
         cache.get('gpu') or (baseline['gpu'] if extended else baseline['rcwa']['gpu']))
     args.out.mkdir(parents=True,exist_ok=True)
     common['solver']._save(args.out/'report.json',dict(fixture=fixture,pml_nm=PML,pad_nm=PAD,missing=missing,

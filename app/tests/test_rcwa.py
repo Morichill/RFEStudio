@@ -14,17 +14,17 @@ from tests.test_volume import model
 
 class RCWATests(unittest.TestCase):
     def test_expanded_basis_admission_and_ram_estimate(self):
-        c=dict(model(),lab=dict(kind='rcwa',harmonics_x=19,harmonics_y=19,rcwa_gpu=0))
+        c=dict(model(),lab=dict(kind='rcwa',harmonics_x=21,harmonics_y=21,rcwa_gpu=0))
         p={'wavelengths':[600.]}
         mx,my,device,_=rcwa.settings(c,p['wavelengths'])
-        self.assertEqual(((2*mx+1)*(2*my+1),device),(1521,0))
+        self.assertEqual(((2*mx+1)*(2*my+1),device),(1849,0))
         high=estimate('volume',dict(project=p,options=c))
         c['lab'].update(harmonics_x=5,harmonics_y=5)
         small=estimate('volume',dict(project=p,options=c))
         self.assertGreater(high['ram'],small['ram']+512*2**20)
         self.assertGreater(high['vram'],small['vram'])
-        c['lab'].update(harmonics_x=20,harmonics_y=19)
-        with self.assertRaisesRegex(ValueError,'1521'):
+        c['lab'].update(harmonics_x=22,harmonics_y=21)
+        with self.assertRaisesRegex(ValueError,'1849'):
             rcwa.settings(c,p['wavelengths'])
 
     def test_diagonal_propagation_matches_full_scattering_cascade(self):

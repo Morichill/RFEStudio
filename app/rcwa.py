@@ -9,10 +9,10 @@ import floquet
 import rcwa_shapes
 import volume
 
-MAX_MODES = 1521
+MAX_MODES = 1849
 MAX_LAYERS = 128
 MAX_CELLS = 1_000_000
-MAX_WORK = 7_100_000_000
+MAX_WORK = 12_700_000_000
 
 
 def factorization(c):
@@ -128,9 +128,8 @@ def convolution(section,epsilon,m,n,mx,my,c,gpu):
     return (values[:,0]+1j*values[:,1])[index],(values[:,2]+1j*values[:,3])[index]
 
 
-def shape_convolution(background, shapes, epsilon, m, n, mx, my, c, gpu):
+def shape_coefficients(background, shapes, epsilon, mx, my, c, gpu):
     period=(c['px'],c['py'])
-    dm,dn=m[:,None]-m,n[:,None]-n
     base=epsilon[background]
     if gpu is None:
         p,q=harmonics(2*mx,2*my)
@@ -155,7 +154,12 @@ def shape_convolution(background, shapes, epsilon, m, n, mx, my, c, gpu):
         batch=gpu.run('rcwa_shapes',rows,params,[data],4*rows).reshape(-1,4)
         eps=batch[:,0]+1j*batch[:,1]
         inv=batch[:,2]+1j*batch[:,3]
-    index=(dm+2*mx)*(4*my+1)+dn+2*my
+    return eps,inv
+
+
+def shape_convolution(background, shapes, epsilon, m, n, mx, my, c, gpu):
+    eps,inv=shape_coefficients(background,shapes,epsilon,mx,my,c,gpu)
+    index=(m[:,None]-m+2*mx)*(4*my+1)+n[:,None]-n+2*my
     return eps[index],inv[index]
 
 

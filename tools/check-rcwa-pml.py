@@ -10,8 +10,8 @@ import sys
 
 ROOT=Path(__file__).resolve().parents[1]
 POLARIZATIONS=('s','p')
-STEPS=(3000,2400,2000,1500,1000,750,500,375,250)
-COMPACT_STEPS=(3000,1500,1000,750,500,375,250)
+STEPS=(3000,2400,2000,1500,1000,750,500,375,250,187.5)
+COMPACT_STEPS=(3000,1500,1000,750,500,375,250,187.5)
 STANDARD_PML=72000
 THICK_PML=144000
 COMPACT_PAD=12000
@@ -52,14 +52,14 @@ def main():
     parser.add_argument('--read-meep-dir',type=Path,action='append',default=[],
                         help='read points produced by independent runs, without copying files')
     parser.add_argument('--rcwa-cache',type=Path,help='reuse the previous ×2 projector spectra at 729 harmonics')
-    parser.add_argument('--order',type=int,default=13,choices=(7,9,11,13,14,15,16,17,18,19))
+    parser.add_argument('--order',type=int,default=13,choices=(7,9,11,13,14,15,16,17,18,19,20,21))
     parser.add_argument('--gpu',type=int)
     parser.add_argument('--stage',choices=('all','pml','grid','projector','report'),default='all')
     parser.add_argument('--projector-refinement',type=int,choices=(1,2,4),
                         help='run one projector refinement and use it for the optional OpenCL check')
-    parser.add_argument('--pml-step-nm',type=int,choices=STEPS,default=3000,
+    parser.add_argument('--pml-step-nm',type=float,choices=STEPS,default=3000,
                         help='Yee spacing for the isolated PML doubling test')
-    parser.add_argument('--only-step-nm',type=int,choices=STEPS,help='run just this Yee spacing in grid stage')
+    parser.add_argument('--only-step-nm',type=float,choices=STEPS,help='run just this Yee spacing in grid stage')
     parser.add_argument('--polarization',choices=POLARIZATIONS,help='restrict a run to one incident polarization')
     parser.add_argument('--compact',action='store_true',help='include the cell with 12 µm padding and compact PML')
     parser.add_argument('--compact-pml-nm',type=int,choices=COMPACT_PMLS,default=COMPACT_PMLS[0],

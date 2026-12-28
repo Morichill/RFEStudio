@@ -26,7 +26,7 @@ def main():
     parser.add_argument('--out',required=True,type=Path)
     parser.add_argument('--gpu',required=True,type=int)
     parser.add_argument('--extended',action='store_true',help='check also 841 and 961 harmonics')
-    parser.add_argument('--orders',type=int,nargs='+',choices=range(5,20),
+    parser.add_argument('--orders',type=int,nargs='+',choices=range(5,22),
                         help='check the specified square half-orders')
     parser.add_argument('--refine-projector',action='store_true',help='also sample the largest projector at ×4')
     args=parser.parse_args()
@@ -58,18 +58,19 @@ def main():
         refine=args.refine_projector and order==orders[-1]
         sizes=rcwa.gpu_sizes(nx,ny,order,order,'analytic',max(len(shapes) for _,shapes in patterned),4 if refine else 2)
         vram=RESERVE+sum(sizes)
-        # Two dense material matrix pairs plus construction temporaries and the driver.
-        need=dict(kind='volume',ram=160*2**20+192*count**2+128*nx*ny+vram,disk=8*2**20,vram=vram,limits=[])
+        # Every difference index occurs in the convolution matrix. Compare the
+        # coefficient tables once instead of expanding repeated entries.
+        targets=(4*order+1)**2
+        need=dict(kind='volume',ram=160*2**20+256*targets+128*nx*ny+vram,disk=8*2**20,vram=vram,limits=[])
         _,ticket=scheduler.check(need,True)
         try:
             with closing(GPU(args.gpu,1,rcwa_sizes=sizes)) as gpu:
-                m,n=rcwa.harmonics(order,order)
                 errors=[]
                 refinements=[]
                 for section,shapes in patterned:
-                    params=section.background,shapes,epsilon,m,n,order,order,c
-                    host=rcwa.shape_convolution(*params,None)
-                    device=rcwa.shape_convolution(*params,gpu)
+                    params=section.background,shapes,epsilon,order,order,c
+                    host=rcwa.shape_coefficients(*params,None)
+                    device=rcwa.shape_coefficients(*params,gpu)
                     weights=rcwa.contour_projector(section,shapes,c,True)
                     host_p=rcwa.projector_coefficients(weights,order,order,None)
                     device_p=rcwa.projector_coefficients(weights,order,order,gpu)
