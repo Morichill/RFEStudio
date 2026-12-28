@@ -54,6 +54,38 @@ def refinement_scale(gap,yee,harmonic):
     return result
 
 
+def axial_controls(paths,fixture,baseline,fine,score):
+    controls={}
+    previous={}
+    rows=[]
+    for path in paths:
+        state=load(path)
+        step=state['step_nm']
+        profiles=points([path],step,'single',fixture)
+        canonical=[-fixture['r'],fixture['depth']+fixture['t']]
+        for pol,point in profiles.items():
+            axial=point['axial_nm']
+            key=f"{step:g}/{axial['pml']}/{axial['stretch']:g}/{pol}"
+            if key in controls or point['planes_nm']!=canonical:
+                raise ValueError(f'Duplicate control or incompatible planes in {path}.')
+            reference=f'{step:g}/single/{pol}'
+            controls[key]=point
+            rows.append(compare('Meep axial domain',pol,'',key,reference,point,baseline[reference],score))
+            if step==250 and pol in fine and axial==fine[pol].get('axial_nm'):
+                previous[pol]=(key,point)
+
+    for key,point in controls.items():
+        step,pml,stretch,pol=key.split('/')
+        if pml=='21000' and f'{step}/18000/{stretch}/{pol}' in controls:
+            reference=f'{step}/18000/{stretch}/{pol}'
+            rows.append(compare('Meep PML thickness',pol,'',key,reference,point,controls[reference],score))
+    for pol,(key,point) in previous.items():
+        axial=fine[pol]['axial_nm']
+        current=f"187.5/{axial['pml']}/{axial['stretch']:g}/{pol}"
+        rows.append(compare('Meep compact Yee spacing',pol,'',current,key,fine[pol],point,score))
+    return dict(points=controls,comparisons=rows)
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out',required=True,type=Path)
@@ -63,6 +95,8 @@ def main():
     parser.add_argument('--double',type=Path,action='append',default=[],help='FP64 Meep 1000 nm run directory')
     parser.add_argument('--finer',type=Path,action='append',default=[],help='FP32 Meep 500 nm run directory')
     parser.add_argument('--finest',type=Path,action='append',default=[],help='FP32 Meep run directory for the chosen fine spacing')
+    parser.add_argument('--axial-control',type=Path,action='append',default=[],
+                        help='compact-domain control JSON for the 187.5 nm series')
     series=parser.add_mutually_exclusive_group()
     series.add_argument('--extended',action='store_true',help='use the published 750 nm baseline and 961 harmonics')
     series.add_argument('--375nm',dest='yee_step',action='store_const',const=375,
@@ -80,6 +114,8 @@ def main():
         parser.error('Use --finest for the new Meep points in this series.')
     if args.finest and not crossed:
         parser.error('--finest requires --375nm, --250nm or --187p5nm.')
+    if args.axial_control and args.yee_step!=187.5:
+        parser.error('--axial-control requires --187p5nm.')
     extended=args.extended or crossed
     if crossed:
         baseline_name,additional_steps,counts=CROSSED_SERIES[args.yee_step]
@@ -179,8 +215,14 @@ def main():
     gpu=cache.get('gpu',{}) if crossed and args.yee_step<=250 else (
         cache.get('gpu') or (baseline['gpu'] if extended else baseline['rcwa']['gpu']))
     args.out.mkdir(parents=True,exist_ok=True)
-    common['solver']._save(args.out/'report.json',dict(fixture=fixture,pml_nm=PML,pad_nm=PAD,missing=missing,
-        meep=meep,rcwa=rcwa,gpu=gpu,comparisons=rows,diagnostic=diagnostic))
+    report=dict(fixture=fixture,pml_nm=PML,pad_nm=PAD,missing=missing,meep=meep,rcwa=rcwa,gpu=gpu,
+                comparisons=rows,diagnostic=diagnostic)
+    if args.axial_control:
+        try:
+            report['axial_controls']=axial_controls(args.axial_control,fixture,baseline['meep'],fine,score)
+        except (OSError,ValueError,KeyError) as error:
+            parser.error(f'Incompatible axial control: {error}')
+    common['solver']._save(args.out/'report.json',report)
     with (args.out/'metrics.csv').open('w',encoding='utf-8-sig',newline='') as stream:
         writer=csv.DictWriter(stream,fieldnames=list(rows[0]))
         writer.writeheader()
