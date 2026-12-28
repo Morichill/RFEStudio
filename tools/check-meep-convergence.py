@@ -56,6 +56,7 @@ def refinement_scale(gap,yee,harmonic):
 
 def axial_controls(paths,fixture,baseline,fine,score):
     controls={}
+    port_groups={}
     previous={}
     rows=[]
     for path in paths:
@@ -71,14 +72,15 @@ def axial_controls(paths,fixture,baseline,fine,score):
             reference=f'{step:g}/single/{pol}'
             controls[key]=point
             rows.append(compare('Meep axial domain',pol,'',key,reference,point,baseline[reference],score))
+            ports=(step,pol,axial['r'],axial['t'],axial['pad'])
+            port_groups.setdefault(ports,[]).append(key)
             if step==250 and pol in fine and axial==fine[pol].get('axial_nm'):
                 previous[pol]=(key,point)
 
-    for key,point in controls.items():
-        step,pml,stretch,pol=key.split('/')
-        if pml=='21000' and f'{step}/18000/{stretch}/{pol}' in controls:
-            reference=f'{step}/18000/{stretch}/{pol}'
-            rows.append(compare('Meep PML thickness',pol,'',key,reference,point,controls[reference],score))
+    for (_,pol,_,_,_),keys in port_groups.items():
+        ordered=sorted(keys,key=lambda key: (controls[key]['axial_nm']['pml'],controls[key]['axial_nm']['stretch']))
+        for reference,key in zip(ordered,ordered[1:]):
+            rows.append(compare('Meep PML profile',pol,'',key,reference,controls[key],controls[reference],score))
     for pol,(key,point) in previous.items():
         axial=fine[pol]['axial_nm']
         current=f"187.5/{axial['pml']}/{axial['stretch']:g}/{pol}"

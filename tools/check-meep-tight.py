@@ -23,6 +23,9 @@ def main():
     args=parser.parse_args()
     if args.memory_budget_mib<=0:
         parser.error('A positive memory budget is required.')
+    port,pad=(9000,1500) if args.short_vacuum else (12000,3000)
+    if pad<2*args.step_nm:
+        parser.error('The vacuum margin must span at least two Yee cells.')
 
     import meep as mp
 
@@ -32,7 +35,6 @@ def main():
     case_lock=runpy.run_path(str(ROOT/'tools/check-rcwa-pml.py'))['bounded_case_lock']
     fixture=json.loads((ROOT/'examples/RFE_Floquet_Analytic_Normals.optics.json')
                        .read_text('utf-8'))['settings']['volume']['config']
-    port,pad=(9000,1500) if args.short_vacuum else (12000,3000)
     case=dict(fixture,dx=args.step_nm,pol=args.polarization,r=port,t=port,pad=pad,pml=args.pml_nm)
     wavelength=case['lo']
     phase_bins=(0,1,5,25,50,75,100)
