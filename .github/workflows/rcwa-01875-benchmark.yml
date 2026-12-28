@@ -1,0 +1,32 @@
+name: RCWA harmonic refinement at fixed Meep spacing
+on:
+  push:
+    branches: [bench/rcwa-01875]
+permissions:
+  contents: read
+jobs:
+  modes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        order: [20, 21]
+    env:
+      OPENBLAS_NUM_THREADS: "2"
+      OMP_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Compute both polarizations and both factorizations
+        env:
+          ORDER: ${{ matrix.order }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/rfe-rcwa"
+          source "$RUNNER_TEMP/rfe-rcwa/bin/activate"
+          python -m pip install numpy scipy
+          python tools/check-rcwa-limit.py --out out/rcwa-01875 --rcwa-only --orders "$ORDER"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rcwa-order-${{ matrix.order }}
+          path: out/rcwa-01875/rcwa.json
+          retention-days: 7
