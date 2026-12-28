@@ -113,7 +113,7 @@ jobs:
           (
             while kill -0 "$runner" 2>/dev/null; do
               date -u
-              ps -e -o pid,rss,vsz,args | awk '$4 ~ /\/python(3(\.12)?)?$/ && $5 == "tools/check-meep-tight.py" { print $1, "RSS KiB", $2, "VSZ KiB", $3 }'
+              ps -e -o pid,rss,vsz,args | awk '$5 == "tools/check-meep-tight.py" { print $1, "RSS KiB", $2, "VSZ KiB", $3 }'
               sleep 60
             done
           ) > out/tight/fine/memory.log &
