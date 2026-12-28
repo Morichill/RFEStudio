@@ -1,7 +1,7 @@
-name: Meep 187.5 nm stretched-PML benchmark
+name: Meep 250 nm paired axial-domain control
 on:
   push:
-    branches: [bench/meep-01875-tight]
+    branches: [bench/meep-025-tight-control]
 permissions:
   contents: read
 concurrency:
@@ -74,38 +74,14 @@ jobs:
           echo "PYTHONPATH=$(dirname "$(dirname "$wrapper")")" >> "$GITHUB_ENV"
           echo "LD_LIBRARY_PATH=$prefix/lib:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
           echo "$RUNNER_TEMP/rfe-venv/bin" >> "$GITHUB_PATH"
-      - name: Compare axial profiles on the 750 nm grid
+      - name: Calculate the compact cell on the archived 250 nm grid
         env:
           POL: ${{ matrix.pol }}
         run: |
           mpiexec -n 4 python -c "import meep as m; assert m.is_single_precision() and m.count_processors() == 4"
-          cfg=(tools/check-meep-tight.py --step-nm 750 --polarization "$POL" --axial-chunks --memory-budget-mib 4500)
-          mpiexec -n 4 python "${cfg[@]}" --out out/tight/control --pml-nm 18000 --stretch 3.5
-          mpiexec -n 4 python "${cfg[@]}" --out out/tight/control --pml-nm 21000 --stretch 3.5
-          python - <<'PY'
-          import json, os, runpy
-          from pathlib import Path
-          pol=os.environ['POL']
-          base=json.loads(Path('docs/validation/meep-025.json').read_text())['meep'][f'750/single/{pol}']
-          point=json.loads(Path(f'out/tight/control/meep-750-18000-3.5-{pol}.json').read_text())[pol]
-          score=runpy.run_path('tools/check-yee-xy.py')['scores'](point,base,pol)
-          print(score)
-          assert abs(score['delta_A'])<1.e-4 and score['complex_error']<3.e-4
-          PY
+          mpiexec -n 4 python tools/check-meep-tight.py --out out/tight/control --step-nm 250 --polarization "$POL" --pml-nm 18000 --stretch 3.5 --axial-chunks --memory-budget-mib 7600
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
         with:
-          name: compact-control-${{ matrix.pol }}
+          name: compact-250-control-${{ matrix.pol }}
           path: out/tight/control/*.json
-          retention-days: 7
-      - name: Calculate the full transverse cell on the 187.5 nm grid
-        env:
-          POL: ${{ matrix.pol }}
-        run: |
-          timeout --signal=INT --kill-after=30s 350m mpiexec -n 4 python tools/check-meep-tight.py --out out/tight/fine --step-nm 187.5 --polarization "$POL" --pml-nm 18000 --stretch 3.5 --axial-chunks --memory-budget-mib 13300
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
-        with:
-          name: compact-fine-${{ matrix.pol }}
-          path: out/tight/fine/*.json
           retention-days: 7
