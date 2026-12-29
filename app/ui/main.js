@@ -151,6 +151,22 @@ function closeMenu(){
  $('otherMenu').hidden=true
  $('otherToggle').setAttribute('aria-expanded','false')
 }
+$('sharedComponents').onclick=async()=>{
+ closeMenu()
+ dialog(globalThis.StudyPanels.title.ru,'<div id="sharedComponentsRoot" role="status">Загрузка каталога…</div>',760)
+ const root=$('sharedComponentsRoot')
+ try{
+  const response=await fetch('./shared-components.json')
+  if(!response.ok)throw Error('catalog')
+  const source=await response.text()
+  if(!root.isConnected||!$('dialog').open)return
+  root.replaceChildren()
+  root.removeAttribute('role')
+  globalThis.StudyPanels.mount(root,source,{download})
+ }catch{
+  if(root.isConnected)root.textContent='Не удалось открыть каталог компонентов'
+ }
+}
 $('otherToggle').onclick=()=>{
  $('otherMenu').hidden=!$('otherMenu').hidden
  $('otherToggle').setAttribute('aria-expanded',String(!$('otherMenu').hidden))

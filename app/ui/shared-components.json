@@ -1,0 +1,22 @@
+{
+  "format": "Studio.ui-catalog/1",
+  "panels": {
+    "inputs": {"ru": "Параметры расчёта", "en": "Calculation inputs", "zh": "计算参数"},
+    "results": {"ru": "Результаты расчёта", "en": "Calculation results", "zh": "计算结果"}
+  },
+  "commands": [
+    {"id": "showInputs", "panel": "inputs", "key": "ArrowLeft"},
+    {"id": "showResults", "panel": "results", "key": "ArrowRight"},
+    {"id": "calculate", "panel": "inputs", "key": "Control+Enter"},
+    {"id": "exportCatalog", "panel": "results", "key": "button"}
+  ],
+  "quantities": {
+    "R": {"unit": "1", "names": {"ru": "Коэффициент отражения", "en": "Reflectance", "zh": "反射率"}},
+    "T": {"unit": "1", "names": {"ru": "Коэффициент пропускания", "en": "Transmittance", "zh": "透射率"}}
+  },
+  "demo": {
+    "model": "normal-incidence-interface",
+    "nIncident": 1,
+    "nExit": 1.5
+  }
+}
