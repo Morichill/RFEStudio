@@ -25,6 +25,9 @@ def main():
     parser.add_argument('--decay-periods',type=int,choices=(22,44,66,88))
     parser.add_argument('--memory-budget-mib',type=int,required=True)
     parser.add_argument('--axial-chunks',action='store_true')
+    checkpoint=parser.add_mutually_exclusive_group()
+    checkpoint.add_argument('--write-checkpoint',type=Path)
+    checkpoint.add_argument('--resume-checkpoint',type=Path)
     args=parser.parse_args()
     if args.memory_budget_mib<=0:
         parser.error('A positive memory budget is required.')
@@ -70,7 +73,11 @@ def main():
                      memory_budget=args.memory_budget_mib*2**20,fold_reference=True,
                      axial_chunks=args.axial_chunks,pml_stretch=args.stretch,
                      extra_traversal_nm=3*(FULL_PAD-case['pad'])+2*FULL_PORT-case['r']-case['t'],
-                     ellipse_vertices=args.ellipse_vertices)
+                     ellipse_vertices=args.ellipse_vertices,
+                     checkpoint=args.write_checkpoint or args.resume_checkpoint,
+                     resume=args.resume_checkpoint is not None)
+        if point is None:
+            return
         from floquet import shift_vacuum_ports
 
         measured=point['planes_nm']

@@ -102,7 +102,7 @@ def linux_memory_limit(limit):
 
 def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memory_budget=None,
                    fold_reference=False,axial_chunks=False,pml_stretch=1.,extra_traversal_nm=0.,ellipse_vertices=96,
-                   yee_smoothing=True):
+                   yee_smoothing=True,checkpoint=None,resume=False):
     """Meep rotated block and converging polygonal approximation of the ellipse."""
     import meep as mp
 
@@ -128,8 +128,12 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memor
     estimated=(320+96*(ranks-1))*2**20+cell_bytes*nx*ny*nz+pml_bytes*nx*ny*(1+pml_cells)
     if memory_budget is not None and (sys.platform not in ('win32','linux') or not single):
         raise ValueError('The bounded benchmark requires a single-precision Windows or Linux Meep runtime.')
-    need=dict(kind='volume',ram=memory_budget or estimated,
-              disk=32*2**20,vram=0,limits=[])
+    disk = 32*2**20 + (128*nx*ny*nz if checkpoint is not None and not resume else 0)
+    if checkpoint is not None:
+        checkpoint.mkdir(parents=True, exist_ok=True)
+        if checkpoint.stat().st_dev != scheduler.state.stat().st_dev:
+            raise ValueError('Checkpoint must use the same filesystem as the output directory.')
+    need=dict(kind='volume',ram=memory_budget or estimated,disk=disk,vram=0,limits=[])
     ticket=None
     admission_error=None
     if mp.am_master():
@@ -187,15 +191,45 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memor
 
         start=time.perf_counter()
         layout=native_slab_chunks(mp,c) if axial_chunks else None
+        checkpoint_file = None
+        if checkpoint is not None:
+            manifest = checkpoint/'run.json'
+            parameters = dict(config=c, wavelength=wavelength, version=mp.__version__, ranks=ranks, single=single,
+                              fold_reference=fold_reference, axial_chunks=axial_chunks, pml_stretch=pml_stretch,
+                              extra_traversal_nm=extra_traversal_nm, ellipse_vertices=ellipse_vertices)
+            path = checkpoint/f'rank-{mp.my_rank()}.h5'
+            if resume:
+                saved = None
+                try:
+                    saved = json.loads(manifest.read_text('utf-8'))
+                except (OSError, ValueError):
+                    pass
+                compatible = (saved is not None and saved.get('parameters') == parameters
+                              and path.is_file() and path.with_suffix('.npz').is_file())
+            else:
+                compatible = not (path.exists() or path.with_suffix('.npz').exists() or manifest.exists())
+            if not mp.and_to_all(compatible):
+                raise ValueError('Every MPI rank needs matching checkpoint files or an empty output directory.')
+            checkpoint_file = path, resume
         row,warnings=solver._point(mp,spec,0,progress,patch=geometry,fold_reference=fold_reference,
-                                   sample_chunks=layout,pml_stretch=pml_stretch,extra_traversal_nm=extra_traversal_nm)
+                                   sample_chunks=layout,pml_stretch=pml_stretch,extra_traversal_nm=extra_traversal_nm,
+                                   sample_checkpoint=checkpoint_file)
         peak=peak_rss_bytes()
         aggregate=int(mp.sum_to_all(float(peak)))
+        elapsed = time.perf_counter()-start
+        if row is None:
+            if mp.am_master():
+                solver._save(manifest, dict(parameters=parameters, elapsed_seconds=elapsed,
+                                            sum_rank_peak_rss_bytes=aggregate))
+            mp.all_wait()
+            return None
         return dict(row=row,orders=spec['orders'],planes_nm=spec['planes_nm'],warnings=notes+warnings,
                     precision='single' if single else 'double',reserved_ram_bytes=need['ram'],
                     process_peak_rss_bytes=peak,sum_rank_peak_rss_bytes=aggregate,ranks=ranks,
                     reference='folded' if fold_reference else 'full',courant=solver._courant(spec,0),
-                    partition='axial bands' if axial_chunks else 'default',elapsed_seconds=time.perf_counter()-start)
+                    partition='axial bands' if axial_chunks else 'default',elapsed_seconds=elapsed,
+                    **({'checkpoint': {key: saved[key] for key in ('elapsed_seconds', 'sum_rank_peak_rss_bytes')}}
+                       if resume else {}))
     finally:
         if close_job is not None:
             close_job()

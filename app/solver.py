@@ -233,7 +233,7 @@ def yee_boundary(options):
 
 
 def _point(mp, spec, i, update, patch=None, *, fold_reference=False, sample_chunks=None,
-           pml_stretch=1., extra_traversal_nm=0.):
+           pml_stretch=1., extra_traversal_nm=0., sample_checkpoint=None):
     periodic = _periodic(spec)
     wavelength = spec["wavelengths"][i]
     wave = wavelength / 1000
@@ -360,7 +360,32 @@ def _point(mp, spec, i, update, patch=None, *, fold_reference=False, sample_chun
         if not fold_reference:
             sample.load_minus_flux_data(front,data)
         if spec.get('capture'):cap.add(sample,True)
-        sample.run(mp.at_every(wave/2,callback),until=run_time)
+        end_time = run_time
+        if sample_checkpoint is not None:
+            import numpy as np
+            from meep.simulation import FluxData
+
+            path, resuming = sample_checkpoint
+            flux_path = path.with_suffix('.npz')
+            if resuming:
+                sample.init_sim()
+                sample.load_fields(str(path), single_parallel_file=False)
+                with np.load(flux_path, allow_pickle=False) as data:
+                    sample.load_flux_data(front, FluxData(data['front_e'], data['front_h']))
+                    sample.load_flux_data(back, FluxData(data['back_e'], data['back_h']))
+                start_time = sample.round_time()
+                if not 0 < start_time < check_time:
+                    raise ValueError('Контрольная точка находится вне допустимого временного интервала.')
+                end_time -= start_time
+            else:
+                end_time *= .5
+        sample.run(mp.at_every(wave/2,callback),until=end_time)
+        if sample_checkpoint is not None and not resuming:
+            sample.dump_fields(str(path), single_parallel_file=False)
+            front_data, back_data = sample.get_flux_data(front), sample.get_flux_data(back)
+            np.savez_compressed(flux_path, front_e=front_data.E, front_h=front_data.H,
+                                back_e=back_data.E, back_h=back_data.H)
+            return None, []
         if spec.get('capture'):cap.read(sample,True)
         R,T=flux_values()
     finally:
