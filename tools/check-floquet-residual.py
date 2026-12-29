@@ -67,7 +67,7 @@ def solve(args, common, archive):
 def assemble(args, common, archive):
     score = common['scores']
     fixture = archive['fixture']
-    counts = ('1500/x4/21', '1500/x8/21', '750/x4/21', '375/x2/21')
+    counts = ('1500/x4/21', '1500/x8/21', '750/x4/21', '750/x8/21')
     rcwa = {}
     for path in args.rcwa:
         state = load(path)
@@ -91,6 +91,17 @@ def assemble(args, common, archive):
     original = {pol: archive['meep'][f'187.5/single/{pol}'] for pol in POLARIZATIONS}
     if set(pml) != set(original):
         raise ValueError('Both polarizations are required for the PML comparison.')
+    ellipses = {}
+    for path in args.ellipse:
+        state = load(path)
+        if state['fixture'] != fixture or state['step_nm'] != 250:
+            raise ValueError(f'Incompatible Meep ellipse case in {path}.')
+        pol, = (pol for pol in POLARIZATIONS if pol in state)
+        if pol in ellipses:
+            raise ValueError(f'Duplicate ellipse case for {pol}.')
+        ellipses[pol] = state[pol]
+    if set(ellipses) != set(original):
+        raise ValueError('Both polarizations are required for the ellipse comparison.')
     changes = {}
     for pol in POLARIZATIONS:
         old, new = original[pol], pml[pol]
@@ -99,16 +110,22 @@ def assemble(args, common, archive):
                 or new['planes_nm'] != old['planes_nm']
                 or new['axial_nm'] != dict(old['axial_nm'], pml=12000, stretch=5.25)):
             raise ValueError(f'Incompatible Meep PML parameters for {pol}.')
+        coarse = archive['axial_controls']['points'][f'250/9000/7/{pol}']
+        ellipse = ellipses[pol]
+        if (ellipse['ellipse_vertices'] != 192 or ellipse['axial_nm'] != coarse['axial_nm']
+                or ellipse['planes_nm'] != coarse['planes_nm'] or ellipse['courant'] != coarse['courant']):
+            raise ValueError(f'Incompatible Meep ellipse parameters for {pol}.')
         comparisons = {
             'PML 9 to 12 µm': comparison(new, old, pol, score),
             'projector 375 nm': comparison(rcwa['1500/x4/21'][pol], baseline[pol], pol, score),
             'projector 187.5 nm': comparison(rcwa['1500/x8/21'][pol], rcwa['1500/x4/21'][pol], pol, score),
             'contour 1500 to 750 nm': comparison(rcwa['750/x4/21'][pol], rcwa['1500/x8/21'][pol], pol, score),
-            'contour 750 to 375 nm': comparison(rcwa['375/x2/21'][pol], rcwa['750/x4/21'][pol], pol, score),
+            'projector 93.75 nm': comparison(rcwa['750/x8/21'][pol], rcwa['750/x4/21'][pol], pol, score),
             'basis 1681 to 1849': comparison(baseline[pol], archive['rcwa'][f'{pol}/analytic/1681'], pol, score),
-            'Yee 250 to 187.5 nm': comparison(old, archive['axial_controls']['points'][f'250/9000/7/{pol}'], pol, score),
+            'Yee 250 to 187.5 nm': comparison(old, coarse, pol, score),
+            'ellipse 96 to 192 vertices on 250 nm': comparison(ellipse, coarse, pol, score),
             'previous gap': comparison(baseline[pol], old, pol, score),
-            'new gap': comparison(rcwa['375/x2/21'][pol], new, pol, score),
+            'new gap': comparison(rcwa['750/x8/21'][pol], new, pol, score),
         }
         changes[pol] = comparisons
         for label, item in comparisons.items():
@@ -117,7 +134,7 @@ def assemble(args, common, archive):
     gpu = load(args.gpu)
     if gpu['fixture'] != fixture:
         raise ValueError('OpenCL fixture differs from the reference.')
-    report = dict(fixture=fixture, order=ORDER, worst_channel=WORST_CHANNEL, meep=pml,
+    report = dict(fixture=fixture, order=ORDER, worst_channel=WORST_CHANNEL, meep=pml, ellipse_control=ellipses,
                   rcwa=rcwa, changes=changes, opencl={key: val for key, val in gpu.items() if key != 'fixture'})
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out/'report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False)+'\n',
@@ -136,6 +153,7 @@ def main():
     report.add_argument('--out', type=Path, required=True)
     report.add_argument('--rcwa', type=Path, nargs=4, required=True)
     report.add_argument('--meep', type=Path, nargs=2, required=True)
+    report.add_argument('--ellipse', type=Path, nargs=2, required=True)
     report.add_argument('--gpu', type=Path, required=True)
     args = parser.parse_args()
     common = runpy.run_path(str(ROOT/'tools/check-yee-xy.py'))
