@@ -22,6 +22,7 @@ def main():
     parser.add_argument('--ellipse-vertices',type=int,choices=(96,192),default=96)
     parser.add_argument('--lossless-control',action='store_true',
                         help='remove losses while preserving the instantaneous permittivity')
+    parser.add_argument('--decay-periods',type=int,choices=(22,44,66,88))
     parser.add_argument('--memory-budget-mib',type=int,required=True)
     parser.add_argument('--axial-chunks',action='store_true')
     args=parser.parse_args()
@@ -40,6 +41,8 @@ def main():
     fixture=json.loads((ROOT/'examples/RFE_Floquet_Analytic_Normals.optics.json')
                        .read_text('utf-8'))['settings']['volume']['config']
     case=dict(fixture,dx=args.step_nm,pol=args.polarization,r=port,t=port,pad=pad,pml=args.pml_nm)
+    if args.decay_periods is not None:
+        case['decay']=args.decay_periods
     if args.lossless_control:
         case['objects']=[dict(obj,n=math.sqrt((complex(obj['n'],obj['k'])**2).real),k=0.)
                          for obj in fixture['objects']]
@@ -59,6 +62,8 @@ def main():
         suffix+=f'-v{args.ellipse_vertices}'
     if args.lossless_control:
         suffix+='-lossless'
+    if args.decay_periods is not None:
+        suffix+=f'-decay{args.decay_periods}'
     path=args.out/f'meep-{args.step_nm:g}-{args.pml_nm}-{args.stretch:g}{suffix}-{args.polarization}.json'
     with case_lock(path,mp):
         point=native(case,wavelength,common['Scheduler'](args.out),common,progress,
@@ -73,7 +78,7 @@ def main():
         point['orders']=shift_vacuum_ports(point['orders'],common['volume'].direction(case,wavelength),
             case['px'],case['py'],wavelength,case['dx'],point['courant'],measured[0]-canonical[0],canonical[1]-measured[1])
         point.update(planes_nm=canonical,measured_planes_nm=measured,
-                     ellipse_vertices=args.ellipse_vertices,
+                     ellipse_vertices=args.ellipse_vertices,decay_periods=case['decay'],
                      axial_nm=dict(r=case['r'],t=case['t'],pad=case['pad'],pml=case['pml'],stretch=args.stretch))
         if mp.am_master():
             common['solver']._save(path,dict(fixture=fixture,step_nm=args.step_nm,
