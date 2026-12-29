@@ -1,0 +1,38 @@
+name: RCWA projector and contour separation for order (-1, 0)
+on:
+  push:
+    branches: [bench/rcwa-projector-93nm]
+permissions:
+  contents: read
+jobs:
+  rcwa:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { cad: 1500, refinement: 4 }
+          - { cad: 1500, refinement: 8 }
+          - { cad: 750, refinement: 4 }
+          - { cad: 375, refinement: 2 }
+    env:
+      OPENBLAS_NUM_THREADS: "2"
+      OMP_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Compute s and p on the 43 by 43 basis
+        env:
+          CAD: ${{ matrix.cad }}
+          REFINEMENT: ${{ matrix.refinement }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/rfe-rcwa"
+          source "$RUNNER_TEMP/rfe-rcwa/bin/activate"
+          python -m pip install numpy scipy
+          python tools/check-floquet-residual.py rcwa --out out/rcwa --cad-nm "$CAD" --refinement "$REFINEMENT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rcwa-${{ matrix.cad }}-x${{ matrix.refinement }}
+          path: out/rcwa/*.json
+          retention-days: 7
