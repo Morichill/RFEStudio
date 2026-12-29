@@ -31,13 +31,14 @@ def main():
     parser.add_argument('--refine-projector',action='store_true',help='also sample the largest projector at ×4')
     parser.add_argument('--projector-max',type=int,choices=(4,8),
                         help='compare ×2 with this grid at the largest harmonic basis')
+    parser.add_argument('--cad-nm',type=int,choices=(750,1500),default=1500)
     args=parser.parse_args()
     if args.extended and args.orders:
         parser.error('Choose --extended or --orders.')
     args.out.mkdir(parents=True,exist_ok=True)
     fixture=json.loads((ROOT/'examples/RFE_Floquet_Analytic_Normals.optics.json')
                        .read_text(encoding='utf-8'))['settings']['volume']['config']
-    c=dict(fixture,dx=1500,lab=dict(rcwa_factorization='analytic',rcwa_projector_refinement=2))
+    c=dict(fixture,dx=args.cad_nm,lab=dict(rcwa_factorization='analytic',rcwa_projector_refinement=2))
     layers,reason=rcwa_shapes.stack(c)
     if layers is None:
         parser.error(reason)

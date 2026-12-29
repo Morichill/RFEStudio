@@ -44,15 +44,21 @@ def comparison(current, reference, pol, score):
 def solve(args, common, archive):
     fixture = archive['fixture']
     config = dict(fixture, dx=args.cad_nm)
+    if args.lossless_control:
+        config['objects'] = [dict(obj, n=math.sqrt((complex(obj['n'], obj['k'])**2).real), k=0.)
+                             for obj in fixture['objects']]
     args.out.mkdir(parents=True, exist_ok=True)
     save = common['solver']._save
     scheduler = common['Scheduler'](args.out)
-    path = args.out / f'rcwa-{args.cad_nm}-x{args.refinement}-o{args.half_order}.json'
+    suffix = '-lossless' if args.lossless_control else ''
+    path = args.out / f'rcwa-{args.cad_nm}-x{args.refinement}-o{args.half_order}{suffix}.json'
     metadata = dict(fixture=fixture, cad_nm=args.cad_nm, refinement=args.refinement,
                     half_order=args.half_order)
     state = load(path) if path.is_file() else dict(metadata)
     if any(state[key] != value for key, value in metadata.items()):
         raise ValueError(f'Incompatible cached point in {path}.')
+    if args.lossless_control:
+        state['lossless_control'] = True
     for pol in POLARIZATIONS:
         if pol not in state:
             point = common['rcwa'](dict(config, pol=pol), config['lo'], args.half_order, scheduler,
@@ -62,6 +68,37 @@ def solve(args, common, archive):
             state[pol] = point
             save(path, state)
         print(f'RCWA {args.cad_nm} nm ×{args.refinement}, {pol}: A={state[pol]["row"]["A"]:.9f}', flush=True)
+
+
+def film_control(args, common):
+    fixture = load(ROOT / 'docs/validation/meep-01875-film-control.json')['fixture']
+    native = runpy.run_path(str(ROOT / 'tools/check-rcwa-analytic.py'))['native_outline']
+    args.out.mkdir(parents=True, exist_ok=True)
+    path = args.out / 'film.json'
+    save = common['solver']._save
+    scheduler = common['Scheduler'](args.out)
+    state = load(path) if path.is_file() else dict(fixture=fixture, cases={})
+    if state['fixture'] != fixture:
+        raise ValueError(f'Incompatible cached film in {path}.')
+    slab, = fixture['objects']
+    epsilon_real = (complex(slab['n'], slab['k'])**2).real
+    for material, obj in (('lossy', slab), ('lossless', dict(slab, n=math.sqrt(epsilon_real), k=0.))):
+        for pol in POLARIZATIONS:
+            config = dict(fixture, objects=[obj], pol=pol)
+            w = config['lo']
+            reference = common['rcwa'](config, w, 0, scheduler, geometry='analytic')
+            for smooth in (True, False):
+                key = f'{material}/{pol}/{int(smooth)}'
+                if key not in state['cases']:
+                    point = native(config, w, scheduler, common, memory_budget=args.memory_mib*2**20,
+                                   fold_reference=True, yee_smoothing=smooth)
+                    order = (0, 0)
+                    a, b = order_amplitudes(point, order), order_amplitudes(reference, order)
+                    state['cases'][key] = dict(meep=point, rcwa=reference, **common['scores'](point, reference, pol),
+                                               order={channel: channel_change(a[channel], b[channel])
+                                                      for channel in CHANNELS})
+                    save(path, state)
+                print(key, state['cases'][key]['complex_error'], flush=True)
 
 
 def assemble(args, common, archive):
@@ -131,11 +168,18 @@ def assemble(args, common, archive):
         for label, item in comparisons.items():
             channel = item['order'][WORST_CHANNEL[pol]]
             print(pol, label, f'A: {100*item["delta_A"]:+.6f} pp, D_S: {item["complex_error"]:.6g}', channel)
-    gpu = load(args.gpu)
-    if gpu['fixture'] != fixture:
-        raise ValueError('OpenCL fixture differs from the reference.')
+    gpu = {}
+    for path in args.gpu:
+        state = load(path)
+        key = str(state['geometry_nm'])
+        if state['fixture'] != fixture or key in gpu:
+            raise ValueError(f'Incompatible OpenCL fixture or duplicate spacing in {path}.')
+        gpu[key] = {field: value for field, value in state.items() if field != 'fixture'}
+    film = load(args.film)
+    if len(film['cases']) != 8:
+        raise ValueError('All eight film controls are required.')
     report = dict(fixture=fixture, order=ORDER, worst_channel=WORST_CHANNEL, meep=pml, ellipse_control=ellipses,
-                  rcwa=rcwa, changes=changes, opencl={key: val for key, val in gpu.items() if key != 'fixture'})
+                  rcwa=rcwa, changes=changes, opencl=gpu, film_control=film)
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out/'report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False)+'\n',
                                          encoding='utf-8', newline='\n')
@@ -146,20 +190,29 @@ def main():
     commands = parser.add_subparsers(dest='stage', required=True)
     rcwa = commands.add_parser('rcwa')
     rcwa.add_argument('--out', type=Path, required=True)
-    rcwa.add_argument('--cad-nm', type=int, required=True, choices=(375, 750, 1500))
+    rcwa.add_argument('--cad-nm', type=int, required=True, choices=(750, 1500))
     rcwa.add_argument('--refinement', type=int, required=True, choices=(2, 4, 8))
     rcwa.add_argument('--half-order', type=int, default=21, choices=(9, 20, 21))
+    rcwa.add_argument('--lossless-control', action='store_true')
+    film = commands.add_parser('film')
+    film.add_argument('--out', type=Path, required=True)
+    film.add_argument('--memory-mib', type=int, required=True)
     report = commands.add_parser('report')
     report.add_argument('--out', type=Path, required=True)
     report.add_argument('--rcwa', type=Path, nargs=4, required=True)
     report.add_argument('--meep', type=Path, nargs=2, required=True)
     report.add_argument('--ellipse', type=Path, nargs=2, required=True)
-    report.add_argument('--gpu', type=Path, required=True)
+    report.add_argument('--gpu', type=Path, nargs='+', required=True)
+    report.add_argument('--film', type=Path, required=True)
     args = parser.parse_args()
+    if args.stage == 'film' and args.memory_mib <= 0:
+        parser.error('A positive memory budget is required.')
     common = runpy.run_path(str(ROOT/'tools/check-yee-xy.py'))
-    archive = load(ARCHIVE)
-    action = solve if args.stage == 'rcwa' else assemble
-    action(args, common, archive)
+    if args.stage == 'film':
+        film_control(args, common)
+    else:
+        action = solve if args.stage == 'rcwa' else assemble
+        action(args, common, load(ARCHIVE))
 
 
 if __name__ == '__main__':

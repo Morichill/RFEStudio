@@ -101,7 +101,8 @@ def linux_memory_limit(limit):
 
 
 def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memory_budget=None,
-                   fold_reference=False,axial_chunks=False,pml_stretch=1.,extra_traversal_nm=0.,ellipse_vertices=96):
+                   fold_reference=False,axial_chunks=False,pml_stretch=1.,extra_traversal_nm=0.,ellipse_vertices=96,
+                   yee_smoothing=True):
     """Meep rotated block and converging polygonal approximation of the ellipse."""
     import meep as mp
 
@@ -110,7 +111,7 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memor
         raise ValueError('The outline fixture requires additive vertical boxes and elliptical cylinders.')
     solver=common['solver']
     volume=common['volume']
-    c=dict(c,lab=dict(kind='floquet',I=1000,yee_smoothing=True))
+    c=dict(c,lab=dict(kind='floquet',I=1000,yee_smoothing=yee_smoothing))
     w=wavelength/1000
     spec=volume.proxy(c,[wavelength],native_geometry=True)
     nx,ny,_=volume.lattice_shape(c)

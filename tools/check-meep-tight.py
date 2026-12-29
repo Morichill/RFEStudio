@@ -1,6 +1,7 @@
 """Compare a shortened axial Meep cell with the archived port convention."""
 import argparse
 import json
+import math
 from pathlib import Path
 import runpy
 
@@ -19,6 +20,8 @@ def main():
     parser.add_argument('--stretch',type=float,choices=(1.,2.,3.,3.5,4.,5.25,7.),default=3.5)
     parser.add_argument('--short-vacuum',action='store_true',help='use 9 µm ports and a 1.5 µm source/gap margin')
     parser.add_argument('--ellipse-vertices',type=int,choices=(96,192),default=96)
+    parser.add_argument('--lossless-control',action='store_true',
+                        help='remove losses while preserving the instantaneous permittivity')
     parser.add_argument('--memory-budget-mib',type=int,required=True)
     parser.add_argument('--axial-chunks',action='store_true')
     args=parser.parse_args()
@@ -37,6 +40,9 @@ def main():
     fixture=json.loads((ROOT/'examples/RFE_Floquet_Analytic_Normals.optics.json')
                        .read_text('utf-8'))['settings']['volume']['config']
     case=dict(fixture,dx=args.step_nm,pol=args.polarization,r=port,t=port,pad=pad,pml=args.pml_nm)
+    if args.lossless_control:
+        case['objects']=[dict(obj,n=math.sqrt((complex(obj['n'],obj['k'])**2).real),k=0.)
+                         for obj in fixture['objects']]
     wavelength=case['lo']
     phase_bins=(0,1,5,25,50,75,100)
     previous=None
@@ -51,6 +57,8 @@ def main():
     suffix='-short' if args.short_vacuum else ''
     if args.ellipse_vertices!=96:
         suffix+=f'-v{args.ellipse_vertices}'
+    if args.lossless_control:
+        suffix+='-lossless'
     path=args.out/f'meep-{args.step_nm:g}-{args.pml_nm}-{args.stretch:g}{suffix}-{args.polarization}.json'
     with case_lock(path,mp):
         point=native(case,wavelength,common['Scheduler'](args.out),common,progress,
@@ -68,7 +76,8 @@ def main():
                      ellipse_vertices=args.ellipse_vertices,
                      axial_nm=dict(r=case['r'],t=case['t'],pad=case['pad'],pml=case['pml'],stretch=args.stretch))
         if mp.am_master():
-            common['solver']._save(path,dict(fixture=fixture,step_nm=args.step_nm,**{args.polarization:point}))
+            common['solver']._save(path,dict(fixture=fixture,step_nm=args.step_nm,
+                                           lossless_control=args.lossless_control,**{args.polarization:point}))
         mp.all_wait()
 
 
