@@ -18,6 +18,7 @@ def main():
     parser.add_argument('--pml-nm',type=int,choices=(9000,12000,18000,21000,24000),default=18000)
     parser.add_argument('--stretch',type=float,choices=(1.,2.,3.,3.5,4.,5.25,7.),default=3.5)
     parser.add_argument('--short-vacuum',action='store_true',help='use 9 µm ports and a 1.5 µm source/gap margin')
+    parser.add_argument('--ellipse-vertices',type=int,choices=(96,192),default=96)
     parser.add_argument('--memory-budget-mib',type=int,required=True)
     parser.add_argument('--axial-chunks',action='store_true')
     args=parser.parse_args()
@@ -48,12 +49,15 @@ def main():
             previous=(phase,percent)
 
     suffix='-short' if args.short_vacuum else ''
+    if args.ellipse_vertices!=96:
+        suffix+=f'-v{args.ellipse_vertices}'
     path=args.out/f'meep-{args.step_nm:g}-{args.pml_nm}-{args.stretch:g}{suffix}-{args.polarization}.json'
     with case_lock(path,mp):
         point=native(case,wavelength,common['Scheduler'](args.out),common,progress,
                      memory_budget=args.memory_budget_mib*2**20,fold_reference=True,
                      axial_chunks=args.axial_chunks,pml_stretch=args.stretch,
-                     extra_traversal_nm=3*(FULL_PAD-case['pad'])+2*FULL_PORT-case['r']-case['t'])
+                     extra_traversal_nm=3*(FULL_PAD-case['pad'])+2*FULL_PORT-case['r']-case['t'],
+                     ellipse_vertices=args.ellipse_vertices)
         from floquet import shift_vacuum_ports
 
         measured=point['planes_nm']
@@ -61,6 +65,7 @@ def main():
         point['orders']=shift_vacuum_ports(point['orders'],common['volume'].direction(case,wavelength),
             case['px'],case['py'],wavelength,case['dx'],point['courant'],measured[0]-canonical[0],canonical[1]-measured[1])
         point.update(planes_nm=canonical,measured_planes_nm=measured,
+                     ellipse_vertices=args.ellipse_vertices,
                      axial_nm=dict(r=case['r'],t=case['t'],pad=case['pad'],pml=case['pml'],stretch=args.stretch))
         if mp.am_master():
             common['solver']._save(path,dict(fixture=fixture,step_nm=args.step_nm,**{args.polarization:point}))

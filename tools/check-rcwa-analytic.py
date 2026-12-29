@@ -101,7 +101,7 @@ def linux_memory_limit(limit):
 
 
 def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memory_budget=None,
-                   fold_reference=False,axial_chunks=False,pml_stretch=1.,extra_traversal_nm=0.):
+                   fold_reference=False,axial_chunks=False,pml_stretch=1.,extra_traversal_nm=0.,ellipse_vertices=96):
     """Meep rotated block and converging polygonal approximation of the ellipse."""
     import meep as mp
 
@@ -177,8 +177,8 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memor
                                            material=medium))
                 else:
                     vertices=[]
-                    for i in range(96):
-                        t=2*math.pi*i/96
+                    for i in range(ellipse_vertices):
+                        t=2*math.pi*i/ellipse_vertices
                         ex,ey=a*math.cos(t)/2,b*math.sin(t)/2
                         vertices.append(mp.Vector3(x+u*ex-v*ey,y+v*ex+u*ey,z-h/2))
                     result.append(mp.Prism(vertices,height=h,material=medium))
