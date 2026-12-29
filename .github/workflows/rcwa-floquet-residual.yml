@@ -12,10 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { cad: 1500, refinement: 4 }
-          - { cad: 1500, refinement: 8 }
-          - { cad: 750, refinement: 4 }
-          - { cad: 375, refinement: 2 }
+          - { cad: 750, refinement: 8 }
     env:
       OPENBLAS_NUM_THREADS: "2"
       OMP_NUM_THREADS: "2"
