@@ -101,6 +101,22 @@ def film_control(args, common):
                 print(key, state['cases'][key]['complex_error'], flush=True)
 
 
+def meep_pair(paths, fixture, step, *, lossless=False):
+    pair = {}
+    for path in paths:
+        state = load(path)
+        if (state['fixture'] != fixture or state['step_nm'] != step
+                or bool(state.get('lossless_control', False)) != lossless):
+            raise ValueError(f'Incompatible Meep case in {path}.')
+        pol, = (pol for pol in POLARIZATIONS if pol in state)
+        if pol in pair:
+            raise ValueError(f'Duplicate Meep case for {pol}.')
+        pair[pol] = state[pol]
+    if set(pair) != set(POLARIZATIONS):
+        raise ValueError('Both polarizations are required for each Meep control.')
+    return pair
+
+
 def assemble(args, common, archive):
     score = common['scores']
     fixture = archive['fixture']
@@ -109,37 +125,25 @@ def assemble(args, common, archive):
     for path in args.rcwa:
         state = load(path)
         key = f'{state["cad_nm"]}/x{state["refinement"]}/{state["half_order"]}'
-        if state['fixture'] != fixture or key in rcwa:
+        if state['fixture'] != fixture or state.get('lossless_control') or key in rcwa:
             raise ValueError(f'Duplicate RCWA case or incompatible fixture in {path}.')
         rcwa[key] = {pol: state[pol] for pol in POLARIZATIONS}
     if set(rcwa) != set(counts):
         raise ValueError(f'Expected the four RCWA cases {counts}.')
     baseline = {pol: archive['rcwa'][f'{pol}/analytic/1849'] for pol in POLARIZATIONS}
     rcwa['1500/x2/21'] = baseline
-    pml = {}
-    for path in args.meep:
-        state = load(path)
-        if state['fixture'] != fixture or state['step_nm'] != 187.5:
-            raise ValueError(f'Incompatible Meep case in {path}.')
-        pol, = (pol for pol in POLARIZATIONS if pol in state)
-        if pol in pml:
-            raise ValueError(f'Duplicate PML case for {pol}.')
-        pml[pol] = state[pol]
+    pml = meep_pair(args.meep, fixture, 187.5)
     original = {pol: archive['meep'][f'187.5/single/{pol}'] for pol in POLARIZATIONS}
-    if set(pml) != set(original):
-        raise ValueError('Both polarizations are required for the PML comparison.')
-    ellipses = {}
-    for path in args.ellipse:
-        state = load(path)
-        if state['fixture'] != fixture or state['step_nm'] != 250:
-            raise ValueError(f'Incompatible Meep ellipse case in {path}.')
-        pol, = (pol for pol in POLARIZATIONS if pol in state)
-        if pol in ellipses:
-            raise ValueError(f'Duplicate ellipse case for {pol}.')
-        ellipses[pol] = state[pol]
-    if set(ellipses) != set(original):
-        raise ValueError('Both polarizations are required for the ellipse comparison.')
+    ellipses = meep_pair(args.ellipse, fixture, 250)
+    tails = meep_pair(args.tail, fixture, 250)
+    lossless_meep = meep_pair(args.lossless_meep, fixture, 250, lossless=True)
+    lossless_state = load(args.lossless_rcwa)
+    if (lossless_state['fixture'] != fixture or not lossless_state.get('lossless_control')
+            or (lossless_state['cad_nm'], lossless_state['refinement'], lossless_state['half_order']) != (750, 8, 21)):
+        raise ValueError('Incompatible lossless RCWA reference.')
+    lossless_rcwa = {pol: lossless_state[pol] for pol in POLARIZATIONS}
     changes = {}
+    lossless_checks = {}
     for pol in POLARIZATIONS:
         old, new = original[pol], pml[pol]
         if (new['precision'] != old['precision'] or new['courant'] != old['courant']
@@ -149,9 +153,16 @@ def assemble(args, common, archive):
             raise ValueError(f'Incompatible Meep PML parameters for {pol}.')
         coarse = archive['axial_controls']['points'][f'250/9000/7/{pol}']
         ellipse = ellipses[pol]
-        if (ellipse['ellipse_vertices'] != 192 or ellipse['axial_nm'] != coarse['axial_nm']
-                or ellipse['planes_nm'] != coarse['planes_nm'] or ellipse['courant'] != coarse['courant']):
-            raise ValueError(f'Incompatible Meep ellipse parameters for {pol}.')
+        for control, vertices in ((ellipse, 192), (lossless_meep[pol], 96)):
+            if (control['ellipse_vertices'] != vertices or control['axial_nm'] != coarse['axial_nm']
+                    or control['planes_nm'] != coarse['planes_nm'] or control['courant'] != coarse['courant']
+                    or control['precision'] != coarse['precision']):
+                raise ValueError(f'Incompatible Meep shape or lossless parameters for {pol}.')
+        tail = tails[pol]
+        if (tail['decay_periods'] != 66 or tail['ellipse_vertices'] != 96
+                or any(tail[key] != coarse[key] for key in ('axial_nm', 'planes_nm', 'measured_planes_nm',
+                                                            'courant', 'precision'))):
+            raise ValueError(f'Incompatible Meep time window for {pol}.')
         comparisons = {
             'PML 9 to 12 µm': comparison(new, old, pol, score),
             'projector 375 nm': comparison(rcwa['1500/x4/21'][pol], baseline[pol], pol, score),
@@ -161,9 +172,15 @@ def assemble(args, common, archive):
             'basis 1681 to 1849': comparison(baseline[pol], archive['rcwa'][f'{pol}/analytic/1681'], pol, score),
             'Yee 250 to 187.5 nm': comparison(old, coarse, pol, score),
             'ellipse 96 to 192 vertices on 250 nm': comparison(ellipse, coarse, pol, score),
+            'decay 22 to 66 periods on 250 nm': comparison(tail, coarse, pol, score),
             'previous gap': comparison(baseline[pol], old, pol, score),
             'new gap': comparison(rcwa['750/x8/21'][pol], new, pol, score),
+            'lossy gap on 250 nm': comparison(rcwa['750/x8/21'][pol], coarse, pol, score),
+            'long-window gap on 250 nm': comparison(rcwa['750/x8/21'][pol], tail, pol, score),
         }
+        lossless_checks[pol] = dict(absorption_residual=lossless_meep[pol]['row']['A'],
+                                    within_power_tolerance=abs(lossless_meep[pol]['row']['A']) <= .001,
+                                    measured=comparison(lossless_rcwa[pol], lossless_meep[pol], pol, score))
         changes[pol] = comparisons
         for label, item in comparisons.items():
             channel = item['order'][WORST_CHANNEL[pol]]
@@ -175,11 +192,15 @@ def assemble(args, common, archive):
         if state['fixture'] != fixture or key in gpu:
             raise ValueError(f'Incompatible OpenCL fixture or duplicate spacing in {path}.')
         gpu[key] = {field: value for field, value in state.items() if field != 'fixture'}
+    if set(gpu) != {'750', '1500'} or any('projector_x8_gpu_error' not in state['bases']['1849']
+                                        for state in gpu.values()):
+        raise ValueError('Both ×8 OpenCL projector checks are required.')
     film = load(args.film)
     if len(film['cases']) != 8:
         raise ValueError('All eight film controls are required.')
     report = dict(fixture=fixture, order=ORDER, worst_channel=WORST_CHANNEL, meep=pml, ellipse_control=ellipses,
-                  rcwa=rcwa, changes=changes, opencl=gpu, film_control=film)
+                  rcwa=rcwa, changes=changes, opencl=gpu, film_control=film, tail_control=tails,
+                  lossless=dict(meep=lossless_meep, rcwa=lossless_rcwa, power_check=lossless_checks))
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out/'report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False)+'\n',
                                          encoding='utf-8', newline='\n')
@@ -202,6 +223,9 @@ def main():
     report.add_argument('--rcwa', type=Path, nargs=4, required=True)
     report.add_argument('--meep', type=Path, nargs=2, required=True)
     report.add_argument('--ellipse', type=Path, nargs=2, required=True)
+    report.add_argument('--tail', type=Path, nargs=2, required=True)
+    report.add_argument('--lossless-meep', type=Path, nargs=2, required=True)
+    report.add_argument('--lossless-rcwa', type=Path, required=True)
     report.add_argument('--gpu', type=Path, nargs='+', required=True)
     report.add_argument('--film', type=Path, required=True)
     args = parser.parse_args()
