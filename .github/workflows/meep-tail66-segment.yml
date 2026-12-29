@@ -1,0 +1,108 @@
+name: A bounded Meep checkpoint segment
+on:
+  workflow_call:
+    inputs:
+      pol:
+        type: string
+        required: true
+      phase:
+        type: string
+        required: true
+jobs:
+  segment:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 360
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MPLBACKEND: Agg
+      UCX_TLS: sm,self
+      POL: ${{ inputs.pol }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Build native FP32 Meep 1.36 with MPICH and HDF5
+        run: bash tools/bench-meep-hdf5.sh
+      - name: Compare uninterrupted and restarted DFT and flux
+        if: inputs.phase == 'prefix'
+        run: |
+          cfg=(tools/check-meep-tight.py --step-nm 750 --polarization "$POL" --short-vacuum --pml-nm 9000 --stretch 7 --decay-periods 66 --axial-chunks --memory-budget-mib 4500)
+          mpiexec -n 4 python "${cfg[@]}" --out out/control-full
+          mpiexec -n 4 python "${cfg[@]}" --out out/control-split --write-checkpoint out/control-state
+          mpiexec -n 4 python "${cfg[@]}" --out out/control-split --resume-checkpoint out/control-state
+          python - <<'PY'
+          import json, os, runpy
+          from pathlib import Path
+          pol = os.environ['POL']
+          path = f'meep-750-9000-7-short-decay66-{pol}.json'
+          full, split = (json.loads((Path(f'out/control-{kind}')/path).read_text())[pol]
+                         for kind in ('full', 'split'))
+          assert split['checkpoint']['elapsed_seconds'] > 0
+          comparison = runpy.run_path('tools/check-yee-xy.py')['scores'](split, full, pol)
+          print(comparison)
+          assert comparison['complex_error'] < 1.e-7 and abs(comparison['delta_A']) < 1.e-7
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && inputs.phase == 'prefix'
+        with:
+          name: tail66-control-${{ inputs.pol }}
+          path: |
+            out/control-full/*.json
+            out/control-split/*.json
+          retention-days: 7
+      - name: Calculate the first half and compress the checkpoint without loss
+        if: inputs.phase == 'prefix'
+        run: |
+          timeout --signal=INT --kill-after=30s 310m mpiexec -n 4 python tools/check-meep-tight.py --out out/tail66 --step-nm 187.5 --polarization "$POL" --short-vacuum --pml-nm 9000 --stretch 7 --decay-periods 66 --axial-chunks --memory-budget-mib 13300 --write-checkpoint out/checkpoint-66
+          du -sb out/checkpoint-66 | cut -f1 > out/checkpoint-66/raw-bytes.txt
+          for file in out/checkpoint-66/rank-*.h5; do zstd -4 --long=28 --rm "$file"; done
+          bytes=$(du -sb out/checkpoint-66 | cut -f1)
+          printf 'Compressed checkpoint bytes: %s\n' "$bytes"
+          test "$bytes" -lt 9500000000
+      - name: Wait for s to restore its cache before writing the p checkpoint
+        if: inputs.phase == 'prefix' && inputs.pol == 'p'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          until curl -fsS --max-time 20 --retry 2 -H "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=tail66-s-restored" |
+            python -c 'import json,sys; sys.exit(not json.load(sys.stdin)["total_count"])'
+          do
+            sleep 30
+          done
+      - uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        if: inputs.phase == 'prefix'
+        with:
+          path: out/checkpoint-66
+          key: rfestudio-tail66-${{ github.run_id }}-${{ inputs.pol }}
+      - uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        if: inputs.phase == 'resume'
+        with:
+          path: out/checkpoint-66
+          key: rfestudio-tail66-${{ github.run_id }}-${{ inputs.pol }}
+          fail-on-cache-miss: true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: inputs.phase == 'resume' && inputs.pol == 's'
+        with:
+          name: tail66-s-restored
+          path: out/checkpoint-66/run.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Resume both flux ports and the field DFT to 66 periods
+        if: inputs.phase == 'resume'
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from shutil import disk_usage
+          d = Path('out/checkpoint-66')
+          wanted = int((d/'raw-bytes.txt').read_text()) + 64 * 2**20
+          if disk_usage(d).free < wanted:
+              raise SystemExit(f'Checkpoint decompression needs {wanted} available bytes.')
+          PY
+          for file in out/checkpoint-66/rank-*.h5.zst; do zstd -d --long=28 --rm "$file"; done
+          timeout --signal=INT --kill-after=30s 320m mpiexec -n 4 python tools/check-meep-tight.py --out out/tail66 --step-nm 187.5 --polarization "$POL" --short-vacuum --pml-nm 9000 --stretch 7 --decay-periods 66 --axial-chunks --memory-budget-mib 13300 --resume-checkpoint out/checkpoint-66
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && inputs.phase == 'resume'
+        with:
+          name: tail66-fine-${{ inputs.pol }}
+          path: out/tail66/*.json
+          retention-days: 7

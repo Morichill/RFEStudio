@@ -1,0 +1,30 @@
+name: Meep 187.5 nm and 66 optical periods
+on:
+  push:
+    branches: [bench/meep-01875-tail66]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  prefix-s:
+    uses: ./.github/workflows/meep-tail66-segment.yml
+    with:
+      pol: s
+      phase: prefix
+  prefix-p:
+    uses: ./.github/workflows/meep-tail66-segment.yml
+    with:
+      pol: p
+      phase: prefix
+  resume-s:
+    needs: prefix-s
+    uses: ./.github/workflows/meep-tail66-segment.yml
+    with:
+      pol: s
+      phase: resume
+  resume-p:
+    needs: prefix-p
+    uses: ./.github/workflows/meep-tail66-segment.yml
+    with:
+      pol: p
+      phase: resume
