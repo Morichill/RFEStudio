@@ -10,7 +10,7 @@ export function controls(c,index,run){
  <section id="labRCWA" hidden><div class="labGrid">${field('harmonics_x','Макс. порядок по X',7)}${field('harmonics_y','Макс. порядок по Y',1)}</div>
  <label>Факторизация Фурье<select id="labFactorization">${Object.entries(factorizationNames).map(([id,name])=>`<option value="${id}">${name}</option>`).join('')}</select></label>
  <label id="labProjectorRow">Сетка проектора нормалей<select id="labProjectorRefinement">
- <option value="1">Шаг CAD</option><option value="2">½ шага CAD</option><option value="4">¼ шага CAD</option>
+ <option value="1">Шаг CAD</option><option value="2">½ шага CAD</option><option value="4">¼ шага CAD</option><option value="8">⅛ шага CAD</option>
  </select></label>
  <label>Геометрия материалов<select id="labRCWAGeometry">${Object.entries(geometryNames).map(([id,name])=>`<option value="${id}">${name}</option>`).join('')}</select></label>
  <label>Коэффициенты Фурье<select id="labRCWADevice"><option value="">CPU</option></select></label>
@@ -32,7 +32,7 @@ export function controls(c,index,run){
  for(const key of ['factor','key','metric'])if(a[key]!=null&&[...$(key).options].some(o=>o.value==a[key]))$(key).value=a[key]
  $('Mode').value=a.kind||'field'
  $('Factorization').value=Object.hasOwn(factorizationNames,a.rcwa_factorization)?a.rcwa_factorization:'direct'
- $('ProjectorRefinement').value=[1,2,4].includes(a.rcwa_projector_refinement)?a.rcwa_projector_refinement:2
+ $('ProjectorRefinement').value=[1,2,4,8].includes(a.rcwa_projector_refinement)?a.rcwa_projector_refinement:2
  $('Factorization').onchange=()=>$('ProjectorRow').hidden=$('Factorization').value!=='analytic'
  $('Factorization').onchange()
  $('RCWAGeometry').value=a.rcwa_geometry==='analytic'?'analytic':'voxel'

@@ -151,7 +151,7 @@ class RCWATests(unittest.TestCase):
         np.testing.assert_array_equal(rcwa_normals.extend_projector(points,normals,4,3),
                                       rcwa_normals.extend_projector(points,normals,4,3,2))
         budgets=[]
-        for refinement in (1,2,4):
+        for refinement in (1,2,4,8):
             xx,xy=rcwa_normals.extend_projector(points,normals,4,3,refinement)
             self.assertEqual(xx.shape,(4*refinement,3*refinement))
             np.testing.assert_allclose(xx,.36,atol=2.e-15)
@@ -161,6 +161,8 @@ class RCWATests(unittest.TestCase):
         self.assertLess(budgets[0]['vram'],budgets[1]['vram'])
         self.assertLess(budgets[1]['vram'],budgets[2]['vram'])
         self.assertLess(budgets[1]['ram'],budgets[2]['ram'])
+        self.assertLess(budgets[2]['vram'],budgets[3]['vram'])
+        self.assertLess(budgets[2]['ram'],budgets[3]['ram'])
         c['lab']['rcwa_projector_refinement']=3
         with self.assertRaisesRegex(ValueError,'сетк'):
             rcwa.settings(c,project['wavelengths'])

@@ -31,8 +31,8 @@ def geometry_method(c):
 
 def projector_refinement(c):
     value=c.get('lab',{}).get('rcwa_projector_refinement',2)
-    if type(value)!=int or value not in (1,2,4):
-        raise ValueError('Уточнение сетки проектора RCWA должно быть ×1, ×2 или ×4.')
+    if type(value)!=int or value not in (1,2,4,8):
+        raise ValueError('Уточнение сетки проектора RCWA должно быть ×1, ×2, ×4 или ×8.')
     return value
 
 
