@@ -28,6 +28,8 @@ def main():
     parser.add_argument('--write-checkpoint',type=Path)
     parser.add_argument('--resume-checkpoint',type=Path)
     parser.add_argument('--checkpoint-fraction',type=float,default=.5)
+    parser.add_argument('--z-offset-cells',type=float,choices=(-.25,0.,.25),default=0.)
+    parser.add_argument('--substrate-flux',action='store_true',help='measure internal flux at depths 15, 24 and 33 µm')
     args=parser.parse_args()
     if args.memory_budget_mib<=0:
         parser.error('A positive memory budget is required.')
@@ -69,6 +71,10 @@ def main():
         suffix+='-lossless'
     if args.decay_periods is not None:
         suffix+=f'-decay{args.decay_periods}'
+    if args.z_offset_cells:
+        suffix+=f'-z{args.z_offset_cells:+g}'
+    if args.substrate_flux:
+        suffix+='-flux'
     path=args.out/f'meep-{args.step_nm:g}-{args.pml_nm}-{args.stretch:g}{suffix}-{args.polarization}.json'
     with case_lock(path,mp):
         point=native(case,wavelength,common['Scheduler'](args.out),common,progress,
@@ -77,17 +83,21 @@ def main():
                      extra_traversal_nm=3*(FULL_PAD-case['pad'])+2*FULL_PORT-case['r']-case['t'],
                      ellipse_vertices=args.ellipse_vertices,
                      write_checkpoint=args.write_checkpoint,resume_checkpoint=args.resume_checkpoint,
-                     checkpoint_fraction=args.checkpoint_fraction)
+                     checkpoint_fraction=args.checkpoint_fraction,z_offset_cells=args.z_offset_cells,
+                     flux_planes_nm=(15000,24000,33000) if args.substrate_flux else ())
         if point is None:
             return
         from floquet import shift_vacuum_ports
 
         measured=point['planes_nm']
         canonical=[-FULL_PORT,case['depth']+FULL_PORT]
+        offset_nm = args.z_offset_cells*case['dx']
         point['orders']=shift_vacuum_ports(point['orders'],common['volume'].direction(case,wavelength),
-            case['px'],case['py'],wavelength,case['dx'],point['courant'],measured[0]-canonical[0],canonical[1]-measured[1])
+            case['px'],case['py'],wavelength,case['dx'],point['courant'],
+            measured[0]-canonical[0]-offset_nm,canonical[1]-measured[1]+offset_nm)
         point.update(planes_nm=canonical,measured_planes_nm=measured,
                      ellipse_vertices=args.ellipse_vertices,decay_periods=case['decay'],
+                     z_offset_cells=args.z_offset_cells,
                      axial_nm=dict(r=case['r'],t=case['t'],pad=case['pad'],pml=case['pml'],stretch=args.stretch))
         if mp.am_master():
             common['solver']._save(path,dict(fixture=fixture,step_nm=args.step_nm,

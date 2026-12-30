@@ -102,13 +102,16 @@ def linux_memory_limit(limit):
 
 def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memory_budget=None,
                    fold_reference=False,axial_chunks=False,pml_stretch=1.,extra_traversal_nm=0.,ellipse_vertices=96,
-                   yee_smoothing=True,write_checkpoint=None,resume_checkpoint=None,checkpoint_fraction=.5):
+                   yee_smoothing=True,write_checkpoint=None,resume_checkpoint=None,checkpoint_fraction=.5,
+                   z_offset_cells=0.,flux_planes_nm=()):
     """Meep rotated block and converging polygonal approximation of the ellipse."""
     import meep as mp
 
     if any(not o['enabled'] or o['op']!='add' or o['rx'] or o['ry'] or
            o['shape'] not in ('box','cylinder') for o in c['objects']):
         raise ValueError('The outline fixture requires additive vertical boxes and elliptical cylinders.')
+    if flux_planes_nm and (write_checkpoint is not None or resume_checkpoint is not None):
+        raise ValueError('Additional flux monitors require an uninterrupted run.')
     solver=common['solver']
     volume=common['volume']
     c=dict(c,lab=dict(kind='floquet',I=1000,yee_smoothing=yee_smoothing))
@@ -133,7 +136,7 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memor
         write_checkpoint.mkdir(parents=True, exist_ok=True)
         if write_checkpoint.stat().st_dev != scheduler.state.stat().st_dev:
             raise ValueError('Checkpoint must use the same filesystem as the output directory.')
-    need=dict(kind='volume',ram=memory_budget or estimated,disk=disk,vram=0,limits=[])
+    need=dict(kind='volume',ram=memory_budget or estimated+128*nx*ny*len(flux_planes_nm),disk=disk,vram=0,limits=[])
     ticket=None
     admission_error=None
     if mp.am_master():
@@ -165,6 +168,8 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memor
         nmax=max([1.]+[math.hypot(*v[0]) for v in media.values()])
         spec['layers'][0].update(nk=[[nmax,0]],shape='film')
         spec.update(media=media,bricks=[],illum=c,capture=True,capture_volume=False)
+        offset_nm = c['dx']*z_offset_cells
+        spec['diagnostic_flux_nm'] = [z+offset_nm for z in flux_planes_nm]
         notes.extend(solver.validate(spec))
         mp.verbosity(0)
 
@@ -174,7 +179,7 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memor
                 angle=math.radians(o['rz'])
                 u,v=math.cos(angle),math.sin(angle)
                 a,b,h=(o[key]/1000 for key in ('a','b','h'))
-                x,y,z=o['x']/1000,o['y']/1000,front+o['z']/1000
+                x,y,z=o['x']/1000,o['y']/1000,front+(o['z']+offset_nm)/1000
                 medium=solver._medium(mp,*spec['media'][j][0],1/w)
                 if o['shape']=='box':
                     result.append(mp.Block(center=mp.Vector3(x,y,z),size=mp.Vector3(a,b,h),
@@ -197,6 +202,8 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memor
             parameters = dict(config=c, wavelength=wavelength, version=mp.__version__, ranks=ranks, single=single,
                               fold_reference=fold_reference, axial_chunks=axial_chunks, pml_stretch=pml_stretch,
                               extra_traversal_nm=extra_traversal_nm, ellipse_vertices=ellipse_vertices)
+            if z_offset_cells:
+                parameters['z_offset_cells'] = z_offset_cells
             rank_file = f'rank-{mp.my_rank()}.h5'
             read_path = resume_checkpoint/rank_file if resume_checkpoint is not None else None
             write_path = write_checkpoint/rank_file if write_checkpoint is not None else None
@@ -235,6 +242,7 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memor
                     process_peak_rss_bytes=peak,sum_rank_peak_rss_bytes=aggregate,ranks=ranks,
                     reference='folded' if fold_reference else 'full',courant=solver._courant(spec,0),
                     partition='axial bands' if axial_chunks else 'default',elapsed_seconds=elapsed,
+                    **({'internal_flux': list(zip(flux_planes_nm, spec['diagnostic_flux']))} if flux_planes_nm else {}),
                     **({'checkpoint': dict(segments=history, elapsed_seconds=sum(s['elapsed_seconds'] for s in history),
                                            sum_rank_peak_rss_bytes=max(s['sum_rank_peak_rss_bytes'] for s in history))}
                        if history else {}))

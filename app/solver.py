@@ -357,6 +357,7 @@ def _point(mp, spec, i, update, patch=None, *, fold_reference=False, sample_chun
     try:
         update(i,1,0)
         front, back = flux(sample,z_refl,cross), flux(sample,z_trans,cross)
+        internal = {z: flux(sample,z_front+z/1000,cross) for z in spec.get('diagnostic_flux_nm', ())}
         if not fold_reference:
             sample.load_minus_flux_data(front,data)
         if spec.get('capture'):cap.add(sample,True)
@@ -388,6 +389,8 @@ def _point(mp, spec, i, update, patch=None, *, fold_reference=False, sample_chun
             return None, []
         if spec.get('capture'):cap.read(sample,True)
         R,T=flux_values()
+        if internal:
+            spec['diagnostic_flux'] = [float(mp.get_fluxes(port)[0]/inc) for port in internal.values()]
     finally:
         sample.reset_meep()
     A = 1-R-T
