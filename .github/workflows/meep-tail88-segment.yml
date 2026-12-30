@@ -55,20 +55,21 @@ jobs:
       - uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         if: inputs.segment != 1
         with:
-          path: out/incoming
+          path: out/cache
           key: rfestudio-tail88-${{ github.run_id }}-${{ inputs.pol }}-${{ inputs.segment == 2 && '1' || '2' }}
           fail-on-cache-miss: true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: inputs.segment != 1
         with:
           name: tail88-restored-${{ inputs.pol }}-${{ inputs.segment }}
-          path: out/incoming/run.json
+          path: out/cache/run.json
           if-no-files-found: error
           retention-days: 7
       - name: Run Meep segment
         run: |
           cfg=(tools/check-meep-tight.py --out out/tail88 --step-nm 187.5 --polarization "$POL" --short-vacuum --pml-nm 9000 --stretch 7 --decay-periods 88 --axial-chunks --memory-budget-mib 13300)
           if [ "$SEGMENT" != 1 ]; then
+            mv out/cache out/incoming
             python - <<'PY'
           from pathlib import Path
           from shutil import disk_usage
@@ -91,6 +92,7 @@ jobs:
             bytes=$(du -sb out/outgoing | cut -f1)
             printf 'Compressed checkpoint bytes: %s\n' "$bytes"
             test "$bytes" -lt 9500000000
+            mv out/outgoing out/cache
           fi
       - name: Wait until the preceding checkpoint has been restored
         if: inputs.wait-for != ''
@@ -107,7 +109,7 @@ jobs:
       - uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
         if: inputs.segment != 3
         with:
-          path: out/outgoing
+          path: out/cache
           key: rfestudio-tail88-${{ github.run_id }}-${{ inputs.pol }}-${{ inputs.segment }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always() && inputs.segment == 3
