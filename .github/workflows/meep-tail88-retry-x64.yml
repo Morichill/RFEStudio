@@ -1,0 +1,31 @@
+name: Resume saved 88-period fields on available standard x64 runners
+on:
+  push:
+    branches: [bench/meep-01875-tail88]
+    paths: ['.github/workflows/meep-tail88-retry-x64.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  s3:
+    uses: ./.github/workflows/meep-tail88-segment.yml
+    with:
+      pol: s
+      segment: 3
+      runner: ubuntu-24.04
+      cache-run-id: '52729958246'
+  p2:
+    uses: ./.github/workflows/meep-tail88-segment.yml
+    with:
+      pol: p
+      segment: 2
+      runner: ubuntu-24.04
+      cache-run-id: '52729958246'
+      wait-for: s-3
+  p3:
+    needs: p2
+    uses: ./.github/workflows/meep-tail88-segment.yml
+    with:
+      pol: p
+      segment: 3
+      runner: ubuntu-24.04

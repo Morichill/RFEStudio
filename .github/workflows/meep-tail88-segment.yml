@@ -14,9 +14,12 @@ on:
       cache-run-id:
         type: string
         default: ''
+      runner:
+        type: string
+        default: ubuntu-24.04-arm
 jobs:
   segment:
-    runs-on: ubuntu-24.04-arm
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 360
     env:
       OPENBLAS_NUM_THREADS: "1"
@@ -88,7 +91,9 @@ jobs:
             1) cfg+=(--write-checkpoint out/outgoing --checkpoint-fraction .34);;
             2) cfg+=(--write-checkpoint out/outgoing --checkpoint-fraction .67);;
           esac
-          timeout --signal=INT --kill-after=30s 275m mpiexec -n 4 python "${cfg[@]}"
+          limit=275m
+          if [ "$(uname -m)" = x86_64 ]; then limit=320m; fi
+          timeout --signal=INT --kill-after=30s "$limit" mpiexec -n 4 python "${cfg[@]}"
           if [ "$SEGMENT" != 3 ]; then
             du -sb out/outgoing | cut -f1 > out/outgoing/raw-bytes.txt
             for file in out/outgoing/rank-*.h5; do zstd -4 --long=28 --rm "$file"; done
