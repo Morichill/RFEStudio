@@ -1,0 +1,45 @@
+name: Meep 187.5 nm and 88 optical periods
+on:
+  push:
+    branches: [bench/meep-01875-tail88]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  s1:
+    uses: ./.github/workflows/meep-tail88-segment.yml
+    with:
+      pol: s
+      segment: 1
+  p1:
+    uses: ./.github/workflows/meep-tail88-segment.yml
+    with:
+      pol: p
+      segment: 1
+      wait-for: s-2
+  s2:
+    needs: s1
+    uses: ./.github/workflows/meep-tail88-segment.yml
+    with:
+      pol: s
+      segment: 2
+      wait-for: p-2
+  p2:
+    needs: p1
+    uses: ./.github/workflows/meep-tail88-segment.yml
+    with:
+      pol: p
+      segment: 2
+      wait-for: s-3
+  s3:
+    needs: s2
+    uses: ./.github/workflows/meep-tail88-segment.yml
+    with:
+      pol: s
+      segment: 3
+  p3:
+    needs: p2
+    uses: ./.github/workflows/meep-tail88-segment.yml
+    with:
+      pol: p
+      segment: 3
