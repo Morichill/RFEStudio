@@ -1,0 +1,36 @@
+name: p absorption and registration of material interfaces
+on:
+  push:
+    branches: [bench/meep-p-substrate]
+permissions:
+  contents: read
+jobs:
+  meep:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: minus, offset: '-0.25' }
+          - { name: zero, offset: '0' }
+          - { name: plus, offset: '0.25' }
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MPLBACKEND: Agg
+      UCX_TLS: sm,self
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: bash tools/bench-meep-hdf5.sh
+      - name: Measure p absorption and three flux planes within the substrate
+        env:
+          OFFSET: ${{ matrix.offset }}
+        run: |
+          timeout --signal=INT --kill-after=30s 310m mpiexec -n 4 python tools/check-meep-tight.py --out out/p-substrate --step-nm 250 --polarization p --short-vacuum --pml-nm 9000 --stretch 7 --decay-periods 66 --axial-chunks --memory-budget-mib 7600 --z-offset-cells "$OFFSET" --substrate-flux
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: p-substrate-${{ matrix.name }}
+          path: out/p-substrate/*.json
+          retention-days: 7
