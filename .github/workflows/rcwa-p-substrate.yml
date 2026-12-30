@@ -1,0 +1,33 @@
+name: RCWA p substrate flux convergence
+on:
+  push:
+    branches: [bench/rcwa-p-substrate]
+permissions:
+  contents: read
+jobs:
+  rcwa:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        order: [19, 20, 21]
+    env:
+      OPENBLAS_NUM_THREADS: "2"
+      OMP_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Evaluate flux inside the last uniform layer
+        env:
+          ORDER: ${{ matrix.order }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/rfe-rcwa"
+          source "$RUNNER_TEMP/rfe-rcwa/bin/activate"
+          python -m pip install numpy scipy
+          python tools/check-p-absorption.py rcwa --out out/p-substrate --half-order "$ORDER"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rcwa-p-${{ matrix.order }}
+          path: out/p-substrate/*.json
+          retention-days: 7
