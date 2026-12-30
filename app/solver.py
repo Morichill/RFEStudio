@@ -365,25 +365,25 @@ def _point(mp, spec, i, update, patch=None, *, fold_reference=False, sample_chun
             import numpy as np
             from meep.simulation import FluxData
 
-            path, resuming = sample_checkpoint
-            flux_path = path.with_suffix('.npz')
-            if resuming:
+            read_path, write_path, fraction = sample_checkpoint
+            start_time = 0.
+            if read_path is not None:
                 sample.init_sim()
-                sample.load_fields(str(path), single_parallel_file=False)
-                with np.load(flux_path, allow_pickle=False) as data:
+                sample.load_fields(str(read_path), single_parallel_file=False)
+                with np.load(read_path.with_suffix('.npz'), allow_pickle=False) as data:
                     sample.load_flux_data(front, FluxData(data['front_e'], data['front_h']))
                     sample.load_flux_data(back, FluxData(data['back_e'], data['back_h']))
                 start_time = sample.round_time()
                 if not 0 < start_time < check_time:
                     raise ValueError('Контрольная точка находится вне допустимого временного интервала.')
-                end_time -= start_time
-            else:
-                end_time *= .5
+            end_time = (run_time*fraction if write_path is not None else run_time) - start_time
+            if end_time <= 0:
+                raise ValueError('Конец сегмента предшествует сохранённому шагу.')
         sample.run(mp.at_every(wave/2,callback),until=end_time)
-        if sample_checkpoint is not None and not resuming:
-            sample.dump_fields(str(path), single_parallel_file=False)
+        if sample_checkpoint is not None and write_path is not None:
+            sample.dump_fields(str(write_path), single_parallel_file=False)
             front_data, back_data = sample.get_flux_data(front), sample.get_flux_data(back)
-            np.savez_compressed(flux_path, front_e=front_data.E, front_h=front_data.H,
+            np.savez_compressed(write_path.with_suffix('.npz'), front_e=front_data.E, front_h=front_data.H,
                                 back_e=back_data.E, back_h=back_data.H)
             return None, []
         if spec.get('capture'):cap.read(sample,True)

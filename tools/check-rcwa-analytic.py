@@ -102,7 +102,7 @@ def linux_memory_limit(limit):
 
 def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memory_budget=None,
                    fold_reference=False,axial_chunks=False,pml_stretch=1.,extra_traversal_nm=0.,ellipse_vertices=96,
-                   yee_smoothing=True,checkpoint=None,resume=False):
+                   yee_smoothing=True,write_checkpoint=None,resume_checkpoint=None,checkpoint_fraction=.5):
     """Meep rotated block and converging polygonal approximation of the ellipse."""
     import meep as mp
 
@@ -128,10 +128,10 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memor
     estimated=(320+96*(ranks-1))*2**20+cell_bytes*nx*ny*nz+pml_bytes*nx*ny*(1+pml_cells)
     if memory_budget is not None and (sys.platform not in ('win32','linux') or not single):
         raise ValueError('The bounded benchmark requires a single-precision Windows or Linux Meep runtime.')
-    disk = 32*2**20 + (128*nx*ny*nz if checkpoint is not None and not resume else 0)
-    if checkpoint is not None:
-        checkpoint.mkdir(parents=True, exist_ok=True)
-        if checkpoint.stat().st_dev != scheduler.state.stat().st_dev:
+    disk = 32*2**20 + (128*nx*ny*nz if write_checkpoint is not None else 0)
+    if write_checkpoint is not None:
+        write_checkpoint.mkdir(parents=True, exist_ok=True)
+        if write_checkpoint.stat().st_dev != scheduler.state.stat().st_dev:
             raise ValueError('Checkpoint must use the same filesystem as the output directory.')
     need=dict(kind='volume',ram=memory_budget or estimated,disk=disk,vram=0,limits=[])
     ticket=None
@@ -192,25 +192,32 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memor
         start=time.perf_counter()
         layout=native_slab_chunks(mp,c) if axial_chunks else None
         checkpoint_file = None
-        if checkpoint is not None:
-            manifest = checkpoint/'run.json'
+        history = []
+        if write_checkpoint is not None or resume_checkpoint is not None:
             parameters = dict(config=c, wavelength=wavelength, version=mp.__version__, ranks=ranks, single=single,
                               fold_reference=fold_reference, axial_chunks=axial_chunks, pml_stretch=pml_stretch,
                               extra_traversal_nm=extra_traversal_nm, ellipse_vertices=ellipse_vertices)
-            path = checkpoint/f'rank-{mp.my_rank()}.h5'
-            if resume:
+            rank_file = f'rank-{mp.my_rank()}.h5'
+            read_path = resume_checkpoint/rank_file if resume_checkpoint is not None else None
+            write_path = write_checkpoint/rank_file if write_checkpoint is not None else None
+            compatible = True
+            if read_path is not None:
                 saved = None
                 try:
-                    saved = json.loads(manifest.read_text('utf-8'))
+                    saved = json.loads((resume_checkpoint/'run.json').read_text('utf-8'))
                 except (OSError, ValueError):
                     pass
                 compatible = (saved is not None and saved.get('parameters') == parameters
-                              and path.is_file() and path.with_suffix('.npz').is_file())
-            else:
-                compatible = not (path.exists() or path.with_suffix('.npz').exists() or manifest.exists())
+                              and read_path.is_file() and read_path.with_suffix('.npz').is_file())
+                if compatible:
+                    history = saved.get('segments') or [{key: saved[key] for key in
+                                                         ('elapsed_seconds', 'sum_rank_peak_rss_bytes')}]
+            if write_path is not None:
+                compatible &= not (write_path.exists() or write_path.with_suffix('.npz').exists()
+                                  or (write_checkpoint/'run.json').exists())
             if not mp.and_to_all(compatible):
                 raise ValueError('Every MPI rank needs matching checkpoint files or an empty output directory.')
-            checkpoint_file = path, resume
+            checkpoint_file = read_path, write_path, checkpoint_fraction
         row,warnings=solver._point(mp,spec,0,progress,patch=geometry,fold_reference=fold_reference,
                                    sample_chunks=layout,pml_stretch=pml_stretch,extra_traversal_nm=extra_traversal_nm,
                                    sample_checkpoint=checkpoint_file)
@@ -219,8 +226,8 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memor
         elapsed = time.perf_counter()-start
         if row is None:
             if mp.am_master():
-                solver._save(manifest, dict(parameters=parameters, elapsed_seconds=elapsed,
-                                            sum_rank_peak_rss_bytes=aggregate))
+                history.append(dict(elapsed_seconds=elapsed, sum_rank_peak_rss_bytes=aggregate))
+                solver._save(write_checkpoint/'run.json', dict(parameters=parameters, segments=history))
             mp.all_wait()
             return None
         return dict(row=row,orders=spec['orders'],planes_nm=spec['planes_nm'],warnings=notes+warnings,
@@ -228,8 +235,9 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memor
                     process_peak_rss_bytes=peak,sum_rank_peak_rss_bytes=aggregate,ranks=ranks,
                     reference='folded' if fold_reference else 'full',courant=solver._courant(spec,0),
                     partition='axial bands' if axial_chunks else 'default',elapsed_seconds=elapsed,
-                    **({'checkpoint': {key: saved[key] for key in ('elapsed_seconds', 'sum_rank_peak_rss_bytes')}}
-                       if resume else {}))
+                    **({'checkpoint': dict(segments=history, elapsed_seconds=sum(s['elapsed_seconds'] for s in history),
+                                           sum_rank_peak_rss_bytes=max(s['sum_rank_peak_rss_bytes'] for s in history))}
+                       if history else {}))
     finally:
         if close_job is not None:
             close_job()

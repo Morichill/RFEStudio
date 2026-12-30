@@ -25,12 +25,14 @@ def main():
     parser.add_argument('--decay-periods',type=int,choices=(22,44,66,88))
     parser.add_argument('--memory-budget-mib',type=int,required=True)
     parser.add_argument('--axial-chunks',action='store_true')
-    checkpoint=parser.add_mutually_exclusive_group()
-    checkpoint.add_argument('--write-checkpoint',type=Path)
-    checkpoint.add_argument('--resume-checkpoint',type=Path)
+    parser.add_argument('--write-checkpoint',type=Path)
+    parser.add_argument('--resume-checkpoint',type=Path)
+    parser.add_argument('--checkpoint-fraction',type=float,default=.5)
     args=parser.parse_args()
     if args.memory_budget_mib<=0:
         parser.error('A positive memory budget is required.')
+    if not 0 < args.checkpoint_fraction < .9:
+        parser.error('The checkpoint fraction must be between zero and 0.9.')
     port,pad=(9000,1500) if args.short_vacuum else (12000,3000)
     if pad<2*args.step_nm:
         parser.error('The vacuum margin must span at least two Yee cells.')
@@ -74,8 +76,8 @@ def main():
                      axial_chunks=args.axial_chunks,pml_stretch=args.stretch,
                      extra_traversal_nm=3*(FULL_PAD-case['pad'])+2*FULL_PORT-case['r']-case['t'],
                      ellipse_vertices=args.ellipse_vertices,
-                     checkpoint=args.write_checkpoint or args.resume_checkpoint,
-                     resume=args.resume_checkpoint is not None)
+                     write_checkpoint=args.write_checkpoint,resume_checkpoint=args.resume_checkpoint,
+                     checkpoint_fraction=args.checkpoint_fraction)
         if point is None:
             return
         from floquet import shift_vacuum_ports
