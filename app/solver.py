@@ -344,6 +344,8 @@ def _point(mp, spec, i, update, patch=None, *, fold_reference=False, sample_chun
         inc_t = mp.get_fluxes(outgoing)[0]*area_ratio
         if not all(math.isfinite(p) and p > 0 for p in (inc,inc_t)):
             raise ArithmeticError("Опорная мощность неположительна. Уточните сетку и PML.")
+        if spec.get('reference_only'):
+            return dict(incident_flux_ratio=float(inc_t/inc)), []
         if spec.get('capture'):
             captures.read(ref,False)
             if fold_reference:
@@ -391,6 +393,7 @@ def _point(mp, spec, i, update, patch=None, *, fold_reference=False, sample_chun
         R,T=flux_values()
         if internal:
             spec['diagnostic_flux'] = [float(mp.get_fluxes(port)[0]/inc) for port in internal.values()]
+            spec['incident_flux_ratio'] = float(inc_t/inc)
     finally:
         sample.reset_meep()
     A = 1-R-T

@@ -103,7 +103,7 @@ def linux_memory_limit(limit):
 def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memory_budget=None,
                    fold_reference=False,axial_chunks=False,pml_stretch=1.,extra_traversal_nm=0.,ellipse_vertices=96,
                    yee_smoothing=True,write_checkpoint=None,resume_checkpoint=None,checkpoint_fraction=.5,
-                   z_offset_cells=0.,flux_planes_nm=()):
+                   z_offset_cells=0.,flux_planes_nm=(),reference_only=False):
     """Meep rotated block and converging polygonal approximation of the ellipse."""
     import meep as mp
 
@@ -112,6 +112,8 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memor
         raise ValueError('The outline fixture requires additive vertical boxes and elliptical cylinders.')
     if flux_planes_nm and (write_checkpoint is not None or resume_checkpoint is not None):
         raise ValueError('Additional flux monitors require an uninterrupted run.')
+    if reference_only and (write_checkpoint is not None or resume_checkpoint is not None):
+        raise ValueError('The vacuum reference does not use sample checkpoints.')
     solver=common['solver']
     volume=common['volume']
     c=dict(c,lab=dict(kind='floquet',I=1000,yee_smoothing=yee_smoothing))
@@ -170,6 +172,7 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memor
         spec.update(media=media,bricks=[],illum=c,capture=True,capture_volume=False)
         offset_nm = c['dx']*z_offset_cells
         spec['diagnostic_flux_nm'] = [z+offset_nm for z in flux_planes_nm]
+        spec['reference_only'] = reference_only
         notes.extend(solver.validate(spec))
         mp.verbosity(0)
 
@@ -231,6 +234,8 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memor
         peak=peak_rss_bytes()
         aggregate=int(mp.sum_to_all(float(peak)))
         elapsed = time.perf_counter()-start
+        if reference_only:
+            return row
         if row is None:
             if mp.am_master():
                 history.append(dict(elapsed_seconds=elapsed, sum_rank_peak_rss_bytes=aggregate))
@@ -242,7 +247,8 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memor
                     process_peak_rss_bytes=peak,sum_rank_peak_rss_bytes=aggregate,ranks=ranks,
                     reference='folded' if fold_reference else 'full',courant=solver._courant(spec,0),
                     partition='axial bands' if axial_chunks else 'default',elapsed_seconds=elapsed,
-                    **({'internal_flux': list(zip(flux_planes_nm, spec['diagnostic_flux']))} if flux_planes_nm else {}),
+                    **(dict(internal_flux=list(zip(flux_planes_nm, spec['diagnostic_flux'])),
+                            incident_flux_ratio=spec['incident_flux_ratio']) if flux_planes_nm else {}),
                     **({'checkpoint': dict(segments=history, elapsed_seconds=sum(s['elapsed_seconds'] for s in history),
                                            sum_rank_peak_rss_bytes=max(s['sum_rank_peak_rss_bytes'] for s in history))}
                        if history else {}))

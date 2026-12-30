@@ -44,21 +44,36 @@ def film(args, common):
             print(key, state['cases'][key]['delta_A'], flush=True)
 
 
+def vacuum(args, common):
+    fixture = load(ARCHIVE)['fixture']
+    native = runpy.run_path(str(ROOT/'tools/check-rcwa-analytic.py'))['native_outline']
+    scheduler = common['Scheduler'](args.out)
+    state = dict(fixture=fixture, step_nm=187.5, cases={})
+    for pol in ('s','p'):
+        for periods in (66,88):
+            config = dict(fixture, dx=187.5, pol=pol, decay=periods, r=9000, t=9000, pad=1500, pml=9000)
+            point = native(config, config['lo'], scheduler, common, memory_budget=args.memory_mib*2**20,
+                           fold_reference=True, pml_stretch=7., extra_traversal_nm=85500, reference_only=True)
+            state['cases'][f'{pol}/{periods}'] = point
+    common['solver']._save(args.out/'vacuum-flux.json', state)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='stage', required=True)
     rcwa = commands.add_parser('rcwa')
     rcwa.add_argument('--out', type=Path, required=True)
     rcwa.add_argument('--half-order', type=int, choices=(19,20,21), default=21)
-    slab = commands.add_parser('film')
-    slab.add_argument('--out', type=Path, required=True)
-    slab.add_argument('--memory-mib', type=int, required=True)
+    for name in ('film','vacuum'):
+        control = commands.add_parser(name)
+        control.add_argument('--out', type=Path, required=True)
+        control.add_argument('--memory-mib', type=int, required=True)
     args = parser.parse_args()
-    if args.stage=='film' and args.memory_mib<=0:
+    if args.stage in ('film','vacuum') and args.memory_mib<=0:
         parser.error('A positive memory budget is required.')
     args.out.mkdir(parents=True, exist_ok=True)
     common = runpy.run_path(str(ROOT/'tools/check-yee-xy.py'))
-    action = rcwa_reference if args.stage=='rcwa' else film
+    action = {'rcwa':rcwa_reference,'film':film,'vacuum':vacuum}[args.stage]
     action(args, common)
 
 
