@@ -1,0 +1,28 @@
+name: Resume the queued 88-period Meep jobs from the saved checkpoints
+on:
+  push:
+    branches: [bench/meep-01875-tail88]
+    paths: ['.github/workflows/meep-tail88-retry.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  s3:
+    uses: ./.github/workflows/meep-tail88-segment.yml
+    with:
+      pol: s
+      segment: 3
+      cache-run-id: '52729958246'
+  p2:
+    uses: ./.github/workflows/meep-tail88-segment.yml
+    with:
+      pol: p
+      segment: 2
+      cache-run-id: '52729958246'
+      wait-for: s-3
+  p3:
+    needs: p2
+    uses: ./.github/workflows/meep-tail88-segment.yml
+    with:
+      pol: p
+      segment: 3

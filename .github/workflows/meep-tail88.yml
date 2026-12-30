@@ -2,6 +2,8 @@ name: Meep 187.5 nm and 88 optical periods
 on:
   push:
     branches: [bench/meep-01875-tail88]
+    paths-ignore:
+      - '.github/workflows/meep-tail88*.yml'
 permissions:
   contents: read
   actions: read

@@ -11,6 +11,9 @@ on:
       wait-for:
         type: string
         default: ''
+      cache-run-id:
+        type: string
+        default: ''
 jobs:
   segment:
     runs-on: ubuntu-24.04-arm
@@ -56,7 +59,7 @@ jobs:
         if: inputs.segment != 1
         with:
           path: out/cache
-          key: rfestudio-tail88-${{ github.run_id }}-${{ inputs.pol }}-${{ inputs.segment == 2 && '1' || '2' }}
+          key: rfestudio-tail88-${{ inputs.cache-run-id || github.run_id }}-${{ inputs.pol }}-${{ inputs.segment == 2 && '1' || '2' }}
           fail-on-cache-miss: true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: inputs.segment != 1
