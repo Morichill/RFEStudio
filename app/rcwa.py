@@ -331,7 +331,7 @@ def propagate(network,kz,distance):
     return a11,a12*advance,advance[:,None]*a21,advance[:,None]*a22*advance
 
 
-def point(c,wavelength,layers,epsilon,mx,my,gpu=None,*,projectors=None):
+def point(c,wavelength,layers,epsilon,mx,my,gpu=None,*,projectors=None,internal_flux_nm=()):
     direction=volume.direction(c,wavelength)
     m,n=harmonics(mx,my)
     kx=(direction['kx']+1000*m/c['px'])*wavelength/1000
@@ -413,10 +413,28 @@ def point(c,wavelength,layers,epsilon,mx,my,gpu=None,*,projectors=None):
     r_total=math.fsum(order[4] for order in orders)
     t_total=math.fsum(order[5] for order in orders)
     angles={k:direction[k] for k in ('theta','phi','kx','ky')}
-    return dict(wavelength=wavelength,**angles,R=r_total,T=t_total,A=1-r_total-t_total),orders
+    row=dict(wavelength=wavelength,**angles,R=r_total,T=t_total,A=1-r_total-t_total)
+    if internal_flux_nm:
+        if network is None or len(previous)!=4 or any(not bottom-thickness<=z<=bottom for z in internal_flux_nm):
+            raise ValueError('Диагностические плоскости должны лежать в последнем однородном слое RCWA.')
+        # With no incidence from the exit half-space, the diagonal terminal
+        # interface determines both modal amplitudes at the back of the slab.
+        forward_at_exit=t[:,channel]/boundary[2].diagonal()
+        backward_at_exit=boundary[0].diagonal()*forward_at_exit
+        internal=[]
+        for z in internal_flux_nm:
+            advance=np.exp(1j*previous[2]*scale*(bottom-z))
+            forward=forward_at_exit/advance
+            backward=backward_at_exit*advance
+            electric=previous[0]@(forward+backward)
+            magnetic=previous[1]@(forward-backward)
+            flux=(np.vdot(magnetic[count:],electric[:count])-np.vdot(magnetic[:count],electric[count:])).real/q0
+            internal.append([z,float(flux)])
+        row['internal_flux']=internal
+    return row,orders
 
 
-def solve(project,c,report):
+def solve(project,c,report,*,internal_flux_nm=()):
     ws=project['wavelengths']
     mx,my,device,frames=settings(c,ws)
     requested=geometry_method(c)
@@ -477,7 +495,8 @@ def solve(project,c,report):
                 epsilon=np.ones(len(c['objects'])+1,dtype=complex)
                 for j,table in media.items():
                     epsilon[j+1]=complex(*table[index])**2
-                row,orders=point(frame,w,layers,epsilon,mx,my,gpu,projectors=projectors)
+                row,orders=point(frame,w,layers,epsilon,mx,my,gpu,projectors=projectors,
+                                 internal_flux_nm=internal_flux_nm)
                 if min(row['R'],row['T'],row['A'])<-.001:
                     notes.append(f'Вариант {case} · {w:g} нм — отрицательный остаток мощности. Проверьте сходимость RCWA.')
                 row.update(case=case,values=values)

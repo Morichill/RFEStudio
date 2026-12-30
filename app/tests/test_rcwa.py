@@ -172,7 +172,7 @@ class RCWATests(unittest.TestCase):
         layers=[(np.ones((4,4),int),12)]
         for pol in ('s','p'):
             c=dict(model(),pol=pol,theta=26,phi=20)
-            row,orders=rcwa.point(c,600.,layers,np.array([1.,epsilon]),1,1)
+            row,orders=rcwa.point(c,600.,layers,np.array([1.,epsilon]),1,1,internal_flux_nm=(0,60,120))
             u=math.sin(math.radians(c['theta']))
             q0=math.sqrt(1-u*u)
             q=cmath.sqrt(epsilon-u*u)
@@ -188,6 +188,11 @@ class RCWATests(unittest.TestCase):
             self.assertAlmostEqual(complex(*a[i:i+2]),r)
             self.assertAlmostEqual(complex(*a[j:j+2]),t)
             self.assertAlmostEqual(row['A'],1-abs(r)**2-abs(t)**2)
+            front,middle,back=(flux for _,flux in row['internal_flux'])
+            self.assertAlmostEqual(front,1-abs(r)**2)
+            self.assertAlmostEqual(back,abs(t)**2)
+            self.assertGreater(front,middle)
+            self.assertGreater(middle,back)
 
     def test_asymmetric_2d_lossless_cell_conserves_power(self):
         c=dict(model(),px=800,py=720,depth=80,dx=10,theta=14,phi=31)
