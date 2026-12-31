@@ -15,7 +15,7 @@ AVERAGE = r'''
   if (width > 0. && r.dim == meep::D3 &&
       (c == meep::Dx || c == meep::Dy || c == meep::Dz)) {
     static const bool announced = [] {
-      meep::master_printf("RFE: D conductivity box averaging enabled\n");
+      master_printf("RFE: D conductivity box averaging enabled\n");
       return true;
     }();
     (void)announced;
