@@ -263,7 +263,8 @@ def estimate(kind,d,nbytes=0):
         if not 0<size<=MAX_BYTES:
             raise ValueError('Файл Touchstone должен быть непустым и не больше 16 МиБ.')
         points = min(MAX_POINTS,max(1,size//6))
-        ram += 1536*points
+        # Full S matrix, passivity/reciprocity diagnostics and JSON serialization.
+        ram += 2304*points
         disk += 768*points
         if options.get('gpu') is not None:
             _count(options['gpu'],0,1024)
@@ -292,11 +293,16 @@ def estimate(kind,d,nbytes=0):
         refinement=rcwa.projector_refinement(c) if rcwa.analytic_normals(c) else 2
         shapes=len(c['objects']) if rcwa.geometry_method(c)=='analytic' else 0
         ram+=256*shapes
+        # A contour stack has at most two cuts per shape and may fall back
+        # to voxels. solve() only keeps a table when the actual stack fits.
+        layer_bound=min(rcwa.MAX_LAYERS,max(nz,2*shapes+1))
+        tables=rcwa.angle_cache_bytes(mx,my,method,layer_bound,len(ws),len(frames))
+        ram+=min(rcwa.MAX_ANGLE_CACHE,tables)
         if method!='direct':
             # Periodic face search, 2× quadrature and one spectrum per layer.
-            ram+=512*nx*ny+16*min(nz,rcwa.MAX_LAYERS)*(4*mx+1)*(4*my+1)
+            ram+=512*nx*ny+16*layer_bound*(4*mx+1)*(4*my+1)
         if method=='analytic':
-            ram+=512*nx*ny+16*min(nz,rcwa.MAX_LAYERS)*(4*mx+1)*(4*my+1)
+            ram+=512*nx*ny+16*layer_bound*(4*mx+1)*(4*my+1)
             ram+=64*max(0,refinement**2-4)*nx*ny
         if shapes and method!='direct':
             # Bound exact contour samples, their gradients and periodic tree.

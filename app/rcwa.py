@@ -1,5 +1,6 @@
 """Vector Fourier-modal solver for finite, periodic dielectric layers in air."""
 from contextlib import closing,nullcontext
+from dataclasses import dataclass
 import math
 
 import numpy as np
@@ -13,6 +14,16 @@ MAX_MODES = 1849
 MAX_LAYERS = 128
 MAX_CELLS = 1_000_000
 MAX_WORK = 12_700_000_000
+MAX_ANGLE_CACHE = 16*2**20
+
+
+def angle_cache_bytes(mx,my,method,layers,wavelengths,frames):
+    """Upper bound before applying the per-solve memory limit."""
+    if frames<2:
+        return 0
+    fields=2+int(method!='direct')+int(method=='analytic')
+    # Complex128 ε, 1/ε, optional normal projectors and per-layer metadata.
+    return wavelengths*layers*(2048+16*fields*(4*mx+1)*(4*my+1))
 
 
 def factorization(c):
@@ -111,9 +122,15 @@ def fourier(values,m,n):
     return np.fft.fft2(values)[m%nx,n%ny]*np.sinc(m/nx)*np.sinc(n/ny)*phase/(nx*ny)
 
 
-def convolution(section,epsilon,m,n,mx,my,c,gpu):
-    dm,dn=m[:,None]-m,n[:,None]-n
+def difference_indices(m,n,mx,my):
+    return (m[:,None]-m+2*mx)*(4*my+1)+n[:,None]-n+2*my
+
+
+def voxel_coefficients(section,epsilon,mx,my,c,gpu):
     if gpu is None:
+        # Mx, My are the field cutoffs. The convolution only needs the
+        # differences of two retained orders, each integrated once.
+        dm,dn=harmonics(2*mx,2*my)
         pixels=epsilon[section]
         return fourier(pixels,dm,dn),fourier(1/pixels,dm,dn)
     # Rectangles partition the same piecewise-constant section as the CPU DFT.
@@ -124,8 +141,13 @@ def convolution(section,epsilon,m,n,mx,my,c,gpu):
         data.append((x/c['px'],y/c['py'],width/c['px'],height/c['py'],contrast.real,contrast.imag))
     rows=(4*mx+1)*(4*my+1)
     values=gpu.run('rcwa_coefficients',rows,[len(data),mx,my],[data],4*rows).reshape(-1,4)
-    index=(dm+2*mx)*(4*my+1)+dn+2*my
-    return (values[:,0]+1j*values[:,1])[index],(values[:,2]+1j*values[:,3])[index]
+    return values[:,0]+1j*values[:,1],values[:,2]+1j*values[:,3]
+
+
+def convolution(section,epsilon,m,n,mx,my,c,gpu):
+    eps,inv=voxel_coefficients(section,epsilon,mx,my,c,gpu)
+    index=difference_indices(m,n,mx,my)
+    return eps[index],inv[index]
 
 
 def shape_coefficients(background, shapes, epsilon, mx, my, c, gpu):
@@ -159,7 +181,7 @@ def shape_coefficients(background, shapes, epsilon, mx, my, c, gpu):
 
 def shape_convolution(background, shapes, epsilon, m, n, mx, my, c, gpu):
     eps,inv=shape_coefficients(background,shapes,epsilon,mx,my,c,gpu)
-    index=(m[:,None]-m+2*mx)*(4*my+1)+n[:,None]-n+2*my
+    index=difference_indices(m,n,mx,my)
     return eps[index],inv[index]
 
 
@@ -331,7 +353,62 @@ def propagate(network,kz,distance):
     return a11,a12*advance,advance[:,None]*a21,advance[:,None]*a22*advance
 
 
-def point(c,wavelength,layers,epsilon,mx,my,gpu=None,*,projectors=None,internal_flux_nm=()):
+@dataclass(frozen=True,slots=True)
+class _Pattern:
+    epsilon: np.ndarray
+    inverse: np.ndarray
+    uniform_x: bool
+    uniform_y: bool
+    normals: np.ndarray | None
+
+    def modes(self,kx,ky,index):
+        # Release the expanded matrices before matching the next interface.
+        eps,inv=self.epsilon[index],self.inverse[index]
+        projector=self.normals[0,index] if self.normals is not None else None
+        cross=self.normals[1,index] if self.normals is not None and len(self.normals)==2 else None
+        eps_x,eps_y,eps_xy=transverse_permittivity(
+            eps,inv,self.uniform_x,self.uniform_y,projector,cross)
+        return modal_layer(kx,ky,eps,eps_x,eps_y,eps_xy)
+
+
+def _layer_spectrum(c,labels,middle,epsilon,material,mx,my,gpu,projectors,layer_index):
+    """Return a scalar ε or compact Fourier series independent of incidence."""
+    exact=isinstance(labels,rcwa_shapes.Section)
+    if exact:
+        shapes=labels.active(material)
+        if not shapes:
+            return epsilon[labels.background]
+        eps,inv=shape_coefficients(labels.background,shapes,epsilon,mx,my,c,gpu)
+        uniform_x,uniform_y=rcwa_shapes.uniform_axes(shapes,(c['px'],c['py']))
+    else:
+        section=material[labels]
+        if np.all(section==section.flat[0]):
+            return epsilon[section.flat[0]]
+        eps,inv=voxel_coefficients(section,epsilon,mx,my,c,gpu)
+        uniform_x=np.all(section==section[:1,:])
+        uniform_y=np.all(section==section[:,:1])
+    normals=None
+    if factorization(c)!='direct' and not (uniform_x or uniform_y):
+        key=material.tobytes()
+        cached=projectors.get(layer_index)
+        if cached is None or cached[0]!=key:
+            analytic=analytic_normals(c)
+            if exact:
+                weights=contour_projector(labels,shapes,c,analytic)
+            elif analytic:
+                from rcwa_normals import boundary_projector
+                weights=boundary_projector(labels,material,c,middle,projector_refinement(c))
+            else:
+                weights=normal_projector(section)
+            cached=key,projector_coefficients(weights,mx,my,gpu)
+            projectors[layer_index]=cached
+        normals=cached[1]
+    return _Pattern(eps,inv,uniform_x,uniform_y,normals)
+
+
+def point(c,wavelength,layers,epsilon,mx,my,gpu=None,*,projectors=None,internal_flux_nm=(),
+          _angle_layers=None):
+    """Solve one incidence. The optional private table belongs to a single wavelength in solve()."""
     direction=volume.direction(c,wavelength)
     m,n=harmonics(mx,my)
     kx=(direction['kx']+1000*m/c['px'])*wavelength/1000
@@ -342,55 +419,31 @@ def point(c,wavelength,layers,epsilon,mx,my,gpu=None,*,projectors=None,internal_
     network=None
     previous=exterior
     scale=2*np.pi/wavelength
-    method=factorization(c)
-    analytic=analytic_normals(c)
-    if analytic:
-        from rcwa_normals import boundary_projector
     if projectors is None:
         projectors={}
-    _,first,group=np.unique(epsilon,return_index=True,return_inverse=True)
-    material=first[group]
+    reuse=bool(_angle_layers)
+    if not reuse:
+        _,first,group=np.unique(epsilon,return_index=True,return_inverse=True)
+        material=first[group]
+    index=None
     bottom=0
     for layer_index,(labels,height) in enumerate(layers):
         exact=isinstance(labels,rcwa_shapes.Section)
         thickness=height if exact else height*c['dx']
         middle=bottom+thickness/2
         bottom+=thickness
-        if exact:
-            shapes=labels.active(material)
-            homogeneous_tag=labels.background if not shapes else None
+        if reuse:
+            spectrum=_angle_layers[layer_index]
         else:
-            section=material[labels]
-            homogeneous_tag=section.flat[0] if np.all(section==section.flat[0]) else None
-        if homogeneous_tag is not None:
-            modes=homogeneous(kx,ky,epsilon[homogeneous_tag],azimuth)
+            spectrum=_layer_spectrum(c,labels,middle,epsilon,material,mx,my,gpu,projectors,layer_index)
+            if _angle_layers is not None:
+                _angle_layers.append(spectrum)
+        if isinstance(spectrum,_Pattern):
+            if index is None:
+                index=difference_indices(m,n,mx,my)
+            modes=spectrum.modes(kx,ky,index)
         else:
-            if exact:
-                eps,inv=shape_convolution(labels.background,shapes,epsilon,m,n,mx,my,c,gpu)
-                uniform_x,uniform_y=rcwa_shapes.uniform_axes(shapes,(c['px'],c['py']))
-            else:
-                eps,inv=convolution(section,epsilon,m,n,mx,my,c,gpu)
-                uniform_x=np.all(section==section[:1,:])
-                uniform_y=np.all(section==section[:,:1])
-            projector=cross=None
-            if method!='direct' and not (uniform_x or uniform_y):
-                key=tuple(material)
-                cached=projectors.get(layer_index)
-                if cached is None or cached[0]!=key:
-                    if exact:
-                        weights=contour_projector(labels,shapes,c,analytic)
-                    else:
-                        weights=(boundary_projector(labels,material,c,middle,projector_refinement(c)) if analytic
-                                 else normal_projector(section))
-                    cached=key,projector_coefficients(weights,mx,my,gpu)
-                    projectors[layer_index]=cached
-                dm,dn=m[:,None]-m,n[:,None]-n
-                index=(dm+2*mx)*(4*my+1)+dn+2*my
-                projector=cached[1][0,index]
-                if analytic:
-                    cross=cached[1][1,index]
-            eps_x,eps_y,eps_xy=transverse_permittivity(eps,inv,uniform_x,uniform_y,projector,cross)
-            modes=modal_layer(kx,ky,eps,eps_x,eps_y,eps_xy)
+            modes=homogeneous(kx,ky,spectrum,azimuth)
         boundary=interface(previous,modes)
         network=boundary if network is None else cascade(network,boundary)
         network=propagate(network,modes[2],scale*thickness)
@@ -466,10 +519,13 @@ def solve(project,c,report,*,internal_flux_nm=()):
         elif any(o['enabled'] and o['shape'] not in volume.SHAPES for o in c['objects']):
             notes.append('У импортированных сеток и полигонов RCWA использует нормали граней вокселей.')
     nx,ny,_=volume.bounds(c)
-    grid_work=points*len(patterns)*nx*ny*targets
+    table_bytes=angle_cache_bytes(mx,my,method,len(layers),len(ws),len(frames))
+    reuse=0<table_bytes<=MAX_ANGLE_CACHE
+    builds=len(ws) if reuse else points
+    grid_work=builds*len(patterns)*nx*ny*targets
     if exact:
         quadrature=math.ceil(3*math.pi*(mx+my))+24
-        gpu_work=points*targets*sum(1+quadrature if s.ellipse else 1
+        gpu_work=builds*targets*sum(1+quadrature if s.ellipse else 1
                                     for section in patterns for s in section.shapes)
     else:
         gpu_work=grid_work
@@ -482,6 +538,9 @@ def solve(project,c,report,*,internal_flux_nm=()):
         raise ValueError('RCWA требует ненулевой проницаемости материала.')
     rows,spectra=[],[]
     projectors={}
+    # Each wavelength has its own layer spectra, even when two materials
+    # happen to coincide at another wavelength. Only θ and φ may vary.
+    tables=[[] if reuse else None for _ in ws]
     if device is None:
         context=nullcontext()
     else:
@@ -496,7 +555,7 @@ def solve(project,c,report,*,internal_flux_nm=()):
                 for j,table in media.items():
                     epsilon[j+1]=complex(*table[index])**2
                 row,orders=point(frame,w,layers,epsilon,mx,my,gpu,projectors=projectors,
-                                 internal_flux_nm=internal_flux_nm)
+                                 internal_flux_nm=internal_flux_nm,_angle_layers=tables[index])
                 if min(row['R'],row['T'],row['A'])<-.001:
                     notes.append(f'Вариант {case} · {w:g} нм — отрицательный остаток мощности. Проверьте сходимость RCWA.')
                 row.update(case=case,values=values)
