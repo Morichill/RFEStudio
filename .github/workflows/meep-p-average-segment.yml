@@ -1,0 +1,129 @@
+name: Bounded material-averaging Meep segment
+on:
+  workflow_call:
+    inputs:
+      mode:
+        type: string
+        required: true
+      segment:
+        type: number
+        required: true
+      wait-for:
+        type: string
+        default: ''
+jobs:
+  segment:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 360
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MPLBACKEND: Agg
+      UCX_TLS: sm,self
+      MODE: ${{ inputs.mode }}
+      SEGMENT: ${{ inputs.segment }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: bash tools/bench-meep-hdf5.sh
+      - name: Validate three segments against an uninterrupted run
+        if: inputs.segment == 1
+        run: |
+          cfg=(tools/check-meep-tight.py --step-nm 750 --polarization p --short-vacuum --pml-nm 9000 --stretch 7 --decay-periods 66 --axial-chunks --memory-budget-mib 4500)
+          case "$MODE" in
+            raw) cfg+=(--no-yee-smoothing);;
+            sigma) cfg+=(--no-yee-smoothing --average-conductivity);;
+            both) cfg+=(--average-conductivity);;
+          esac
+          mpiexec -n 4 python "${cfg[@]}" --out out/control-full
+          mpiexec -n 4 python "${cfg[@]}" --out out/control-split --write-checkpoint out/control-1 --checkpoint-fraction .34
+          mpiexec -n 4 python "${cfg[@]}" --out out/control-split --resume-checkpoint out/control-1 --write-checkpoint out/control-2 --checkpoint-fraction .67
+          mpiexec -n 4 python "${cfg[@]}" --out out/control-split --resume-checkpoint out/control-2
+          python - <<'PY'
+          import json, os, runpy
+          from pathlib import Path
+          pol = 'p'
+          full, split = (json.loads(next(Path(f'out/control-{kind}').glob('*.json')).read_text())[pol]
+                         for kind in ('full', 'split'))
+          assert len(split['checkpoint']['segments']) == 2
+          result = runpy.run_path('tools/check-yee-xy.py')['scores'](split, full, pol)
+          print(result)
+          assert result['complex_error'] < 1.e-7 and abs(result['delta_A']) < 1.e-7
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && inputs.segment == 1
+        with:
+          name: p-average-control-${{ inputs.mode }}
+          path: |
+            out/control-full/*.json
+            out/control-split/*.json
+          retention-days: 7
+      - uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        if: inputs.segment != 1
+        with:
+          path: out/cache
+          key: rfestudio-p-average-${{ github.run_id }}-${{ inputs.mode }}-${{ inputs.segment == 2 && '1' || '2' }}
+          fail-on-cache-miss: true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: inputs.segment != 1
+        with:
+          name: p-average-restored-${{ inputs.mode }}-${{ inputs.segment }}
+          path: out/cache/run.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Run Meep segment
+        run: |
+          cfg=(tools/check-meep-tight.py --out out/p-average --step-nm 187.5 --polarization p --short-vacuum --pml-nm 9000 --stretch 7 --decay-periods 66 --axial-chunks --memory-budget-mib 13300)
+          case "$MODE" in
+            raw) cfg+=(--no-yee-smoothing);;
+            sigma) cfg+=(--no-yee-smoothing --average-conductivity);;
+            both) cfg+=(--average-conductivity);;
+          esac
+          if [ "$SEGMENT" != 1 ]; then
+            mv out/cache out/incoming
+            python - <<'PY'
+          from pathlib import Path
+          from shutil import disk_usage
+          d = Path('out/incoming')
+          needed = int((d/'raw-bytes.txt').read_text()) + 64 * 2**20
+          if needed > disk_usage(d).free:
+              raise SystemExit(f'Checkpoint decompression needs {needed} available bytes.')
+          PY
+            for file in out/incoming/rank-*.h5.zst; do zstd -d --long=28 --rm "$file"; done
+            cfg+=(--resume-checkpoint out/incoming)
+          fi
+          case "$SEGMENT" in
+            1) cfg+=(--write-checkpoint out/outgoing --checkpoint-fraction .34);;
+            2) cfg+=(--write-checkpoint out/outgoing --checkpoint-fraction .67);;
+          esac
+          timeout --signal=INT --kill-after=30s 275m mpiexec -n 4 python "${cfg[@]}"
+          if [ "$SEGMENT" != 3 ]; then
+            du -sb out/outgoing | cut -f1 > out/outgoing/raw-bytes.txt
+            for file in out/outgoing/rank-*.h5; do zstd -4 --long=28 --rm "$file"; done
+            bytes=$(du -sb out/outgoing | cut -f1)
+            printf 'Compressed checkpoint bytes: %s\n' "$bytes"
+            test "$bytes" -lt 9500000000
+            mv out/outgoing out/cache
+          fi
+      - name: Wait until the preceding checkpoint has been restored
+        if: inputs.wait-for != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MARKER: ${{ inputs.wait-for }}
+        run: |
+          until curl -fsS --max-time 20 --retry 2 -H "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=p-average-restored-$MARKER" |
+            python -c 'import json,sys; sys.exit(not json.load(sys.stdin)["total_count"])'
+          do
+            sleep 30
+          done
+      - uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        if: inputs.segment != 3
+        with:
+          path: out/cache
+          key: rfestudio-p-average-${{ github.run_id }}-${{ inputs.mode }}-${{ inputs.segment }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && inputs.segment == 3
+        with:
+          name: p-average-fine-${{ inputs.mode }}
+          path: out/p-average/*.json
+          retention-days: 7

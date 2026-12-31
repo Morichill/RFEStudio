@@ -1,0 +1,64 @@
+name: Meep p permittivity and conductivity at 187.5 nm
+on:
+  push:
+    branches: [bench/meep-p-material-average]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  raw1:
+    uses: ./.github/workflows/meep-p-average-segment.yml
+    with:
+      mode: raw
+      segment: 1
+  sigma1:
+    uses: ./.github/workflows/meep-p-average-segment.yml
+    with:
+      mode: sigma
+      segment: 1
+      wait-for: raw-2
+  both1:
+    uses: ./.github/workflows/meep-p-average-segment.yml
+    with:
+      mode: both
+      segment: 1
+      wait-for: sigma-2
+  raw2:
+    needs: raw1
+    uses: ./.github/workflows/meep-p-average-segment.yml
+    with:
+      mode: raw
+      segment: 2
+      wait-for: both-2
+  sigma2:
+    needs: sigma1
+    uses: ./.github/workflows/meep-p-average-segment.yml
+    with:
+      mode: sigma
+      segment: 2
+      wait-for: raw-3
+  both2:
+    needs: both1
+    uses: ./.github/workflows/meep-p-average-segment.yml
+    with:
+      mode: both
+      segment: 2
+      wait-for: sigma-3
+  raw3:
+    needs: raw2
+    uses: ./.github/workflows/meep-p-average-segment.yml
+    with:
+      mode: raw
+      segment: 3
+  sigma3:
+    needs: sigma2
+    uses: ./.github/workflows/meep-p-average-segment.yml
+    with:
+      mode: sigma
+      segment: 3
+  both3:
+    needs: both2
+    uses: ./.github/workflows/meep-p-average-segment.yml
+    with:
+      mode: both
+      segment: 3
