@@ -1,6 +1,6 @@
 export const $=id=>document.getElementById(id)
 export const esc=s=>String(s??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]))
-export const num=(x,d=3)=>Number.isFinite(x)?Number(x.toFixed(d)).toLocaleString('ru-RU',{maximumFractionDigits:d}):'—'
+export const num=(x,d=3)=>Number.isFinite(x)?(Number(x.toFixed(d))||0).toLocaleString('ru-RU',{maximumFractionDigits:d}):'—'
 export const pct=x=>x==null?'—':num(100*x,2)+' %'
 const paths={
 help:'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20M9 9a3 3 0 1 1 4 2.8Q12 12 12 14M12 17v.2',
@@ -39,11 +39,11 @@ export function csv(name,header,rows){download(name+'.csv','\uFEFF'+[header,...r
 export function table(head,rows){return `<div class="scroll"><table><thead><tr>${head.map(x=>'<th>'+esc(x)+'</th>').join('')}</tr></thead><tbody>${rows.map(r=>'<tr>'+r.map(x=>'<td>'+esc(x)+'</td>').join('')+'</tr>').join('')}</tbody></table></div>`}
 export const colors=['#1462dc','#ba6602','#009485']
 export function legend(names,vals=[]){return names.map((x,j)=>`<span class="series"><i style="background:${colors[j]}"></i>${esc(x)} <b>${esc(vals[j]||'')}</b></span>`).join('')}
-export function chart(box,rows,names,isPct=true,hover=null,xUnit='нм'){
+export function chart(box,rows,names,isPct=true,hover=null,xUnit='нм',cursor=null){
  box._observer?.disconnect()
  if(!rows.length){box.innerHTML='<div class="empty">Нет точек для отображения</div>';return}
  let can=document.createElement('canvas');box.replaceChildren(can)
- let a=rows[0][0],b=rows.at(-1)[0],idx=Math.floor(rows.length/2)
+ let a=rows[0][0],b=rows.at(-1)[0],idx=cursor?.index??Math.floor(rows.length/2)
  if(a===b){const pad=.05*(Math.abs(a)||1);a-=pad;b+=pad}
  let low=0,high=isPct?1:0
  for(let r of rows)for(let y of r.slice(1))if(Number.isFinite(y)){low=Math.min(low,y);high=Math.max(high,y)}
@@ -62,10 +62,17 @@ export function chart(box,rows,names,isPct=true,hover=null,xUnit='нм'){
   for(let i=0;i<=n;i++){let y=low+(high-low)*i/n;line(left,Y(y),w-right,Y(y));c.fillText(isPct?num(y*100,1)+'%':tickValue(y),left-7,Y(y)+3,left-8)}
   c.textAlign='center';n=Math.min(8,Math.max(2,Math.floor(w/90)))
   for(let i=0;i<=n;i++){let x=a+(b-a)*i/n;line(X(x),top,X(x),h-bot,'#f0f3f8');c.fillText(tickValue(x,6),Math.min(w-32,X(x)),h-9,Math.min(62,(w-left-right)/n-2))}
-  c.fillText(xUnit,20,h-9)
+  c.fillText(xUnit,left/2,h-9,left-6)
   names.forEach((name,i)=>{
     c.strokeStyle=c.fillStyle=colors[i];c.lineWidth=2;c.beginPath();let start=true
-    for(let r of rows){let y=r[i+1];if(y==null){start=true;continue}c[start?'moveTo':'lineTo'](X(r[0]),Y(y));start=false}
+    let previous
+    for(let r of rows){
+     const y=r[i+1]
+     if(y==null){start=true;continue}
+     if(cursor&&Math.abs(y-previous)>cursor.maxJump)start=true
+     c[start?'moveTo':'lineTo'](X(r[0]),Y(y))
+     previous=y;start=false
+    }
     c.stroke()
     if(rows.length<=24)for(let r of rows)if(r[i+1]!=null){c.beginPath();c.arc(X(r[0]),Y(r[i+1]),2.4,0,Math.PI*2);c.fill()}
   })
@@ -73,7 +80,17 @@ export function chart(box,rows,names,isPct=true,hover=null,xUnit='нм'){
   names.forEach((_,i)=>{if(r[i+1]==null)return;c.fillStyle=colors[i];c.beginPath();c.arc(X(r[0]),Y(r[i+1]),4,0,Math.PI*2);c.fill();c.strokeStyle='white';c.stroke()})
   if(hover)hover(r)
  }
- can.onpointermove=e=>{let u=a+(b-a)*(e.offsetX-left)/(box.clientWidth-left-right),i=0;for(let j=1;j<rows.length;j++)if(Math.abs(rows[j][0]-u)<Math.abs(rows[i][0]-u))i=j;if(idx!==i){idx=i;draw()}}
+ function nearest(e){
+  const u=a+(b-a)*(e.offsetX-left)/(box.clientWidth-left-right)
+  let i=0
+  for(let j=1;j<rows.length;j++)if(Math.abs(rows[j][0]-u)<Math.abs(rows[i][0]-u))i=j
+  return i
+ }
+ can.onpointermove=e=>{const i=nearest(e);if(idx!==i){idx=i;draw()}}
+ if(cursor){
+  can.onclick=e=>cursor.select(nearest(e))
+  can.onpointerleave=()=>{idx=cursor.index;draw()}
+ }
  box._observer=new ResizeObserver(draw);box._observer.observe(box);draw()
 }
 

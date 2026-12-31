@@ -24,7 +24,7 @@ const fields=(t,q,keys,n=3)=>`<div class="vfields" style="--cols:${n}">${keys.ma
 const select=(t,k,items,s)=>`<select aria-label="${esc(k)}" data-key="${t}:${k}">${option(items,s)}</select>`
 export function mount(root,ctx){
  const $=id=>root.querySelector('#v'+id)
- let studyData=null,controller=null
+ let studyData=null,controller=null,comparison={}
  let c,index=1,busy=false,bricks=[],past=[],future=[],panel='object',last=null,stamp=0,timer,snap=true,notice=''
  root.innerHTML=`<div class="vtop">${btn('load','Из модели','Создать сцену из текущей стопки слоёв')}${btn('demo','Пример')}${btn('clear','Очистить')}<i></i>${btn('undo',icon('undo'),'Отменить') }${btn('redo',icon('redo'),'Повторить')}<span class="push"></span>${btn('import','Импорт') }${btn('analysis','Анализ 3D') }${btn('maps','Анализ · итог') }${btn('check','CPU / GPU')}<button id="vRun" class="primary" data-action="run"></button></div>
  <div class="vbody"><div class="vleft"><div class="vpad"><h3>Геометрия <small>нм</small></h3><div id="vShapes">${Object.entries(primitives).map(([k,t])=>btn('add-'+k,'+ '+t)).join('')}</div>
@@ -200,7 +200,7 @@ export function mount(root,ctx){
   return {project:p,cad,materials:{}}
  }
  function hardware(){try{configure(task(),'volume',busy,buttons)}catch(e){toast(e.message)}}
- function maps(){if(studyData)display(c,studyData,a=>{remember();c.objects[a.index][a.key]=a.best;index=a.index;redraw()})}
+ function maps(){if(studyData)display(c,studyData,a=>{remember();c.objects[a.index][a.key]=a.best;index=a.index;redraw()},comparison)}
  async function run(opt){
   if(busy){if(controller)controller.abort();else await ctx.stopStudy();return}
   try{
@@ -263,7 +263,7 @@ export function mount(root,ctx){
   if(k==='csv')return csv('RFE-series',headers(),dataRows())
   if(k==='array')return array()
   if(k==='check')return hardware()
-  if(k==='analysis')return controls(c,index,run)
+  if(k==='analysis')return controls(c,index,run,loadAbsorber)
   if(k==='maps')return maps()
   if(k==='import')return importCAD(c,t=>{remember();index=c.objects.length;c.objects.push(obj(index,t));panel='object';redraw()})
   if(k==='undo'||k==='redo'){
@@ -288,6 +288,7 @@ export function mount(root,ctx){
     index=j
    }
    if(['demo','clear','load','example'].includes(k)){
+    comparison={}
     c=k==='load'?fromModel():example();index=0
     if(k==='clear')c.objects=[]
     if(k==='example')Object.assign(c,{px:120,py:120,depth:120,objects:[obj(0,{name:'Плёнка',n:1.5,z:60})],axes:[{index:-1,key:'theta',start:0,end:45,count:4}]})
@@ -301,6 +302,25 @@ export function mount(root,ctx){
    if(k==='delaxis')c.axes.splice(+v,1)
   }
   redraw();root.querySelector('.vitem.picked')?.scrollIntoView({block:'nearest'})
+ }
+ function loadAbsorber(){
+  const modal=document.getElementById('dialog')
+  dialog('ИК-поглотитель · пример RCWA',`<p>Два островка на подложке, поляризация p, диапазон 68–76 мкм. Расчёт охватывает три угла падения и девять длин волн.</p>
+   <p>Пример заменит текущую сцену 3D и очистит результаты. Геометрию можно вернуть кнопкой «Отменить».</p>
+   <div class="row"><button id="vLoadAbsorber" class="primary">Открыть пример</button><button id="vBackToAnalysis">Назад</button></div>`,480)
+  document.getElementById('vBackToAnalysis').onclick=()=>controls(c,index,run,loadAbsorber)
+  const button=document.getElementById('vLoadAbsorber')
+  button.onclick=async()=>{
+   button.disabled=true
+   try{
+    const config=await api('rcwa-example')
+    if(!modal.open||!button.isConnected||busy)return
+    remember()
+    c=config;index=0;panel='source';comparison={}
+    $('Search').value='';view.orient('iso');redraw()
+    controls(c,index,run,loadAbsorber)
+   }catch(error){button.disabled=false;toast(error.message)}
+  }
  }
  root.onclick=e=>{
   const b=e.target.closest('[data-action]')
@@ -339,6 +359,7 @@ export function mount(root,ctx){
  return {hardware,open(){
    const data=ctx.getSettings()
    if(!c||data.config!==c){
+    comparison={}
     studyData=null;c=data.config||example();index=data.index??(c.objects.length>1?1:0);last=data.last||null;past=[];future=[]
     if(!Array.isArray(c.axes)||c.axes.length>2||c.axes.some(a=>!Number.isInteger(a.count)||a.count<1||a.count>10000||!Object.hasOwn(names,a.key))||!Array.isArray(c.objects)||!Array.isArray(c.axes)||c.objects.some(o=>!/^#[0-9a-f]{6}$/i.test(o.color)||!Object.hasOwn(shapes,o.shape)||!Object.hasOwn(ops,o.op)))throw Error('Неверные данные объёмной сцены.')
    }

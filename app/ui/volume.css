@@ -55,5 +55,34 @@
 
 #volume #vTool{width:93px;background:#1a3350;color:#e4fffe;border-color:#365270;height:27px;font-size:12px}
 #volume .vstage label{color:#c1d9e8}
+.fl-panel{margin:12px 0 0;font-variant-numeric:tabular-nums}
+.fl-tools,.fl-values,#labComparison{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.fl-tools label{display:grid;gap:4px;min-width:0;color:#435b74;font-size:12px;flex:1 1 92px}
+.fl-tools label:first-child{flex:2 1 250px}
+.fl-tools label:nth-child(3){flex:1 1 174px}
+.fl-tools select{width:100%;min-width:0;font-size:13px}
+#labAngularPlot{height:clamp(160px,24vh,250px);margin:10px 0}
+.fl-values{gap:6px 22px;font-size:13px}
+.fl-values>b{min-width:100px}
+#labFlow,#labComparison{font-size:12px;color:#425870;line-height:1.55;overflow-wrap:anywhere}
+#labFlow{margin:6px 0 12px}
+#labComparison{background:#eff5fa;padding:8px 12px;margin:9px 0;border-radius:6px}
+#labComparison button{height:auto;min-height:28px;white-space:normal;color:#0752a7}
+.fl-orders{display:grid;grid-template-columns:270px minmax(0,1fr);align-items:center;gap:8px}
+#labOrderTable .scroll{max-height:230px;font-variant-numeric:tabular-nums}
+#labOrderTable th{position:sticky;top:0;background:#eff5fa}
+#labOrderTable tr.fl-picked td{background:#e5f1ff;color:#133d70}
+#labOrderTable .fl-pick{background:transparent;border:0;color:#125db4;text-decoration:underline;text-underline-offset:3px;font:inherit;min-width:24px;padding:0 3px;height:20px}
+#labCost{font-variant-numeric:tabular-nums;background:#eff5fa;padding:10px 12px;border-radius:6px}
+#labRCWA>label{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:8px;align-items:center;margin:8px 0}
+#labRCWA>label[hidden]{display:none}
+#labRCWA select{min-width:0;width:100%}
+#labRCWA .labGrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(max-width:720px){
+ .fl-orders{grid-template-columns:minmax(0,1fr)}
+ #labFar{justify-self:center;max-width:100%}
+ .fl-actions .push{display:none}
+ .fl-tools label:first-child{flex-basis:100%}
+}
 @media(max-width:1100px){#volume .vstage button{padding:0 6px}#volume #vTool{width:80px}}
 .vtop{overflow-x:auto}.vtop>*{flex-shrink:0}.labGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:12px 0}.labGrid label{display:grid;gap:6px;color:#425670}.labGrid input,.labGrid select{width:100%;min-width:0}#labCanvas{width:100%;display:block;border-radius:8px;margin:12px auto}#labRead{font-variant-numeric:tabular-nums;color:#008072}.labFlex{flex-wrap:wrap}.labFlex select{max-width:245px}.labFlex input[type=range]{width:120px}#labMode{width:100%}#labFar{flex:none}#labCoord{font-size:12px}

@@ -73,12 +73,24 @@ export function createLibrary(root,ctx){
   render()
  }
  function render(){
-  root.innerHTML=`<div class="ws-bar"><h1>Библиотеки</h1><small>Свойства материалов и спектры</small><span class="push"></span>${btn('libModels','Модели лазера')}${btn('libAfter','После лазера')}${btn('libNewGroup','+ Коллекция')}${btn('libNew','+ Свойства',true)}${btn('libImport','Импорт')}${btn('libSave','Экспорт JSON')}${btn('libBack',icon('prev')+' Назад')}</div>
+  root.innerHTML=`<div class="ws-bar"><h1>Библиотеки</h1><span class="push"></span>${btn('libWaves','Волны и порты')}${btn('libModels','Модели лазера')}${btn('libAfter','После лазера')}${btn('libNewGroup','+ Коллекция')}${btn('libNew','+ Свойства',true)}${btn('libImport','Импорт')}${btn('libSave','Экспорт JSON')}${btn('libBack',icon('prev')+' Назад')}</div>
   <div class="ws-layout"><aside class="ws-card" id="libList"><div class="row"><select id="libGroup">${opt('','Все коллекции',group)}${opt('builtin','Справочные данные',group)}${listFor(groups(),group)}</select><button title="Переименовать коллекцию" id="libRename" class="icon" ${groups().includes(group)?'':'disabled'}>•••</button></div>
   <div class="seg">${[['','Все'],['phys','Свойства'],['nk','n, k'],['glass','T, R']].map(([v,n])=>`<button data-lf="${v}" class="${filter===v?'active':''}">${n}</button>`).join('')}</div>
   <input id="libQ" placeholder="Поиск по названию или формуле" value="${esc(q)}"><small id="libCount"></small><div id="libResults"></div>
   <div class="hint">Полный каталог n, k открыт во вкладке «Материалы». Здесь собраны собственные спектры и данные для тепловых и электрических расчётов.</div></aside><div id="libDetail" class="ws-card"></div></div>`
   $('libModels').onclick=laserReferences
+  $('libWaves').onclick=()=>dialog('Волны и порты',`
+   <h3>Как сравнить расчёты RCWA и Meep</h3>
+   <p>Откройте «3D CAD → Анализ 3D → Пример ИК-поглотителя». Запустите RCWA, закрепите спектр и повторите расчёт с другим числом гармоник или в режиме Флоке. Выберите ось, порядок (m, n) и канал Rs, Rp, Ts или Tp.</p>
+   <p>В воздухе мощность порядка Rₘₙ = |rₛ|² + |rₚ|², аналогично для Tₘₙ. В RCWA A = 1 − ΣRₘₙ − ΣTₘₙ. В Meep A определяется по потокам. Плоскости R и T отсчитываются в нм от передней границы.</p>
+   <p>Для совпавших точек ΔA = 100(A − A₀) в процентных пунктах. |ΔS| — модуль разности комплексных амплитуд. Проверьте геометрию, материалы и плоскости отсчёта. Изменение при одном уточнении ещё не доказывает сходимость.</p>
+   <p><a href="https://doi.org/10.1016/j.cpc.2012.04.026" target="_blank" rel="noopener noreferrer">Liu и Fan · RCWA</a> ·
+   <a href="https://meep.readthedocs.io/en/latest/Mode_Decomposition/" target="_blank" rel="noopener noreferrer">Meep · нормировка мод</a></p>
+   <h3>Как проверить Touchstone</h3>
+   <p>В разделе «Радиофизика» откройте «Проверка матрицы S». При единичной суммарной мощности когерентной подачи на оба порта остаток 1 − ‖Sa‖² лежит между 1 − σ²ₘₐₓ и 1 − σ²ₘᵢₙ. Здесь σ — сингулярные числа матрицы S. Для взаимного образца S₁₂ = S₂₁ при согласованной нормировке волн.</p>
+   <p>Учитываются только частоты файла и положительные действительные опорные сопротивления. Остаток включает мощность во всех неучтённых каналах. Порог 10⁻⁹ служит для численного контроля. Неопределённость прибора оценивайте отдельно.</p>
+   <p><a href="https://doi.org/10.1103/PhysRevB.108.155418" target="_blank" rel="noopener noreferrer">Guo и др. · сингулярные числа и когерентное поглощение</a> ·
+   <a href="https://ibis.org/touchstone_ver2.0/" target="_blank" rel="noopener noreferrer">Спецификация Touchstone</a></p>`,720)
   $('libBack').onclick=ctx.returnToProject
   $('libGroup').onchange=e=>{group=e.target.value;q='';filter='';id='';render()}
   $('libAfter').onclick=()=>afterLaser()
