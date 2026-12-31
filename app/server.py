@@ -192,6 +192,9 @@ def selftest():
 
 def api(k,d,nbytes=0):
     # The server repeats measurement on admission. A UI estimate is never a permit.
+    if k=='rcwa-example':
+        path=BASE.parent/'examples'/'RFE_Absorber_RCWA.optics.json'
+        return json.loads(path.read_text('utf-8'))['settings']['volume']['config']
     if k=='rf-devices':
         from particle_gpu import library,devices
         try:
@@ -200,7 +203,7 @@ def api(k,d,nbytes=0):
             return []
     if k=='rf-example':
         name=d.get('name')
-        if name not in ('rf-matched.s2p','rf-hanger.s2p','rf-salisbury.s1p'):
+        if name not in ('rf-matched.s2p','rf-hanger.s2p','rf-salisbury.s1p','rf-diagnostic.s2p'):
             raise ValueError('Неизвестный пример Touchstone.')
         return dict(text=(BASE.parent/'examples'/name).read_text('utf-8'),filename=name)
     if k=='spectral-standard':

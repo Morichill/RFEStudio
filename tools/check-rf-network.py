@@ -17,12 +17,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--gpu',required=True,type=int)
     args = parser.parse_args()
-    result = unittest.TextTestRunner().run(unittest.defaultTestLoader.loadTestsFromName('tests.test_rf_network'))
+    tests = unittest.defaultTestLoader.loadTestsFromNames(['tests.test_rf_network','tests.test_rf_quality'])
+    result = unittest.TextTestRunner().run(tests)
     if not result.wasSuccessful():
         return 1
     scheduler = Scheduler(tempfile.gettempdir())
     fit = dict(channel='S21',min_hz=9.95e9,max_hz=10.05e9,delay_s=1.8e-9,hanger=True)
-    for name in ('rf-matched.s2p','rf-hanger.s2p','rf-salisbury.s1p'):
+    for name in ('rf-matched.s2p','rf-hanger.s2p','rf-salisbury.s1p','rf-diagnostic.s2p'):
         options = example(name,backed=name.endswith('.s1p'),fit=fit if name=='rf-hanger.s2p' else None)
         _,ticket = scheduler.check(estimate('rf_network',dict(options=options)),True)
         try:
@@ -38,6 +39,7 @@ def main():
         baseline = np.array(cpu['rows'],dtype=float)
         accelerated = np.array(gpu['rows'],dtype=float)
         np.testing.assert_allclose(accelerated,baseline,atol=2.e-14,rtol=0.,equal_nan=True)
+        assert gpu['diagnostics']==cpu['diagnostics']
         assert gpu['fit']==cpu['fit'] and gpu['fit_error']==cpu['fit_error']
         error = np.max(np.abs(accelerated[:,5:8]-baseline[:,5:8]))
         print(f'{name} | {gpu["device"]} | {len(baseline)} points | max Δ(R,T,balance) {error:.3g}')

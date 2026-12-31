@@ -12,6 +12,7 @@ import numpy as np
 MAX_BYTES = 16*2**20
 MAX_POINTS = 100_000
 MAX_FIT_POINTS = 20_001
+DIAGNOSTIC_TOLERANCE = 1.e-9
 FREQUENCY_UNITS = {'hz':1.,'khz':1.e3,'mhz':1.e6,'ghz':1.e9}
 
 
@@ -227,8 +228,46 @@ def phase_and_delay(frequency,trace):
     return [float(v) if ok else None for v,ok in zip(np.rad2deg(phase),valid)],result
 
 
+def scattering_diagnostics(frequency,matrix):
+    """Bounds of 1 - ||S a||² for unit-power coherent inputs in the measured ports."""
+    two = matrix.shape[1]==2
+    with np.errstate(over='ignore',invalid='ignore'):
+        # A singular-value test is valid also for non-normal and nonreciprocal S.
+        singular = np.linalg.svd(matrix,compute_uv=False) if two else np.abs(matrix[:,:,0])
+        bounds = 1-singular**2
+    if not np.isfinite(bounds).all():
+        raise ValueError('Мощность в матрице S за пределами численного диапазона.')
+    minimum,maximum = bounds[:,0],bounds[:,-1]
+    worst,best = int(np.argmin(minimum)),int(np.argmax(maximum))
+    violates = minimum < -DIAGNOSTIC_TOLERANCE
+    summary = dict(tolerance=DIAGNOSTIC_TOLERANCE,passivity_violations=int(violates.sum()),
+                   min_unobserved_power=float(minimum[worst]),min_frequency_hz=float(frequency[worst]),
+                   max_unobserved_power=float(maximum[best]),max_frequency_hz=float(frequency[best]),
+                   reciprocity_deviations=None,max_reciprocity_error=None,reciprocity_frequency_hz=None,
+                   optimum=None)
+    if not two:
+        empty = [None]*len(frequency)
+        return summary,(empty,empty,empty,empty,minimum,maximum,empty,violates.astype(int).tolist(),empty)
+    reverse,second = matrix[:,0,1],matrix[:,1,1]
+    error = np.abs(reverse-matrix[:,1,0])
+    peak = int(np.argmax(error))
+    differs = error > DIAGNOSTIC_TOLERANCE
+    summary.update(reciprocity_deviations=int(differs.sum()),max_reciprocity_error=float(error[peak]),
+                   reciprocity_frequency_hz=float(frequency[peak]))
+    if maximum[best]-minimum[best] > DIAGNOSTIC_TOLERANCE:
+        # The last row of V^H is the *conjugate* of the optimal input.
+        _,_,vh = np.linalg.svd(matrix[best])
+        a = vh[-1].conj()
+        phase = np.angle(a[1]*a[0].conj(),deg=True) if min(np.abs(a))>1.e-12 else None
+        summary['optimum'] = dict(port2_power_share=float(abs(a[1])**2),phase_2_minus_1_deg=phase)
+    return summary,(reverse.real,reverse.imag,second.real,second.imag,minimum,maximum,error,
+                    violates.astype(int).tolist(),differs.astype(int).tolist())
+
+
 CSV_COLUMNS = ('frequency_Hz','S11_re','S11_im','S21_re','S21_im','R','T','unobserved_power',
-               'S11_phase_deg','S21_phase_deg','S11_delay_s','S21_delay_s')
+               'S11_phase_deg','S21_phase_deg','S11_delay_s','S21_delay_s',
+               'S12_re','S12_im','S22_re','S22_im','min_unobserved_power','max_unobserved_power',
+               'reciprocity_error','passivity_violation','reciprocity_deviation')
 
 
 def solve(_spec,options,report):
@@ -254,6 +293,8 @@ def solve(_spec,options,report):
             gpu.close()
     if not all(np.isfinite(v).all() for v in (reflected,transmitted,missing)):
         raise ValueError('Мощность за пределами численного диапазона.')
+    report(45,'Проверка пассивности и взаимности')
+    diagnostics,extra = scattering_diagnostics(frequency,matrix)
     phase_r,delay_r = phase_and_delay(frequency,reflection)
     phase_t,delay_t = phase_and_delay(frequency,transmission)
     report(60,'Подгонка резонанса')
@@ -280,10 +321,10 @@ def solve(_spec,options,report):
     backed = ports==1 and options.get('backed') is True
     cells = (frequency,reflection.real,reflection.imag,transmission.real if ports==2 else unknown,
              transmission.imag if ports==2 else unknown,reflected,transmitted if ports==2 or backed else unknown,
-             missing,phase_r,phase_t,delay_r,delay_t)
+             missing,phase_r,phase_t,delay_r,delay_t,*extra)
     return dict(columns=CSV_COLUMNS,rows=list(zip(*cells)),ports=ports,z0_ohm=reference,device=device,
-                backed=backed,negative_balance_points=int(np.count_nonzero(missing < -1.e-9)),
-                fit=q,fit_error=fit_error)
+                backed=backed,negative_balance_points=int(np.count_nonzero(missing < -DIAGNOSTIC_TOLERANCE)),
+                diagnostics=diagnostics,fit=q,fit_error=fit_error)
 
 
 def main():

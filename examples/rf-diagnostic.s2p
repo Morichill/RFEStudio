@@ -1,0 +1,7 @@
+! Three independent synthetic tests. Do not interpolate or fit a resonance.
+! 1 GHz: reciprocal, coherent power gain 1.44 despite single-port gain 0.74.
+! 2 GHz: ideal lossless gyrator. 3 GHz: in-phase coherent perfect absorption.
+# GHz S RI R 50
+1 .7 0 .5 0 .5 0 .7 0
+2 0 0 1 0 -1 0 0 0
+3 .5 0 -.5 0 -.5 0 .5 0

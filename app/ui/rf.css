@@ -9,5 +9,13 @@
 .rf-window{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .rf-chart{height:clamp(240px,47vh,560px);margin:8px 0}
 .rf-q{margin:10px 0;font-weight:600;line-height:1.55}
+#rf-diagnostics{margin:10px 0 14px;padding:10px 12px;border-radius:6px;background:#eff5fa}
+#rf-diagnostics summary{font-weight:600;cursor:pointer}
+#rf-diagnostics p{margin:6px 0}
+#rf-legend,.rf-results .row{flex-wrap:wrap;font-variant-numeric:tabular-nums}
+#rf-view{max-width:100%}
+#rf-drive[hidden]{display:none}
+#rf-drive{margin-top:8px;gap:8px 14px}
+#rf-drive input{width:95px}
 #rf-trace-wrap[hidden]{display:none}
 @media(max-width:730px){.rf-work{grid-template-columns:1fr;padding:9px}.rf-chart{height:290px}}
