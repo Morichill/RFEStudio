@@ -2,6 +2,7 @@
 import argparse
 import json
 import math
+import os
 from pathlib import Path
 import runpy
 
@@ -30,11 +31,18 @@ def main():
     parser.add_argument('--checkpoint-fraction',type=float,default=.5)
     parser.add_argument('--z-offset-cells',type=float,choices=(-.25,0.,.25),default=0.)
     parser.add_argument('--substrate-flux',action='store_true',help='measure internal flux at depths 15, 24 and 33 µm')
+    parser.add_argument('--no-yee-smoothing',action='store_true')
+    parser.add_argument('--average-conductivity',action='store_true',
+                        help='requires the patched Meep 1.36 benchmark build')
     args=parser.parse_args()
     if args.memory_budget_mib<=0:
         parser.error('A positive memory budget is required.')
     if not 0 < args.checkpoint_fraction < .9:
         parser.error('The checkpoint fraction must be between zero and 0.9.')
+    if args.average_conductivity:
+        os.environ['RFE_MEEP_SIGMA_WIDTH_UM'] = str(args.step_nm/1000)
+    else:
+        os.environ.pop('RFE_MEEP_SIGMA_WIDTH_UM', None)
     port,pad=(9000,1500) if args.short_vacuum else (12000,3000)
     if pad<2*args.step_nm:
         parser.error('The vacuum margin must span at least two Yee cells.')
@@ -75,6 +83,10 @@ def main():
         suffix+=f'-z{args.z_offset_cells:+g}'
     if args.substrate_flux:
         suffix+='-flux'
+    if args.no_yee_smoothing:
+        suffix+='-eps0'
+    if args.average_conductivity:
+        suffix+='-sigma1'
     path=args.out/f'meep-{args.step_nm:g}-{args.pml_nm}-{args.stretch:g}{suffix}-{args.polarization}.json'
     with case_lock(path,mp):
         point=native(case,wavelength,common['Scheduler'](args.out),common,progress,
@@ -84,7 +96,8 @@ def main():
                      ellipse_vertices=args.ellipse_vertices,
                      write_checkpoint=args.write_checkpoint,resume_checkpoint=args.resume_checkpoint,
                      checkpoint_fraction=args.checkpoint_fraction,z_offset_cells=args.z_offset_cells,
-                     flux_planes_nm=(15000,24000,33000) if args.substrate_flux else ())
+                     flux_planes_nm=(15000,24000,33000) if args.substrate_flux else (),
+                     yee_smoothing=not args.no_yee_smoothing,average_conductivity=args.average_conductivity)
         if point is None:
             return
         from floquet import shift_vacuum_ports
@@ -98,6 +111,7 @@ def main():
         point.update(planes_nm=canonical,measured_planes_nm=measured,
                      ellipse_vertices=args.ellipse_vertices,decay_periods=case['decay'],
                      z_offset_cells=args.z_offset_cells,
+                     yee_smoothing=not args.no_yee_smoothing,conductivity_averaging=args.average_conductivity,
                      axial_nm=dict(r=case['r'],t=case['t'],pad=case['pad'],pml=case['pml'],stretch=args.stretch))
         if mp.am_master():
             common['solver']._save(path,dict(fixture=fixture,step_nm=args.step_nm,

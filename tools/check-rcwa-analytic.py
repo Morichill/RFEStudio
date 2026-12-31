@@ -103,7 +103,7 @@ def linux_memory_limit(limit):
 def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memory_budget=None,
                    fold_reference=False,axial_chunks=False,pml_stretch=1.,extra_traversal_nm=0.,ellipse_vertices=96,
                    yee_smoothing=True,write_checkpoint=None,resume_checkpoint=None,checkpoint_fraction=.5,
-                   z_offset_cells=0.,flux_planes_nm=(),reference_only=False):
+                   z_offset_cells=0.,flux_planes_nm=(),reference_only=False,average_conductivity=False):
     """Meep rotated block and converging polygonal approximation of the ellipse."""
     import meep as mp
 
@@ -207,6 +207,8 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memor
                               extra_traversal_nm=extra_traversal_nm, ellipse_vertices=ellipse_vertices)
             if z_offset_cells:
                 parameters['z_offset_cells'] = z_offset_cells
+            if average_conductivity:
+                parameters['average_conductivity'] = True
             rank_file = f'rank-{mp.my_rank()}.h5'
             read_path = resume_checkpoint/rank_file if resume_checkpoint is not None else None
             write_path = write_checkpoint/rank_file if write_checkpoint is not None else None
