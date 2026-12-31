@@ -1,0 +1,38 @@
+name: Independent p absorbing-film controls
+on:
+  push:
+    branches: [bench/meep-p-average-film]
+permissions:
+  contents: read
+jobs:
+  film:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [raw, epsilon, sigma, both]
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MPLBACKEND: Agg
+      UCX_TLS: sm,self
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: bash tools/bench-meep-hdf5.sh
+      - name: Compare film absorption with the Fresnel benchmark
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          mpiexec -n 1 python tools/check-meep-material-average.py film --mode "$MODE" --out out/film --memory-mib 1800 | tee /tmp/rfe-film.log
+          if [[ "$MODE" = both || "$MODE" = sigma ]]; then
+            grep -q 'RFE: D conductivity box averaging enabled' /tmp/rfe-film.log
+          elif grep -q 'RFE: D conductivity box averaging enabled' /tmp/rfe-film.log; then
+            exit 1
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: p-average-film-${{ matrix.mode }}
+          path: out/film/*.json
+          retention-days: 7
