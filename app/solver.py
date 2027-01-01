@@ -233,7 +233,8 @@ def yee_boundary(options):
 
 
 def _point(mp, spec, i, update, patch=None, *, fold_reference=False, sample_chunks=None,
-           pml_stretch=1., extra_traversal_nm=0., sample_checkpoint=None, reference_cache=None):
+           pml_stretch=1., extra_traversal_nm=0., sample_checkpoint=None, reference_cache=None,
+           memory_probe=False):
     periodic = _periodic(spec)
     wavelength = spec["wavelengths"][i]
     wave = wavelength / 1000
@@ -329,6 +330,8 @@ def _point(mp, spec, i, update, patch=None, *, fold_reference=False, sample_chun
         reference_spec=dict(spec,px=period,py=period,illum=dict(spec['illum'],px=period,py=period))
         area_ratio=nx*ny//16
     capture = bool(spec.get('capture'))
+    if memory_probe and (not fold_reference or not capture):
+        raise ValueError('A memory probe requires folded ports.')
     if reference_cache is not None and (not illum or not capture or spec.get('reference_only')):
         raise ValueError('Повторное использование опоры доступно для спектра Флоке.')
     cap = None
@@ -342,7 +345,11 @@ def _point(mp, spec, i, update, patch=None, *, fold_reference=False, sample_chun
              illum['kx'],illum['ky'],tuple(illum['currents']),smooth)
         if reference_cache.get('key')==key:
             cached=reference_cache['values']
-    if cached is not None:
+    if memory_probe:
+        # The folded vacuum is negligible. Allocate the normal sample fields
+        # and DFT buffers, then advance a few steps without reporting a spectrum.
+        update(i,0,1)
+    elif cached is not None:
         inc,inc_t,data,blank,carrier=cached
         if fold_reference:cap.reference_carrier=carrier
         else:cap.blank=blank
@@ -383,6 +390,9 @@ def _point(mp, spec, i, update, patch=None, *, fold_reference=False, sample_chun
         if not fold_reference:
             sample.load_minus_flux_data(front,data)
         if spec.get('capture'):cap.add(sample,True)
+        if memory_probe:
+            sample.run(until=8*courant*dx)
+            return dict(steps=sample.timestep()), []
         end_time = run_time
         if sample_checkpoint is not None:
             import numpy as np

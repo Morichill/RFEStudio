@@ -25,7 +25,12 @@ def main():
                         help='remove losses while preserving the instantaneous permittivity')
     parser.add_argument('--decay-periods',type=int,choices=(22,44,66,88))
     parser.add_argument('--memory-budget-mib',type=int,required=True)
-    parser.add_argument('--axial-chunks',action='store_true')
+    partition=parser.add_mutually_exclusive_group()
+    partition.add_argument('--axial-chunks',action='store_true')
+    partition.add_argument('--interface-chunks',action='store_true',
+                           help='isolate Yee material interfaces in thin storage bands')
+    parser.add_argument('--memory-probe',action='store_true',
+                        help='measure sample allocation after eight steps without reporting a spectrum')
     parser.add_argument('--write-checkpoint',type=Path)
     parser.add_argument('--resume-checkpoint',type=Path)
     parser.add_argument('--checkpoint-fraction',type=float,default=.5)
@@ -87,11 +92,16 @@ def main():
         suffix+='-eps0'
     if args.average_conductivity:
         suffix+='-sigma1'
+    if args.interface_chunks:
+        suffix+='-interfaces'
+    if args.memory_probe:
+        suffix+='-memory'
     path=args.out/f'meep-{args.step_nm:g}-{args.pml_nm}-{args.stretch:g}{suffix}-{args.polarization}.json'
     with case_lock(path,mp):
         point=native(case,wavelength,common['Scheduler'](args.out),common,progress,
                      memory_budget=args.memory_budget_mib*2**20,fold_reference=True,
-                     axial_chunks=args.axial_chunks,pml_stretch=args.stretch,
+                     axial_chunks=args.axial_chunks,interface_chunks=args.interface_chunks,
+                     memory_probe=args.memory_probe,pml_stretch=args.stretch,
                      extra_traversal_nm=3*(FULL_PAD-case['pad'])+2*FULL_PORT-case['r']-case['t'],
                      ellipse_vertices=args.ellipse_vertices,
                      write_checkpoint=args.write_checkpoint,resume_checkpoint=args.resume_checkpoint,
@@ -99,6 +109,11 @@ def main():
                      flux_planes_nm=(15000,24000,33000) if args.substrate_flux else (),
                      yee_smoothing=not args.no_yee_smoothing,average_conductivity=args.average_conductivity)
         if point is None:
+            return
+        if args.memory_probe:
+            if mp.am_master():
+                common['solver']._save(path,point)
+            mp.all_wait()
             return
         from floquet import shift_vacuum_ports
 

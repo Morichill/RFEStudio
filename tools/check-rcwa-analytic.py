@@ -72,17 +72,36 @@ def windows_memory_job(limit):
     return lambda: kernel.CloseHandle(job)
 
 
-def native_slab_chunks(mp,c):
-    """Keep lossy material and its subpixel interface inside a thin band."""
+def native_slab_chunks(mp,c,*,isolate_interfaces=False):
+    """Partition only the storage of the simulation, leaving the Yee lattice intact."""
     ranks=mp.count_processors()
-    if ranks==2:
+    if ranks==1 and isolate_interfaces:
+        xy=0
+    elif ranks==2:
         xy=[(mp.X,0.),0,1]
     elif ranks==4:
         xy=[(mp.Y,0.),[(mp.X,0.),0,1],[(mp.X,0.),2,3]]
     else:
-        raise ValueError('Axial chunks require two or four Meep ranks.')
+        raise ValueError('Axial chunks require two or four ranks (or one for interface bands).')
     halo=2*c['dx']/1000
     thickness=c['depth']/1000
+
+    if isolate_interfaces:
+        # Determine interfaces from the actual benchmark CAD, including the
+        # shared plane between the patterned layer and homogeneous substrate.
+        boundaries=sorted({(obj['z']+sign*obj['h']/2)/1000
+                           for obj in c['objects'] for sign in (-1,1)})
+        if any(b-a<=2*halo for a,b in zip(boundaries,boundaries[1:])):
+            raise ValueError('Interface bands overlap at this Yee spacing.')
+        cuts=[boundary+side*halo for boundary in boundaries for side in (-1,1)]
+
+        def layout(front):
+            tree=xy
+            for cut in reversed(cuts):
+                tree=[(mp.Z,front+cut),xy,tree]
+            return mp.BinaryPartition(data=tree)
+
+        return layout
 
     def layout(front):
         return mp.BinaryPartition(data=[(mp.Z,front-halo),xy,[(mp.Z,front+thickness+halo),xy,xy]])
@@ -103,7 +122,8 @@ def linux_memory_limit(limit):
 def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memory_budget=None,
                    fold_reference=False,axial_chunks=False,pml_stretch=1.,extra_traversal_nm=0.,ellipse_vertices=96,
                    yee_smoothing=True,write_checkpoint=None,resume_checkpoint=None,checkpoint_fraction=.5,
-                   z_offset_cells=0.,flux_planes_nm=(),reference_only=False,average_conductivity=False):
+                   z_offset_cells=0.,flux_planes_nm=(),reference_only=False,average_conductivity=False,
+                   interface_chunks=False,memory_probe=False):
     """Meep rotated block and converging polygonal approximation of the ellipse."""
     import meep as mp
 
@@ -114,6 +134,10 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memor
         raise ValueError('Additional flux monitors require an uninterrupted run.')
     if reference_only and (write_checkpoint is not None or resume_checkpoint is not None):
         raise ValueError('The vacuum reference does not use sample checkpoints.')
+    if memory_probe and (write_checkpoint is not None or resume_checkpoint is not None or reference_only):
+        raise ValueError('The memory probe requires a fresh sample.')
+    if interface_chunks and axial_chunks:
+        raise ValueError('Select one axial partition.')
     solver=common['solver']
     volume=common['volume']
     c=dict(c,lab=dict(kind='floquet',I=1000,yee_smoothing=yee_smoothing))
@@ -198,7 +222,9 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memor
             return result
 
         start=time.perf_counter()
-        layout=native_slab_chunks(mp,c) if axial_chunks else None
+        layout=(native_slab_chunks(mp,c,isolate_interfaces=interface_chunks)
+                if axial_chunks or interface_chunks else None)
+        partition='interface bands' if interface_chunks else 'axial bands' if axial_chunks else 'default'
         checkpoint_file = None
         history = []
         if write_checkpoint is not None or resume_checkpoint is not None:
@@ -209,6 +235,8 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memor
                 parameters['z_offset_cells'] = z_offset_cells
             if average_conductivity:
                 parameters['average_conductivity'] = True
+            if interface_chunks:
+                parameters['interface_chunks'] = True
             rank_file = f'rank-{mp.my_rank()}.h5'
             read_path = resume_checkpoint/rank_file if resume_checkpoint is not None else None
             write_path = write_checkpoint/rank_file if write_checkpoint is not None else None
@@ -232,12 +260,17 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memor
             checkpoint_file = read_path, write_path, checkpoint_fraction
         row,warnings=solver._point(mp,spec,0,progress,patch=geometry,fold_reference=fold_reference,
                                    sample_chunks=layout,pml_stretch=pml_stretch,extra_traversal_nm=extra_traversal_nm,
-                                   sample_checkpoint=checkpoint_file)
+                                   sample_checkpoint=checkpoint_file,memory_probe=memory_probe)
         peak=peak_rss_bytes()
         aggregate=int(mp.sum_to_all(float(peak)))
         elapsed = time.perf_counter()-start
         if reference_only:
             return row
+        if memory_probe:
+            return dict(row=row,precision='single' if single else 'double',
+                        reserved_ram_bytes=need['ram'],process_peak_rss_bytes=peak,
+                        sum_rank_peak_rss_bytes=aggregate,ranks=ranks,
+                        partition=partition,elapsed_seconds=elapsed,grid=[nx,ny,nz])
         if row is None:
             if mp.am_master():
                 history.append(dict(elapsed_seconds=elapsed, sum_rank_peak_rss_bytes=aggregate))
@@ -248,7 +281,7 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memor
                     precision='single' if single else 'double',reserved_ram_bytes=need['ram'],
                     process_peak_rss_bytes=peak,sum_rank_peak_rss_bytes=aggregate,ranks=ranks,
                     reference='folded' if fold_reference else 'full',courant=solver._courant(spec,0),
-                    partition='axial bands' if axial_chunks else 'default',elapsed_seconds=elapsed,
+                    partition=partition,elapsed_seconds=elapsed,
                     **(dict(internal_flux=list(zip(flux_planes_nm, spec['diagnostic_flux'])),
                             incident_flux_ratio=spec['incident_flux_ratio']) if flux_planes_nm else {}),
                     **({'checkpoint': dict(segments=history, elapsed_seconds=sum(s['elapsed_seconds'] for s in history),
