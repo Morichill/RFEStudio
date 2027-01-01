@@ -1,0 +1,96 @@
+{
+  "version": 3,
+  "workspace": "volume",
+  "project": {
+    "name": "Плёнка · сверка S",
+    "mode": "tmm",
+    "lo": 60000,
+    "hi": 120000,
+    "count": 31,
+    "px": 24000,
+    "py": 24000,
+    "dx": 2000,
+    "r": 32000,
+    "t": 32000,
+    "pad": 32000,
+    "pml": 72000,
+    "decay": 44,
+    "pol": "Ey",
+    "layers": [
+      {
+        "name": "Учебная плёнка",
+        "shape": "film",
+        "x": 24000,
+        "y": 24000,
+        "thickness": 48000,
+        "mat": {
+          "id": "constant",
+          "n": 2.5,
+          "k": 0.055
+        },
+        "color": "#24aaa1"
+      }
+    ]
+  },
+  "materials": {},
+  "result": null,
+  "ownPhysics": [],
+  "groups": ["Мои материалы"],
+  "settings": {
+    "volume": {
+      "config": {
+        "objects": [
+          {
+            "enabled": true,
+            "shape": "box",
+            "op": "add",
+            "x": 0,
+            "y": 0,
+            "z": 24000,
+            "a": 24000,
+            "b": 24000,
+            "h": 48000,
+            "rx": 0,
+            "ry": 0,
+            "rz": 0,
+            "n": 2.5,
+            "k": 0.055,
+            "wall": 1,
+            "name": "Учебная плёнка",
+            "color": "#24aaa1",
+            "mat": ""
+          }
+        ],
+        "axes": [],
+        "px": 24000,
+        "py": 24000,
+        "depth": 48000,
+        "dx": 2000,
+        "theta": 0,
+        "phi": 0,
+        "pol": "s",
+        "kx": 0,
+        "ky": 0,
+        "fixed": false,
+        "r": 32000,
+        "t": 32000,
+        "pad": 32000,
+        "pml": 72000,
+        "decay": 44,
+        "lo": 60000,
+        "hi": 120000,
+        "count": 31,
+        "study35": {
+          "kind": "rcwa",
+          "harmonics_x": 0,
+          "harmonics_y": 0,
+          "rcwa_factorization": "direct",
+          "rcwa_geometry": "analytic",
+          "I": 1000
+        }
+      },
+      "index": 0,
+      "last": null
+    }
+  }
+}

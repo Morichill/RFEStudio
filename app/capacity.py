@@ -7,7 +7,7 @@ MiB=2**20
 RAM_FLOOR=256*MiB
 DISK_FLOOR=256*MiB
 CPU={'qfet','rtd','quantum-stack','run','selftest','laser','charge','inverse','impedance','transport','doping','pin'}
-LOCAL={'ec','ec-grid','glazing','calibration'}
+LOCAL={'ec','ec-grid','glazing','calibration','rf-compare'}
 def _count(v,low=1,high=10**8):
     if type(v) not in (int,float) or not math.isfinite(v) or not low<=v<=high or int(v)!=v:
         raise ValueError('Некорректный объём расчёта. Проверьте числа точек и размеры сетки.')
@@ -261,11 +261,22 @@ def estimate(kind,d,nbytes=0):
             raise ValueError('Требуется текстовый файл Touchstone.')
         size = len(options['text']) if 'text' in options else nbytes
         if not 0<size<=MAX_BYTES:
-            raise ValueError('Файл Touchstone должен быть непустым и не больше 16 МиБ.')
+            raise ValueError('Файл Touchstone должен быть непустым и не больше 24 МиБ.')
         points = min(MAX_POINTS,max(1,size//6))
         # Full S matrix, passivity/reciprocity diagnostics and JSON serialization.
-        ram += 2304*points
-        disk += 768*points
+        ram += 3072*points
+        disk += 1024*points
+        if options.get('time_domain') is not None:
+            from rf_time import MAX_NFFT
+            time=options['time_domain']
+            if not isinstance(time,dict):
+                raise ValueError('Проверьте параметры преобразования во временную область.')
+            nfft=min(MAX_NFFT,points*_count(time.get('padding',1),1,4))
+            ram+=nfft*1024
+            disk+=nfft*128
+            if options.get('time_gate') is not None:
+                ram+=points*512+nfft*80
+                disk+=points*512
         if options.get('gpu') is not None:
             _count(options['gpu'],0,1024)
             gpu = 68*MiB+56*points
@@ -289,6 +300,12 @@ def estimate(kind,d,nbytes=0):
                 matrix_bytes=304
         ram+=nx*ny*nz*32+matrix_bytes*(2*modes)**2+len(ws)*len(frames)*modes*640
         disk+=len(ws)*len(frames)*modes*768
+        if c['lab'].get('rcwa_jones',False):
+            # At most one extra record per retained mode. Two 2×2 complex
+            # matrices plus indices, Python lists, scratch and JSON copies.
+            records=len(ws)*len(frames)*modes
+            ram+=records*2048
+            disk+=records*768
         method=rcwa.factorization(c)
         refinement=rcwa.projector_refinement(c) if rcwa.analytic_normals(c) else 2
         shapes=len(c['objects']) if rcwa.geometry_method(c)=='analytic' else 0
@@ -325,9 +342,18 @@ def estimate(kind,d,nbytes=0):
             bound['ram']+=math.prod(bound['shape'])*950+96*MiB
             bound['disk']+=32*MiB
             if d.get('options',{}).get('lab'):
-                bound['ram']+=320*MiB
-                bound['disk']+=96*MiB
                 c=d['options']
+                spectra_only=c['lab'].get('kind')=='floquet' and c['lab'].get('floquet_spectra_only',False)
+                if spectra_only:
+                    bound['ram']+=64*MiB
+                    bound['disk']+=32*MiB
+                else:
+                    bound['ram']+=320*MiB
+                    bound['disk']+=96*MiB
+                if c['lab'].get('yee_origin_axis'):
+                    from floquet import MAX_ORDERS
+                    bound['ram']+=1536*MAX_ORDERS
+                    bound['disk']+=512*MAX_ORDERS
                 if c['lab'].get('loss_gpu') is not None:
                     import volume
                     from particle_gpu import RESERVE
@@ -435,8 +461,14 @@ def estimate(kind,d,nbytes=0):
         disk += sum(counts)*128
         label = 'Повторные измерения спектрального стандарта'
     elif kind in LOCAL:
-        label={'ec':'ЭХ-окно','ec-grid':'Карта ЭХ-окна','glazing':'Стеклопакет','calibration':'После лазера'}[kind]
-        ram+=_count(d.get('points',1))*512
+        label={'ec':'ЭХ-окно','ec-grid':'Карта ЭХ-окна','glazing':'Стеклопакет','calibration':'После лазера',
+               'rf-compare':'Сверка с Touchstone'}[kind]
+        if kind=='rf-compare':
+            points=_count(d.get('points',1),1,128)
+            ram+=points*8192
+            disk+=points*2048
+        else:
+            ram+=_count(d.get('points',1))*512
     else: raise ValueError('Неизвестная задача.')
     return dict(kind=kind,label=label,device='GPU' if kind=='gpu' or gpu else 'CPU',ram=math.ceil(ram*1.2),
                 disk=math.ceil(disk*1.25),vram=gpu,shape=shape,limits=limits)

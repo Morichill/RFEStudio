@@ -5,6 +5,7 @@ import numpy as np
 
 MAX_RUNS = 128
 MAX_ORDERS = 24_000
+ORIGIN_DELTA = .25
 ORDER_COLUMNS = ('m','n','theta_deg','phi_deg','R','T','Rs_re','Rs_im','Rp_re','Rp_im',
                  'Ts_re','Ts_im','Tp_re','Tp_im')
 
@@ -75,6 +76,41 @@ def power_balance(orders,flux):
     r = math.fsum(order[4] for order in orders)
     t = math.fsum(order[5] for order in orders)
     return dict(order_r=r,order_t=t,order_a=1-r-t,delta_r=r-flux['R'],delta_t=t-flux['T'])
+
+
+def origin_offsets(study, baseline):
+    """Evaluate the same periodic scene at the selected Yee registrations."""
+    axis = study.get('yee_origin_axis','')
+    if axis == '':
+        return (baseline,)
+    if axis not in ('x','y','z') or study.get('kind') != 'floquet':
+        raise ValueError('Укажите ось X, Y или Z для проверки сетки Флоке.')
+    index = 'xyz'.index(axis)
+    if abs(baseline[index]) > .5-ORIGIN_DELTA:
+        raise ValueError('Для проверки сетки исходный сдвиг вдоль выбранной оси должен быть от −0,25 до +0,25.')
+    return tuple(tuple(value+delta if i==index else value for i,value in enumerate(baseline))
+                 for delta in (0,-ORIGIN_DELTA,ORIGIN_DELTA))
+
+
+def origin_sensitivity(flux, orders, shifted):
+    """Compare complex orders after each result is referred to the same scene."""
+    reference = np.asarray(orders,float)
+    variants = []
+    for row, modes in shifted:
+        indexed = {tuple(o[:2]):o for o in modes}
+        if len(indexed) != len(reference) or any(tuple(o[:2]) not in indexed for o in orders):
+            raise ValueError('Порядки распространения не совпадают после сдвига структуры.')
+        values = np.asarray([indexed[tuple(o[:2])][6:14] for o in orders],float)
+        delta = (values-reference[:,6:14]).reshape(-1,4,2)
+        variants.append(dict(power=[row[k] for k in ('R','T','A')],
+                             delta=delta.reshape(-1,8).tolist()))
+    values = np.asarray([v['delta'] for v in variants]).reshape(len(variants),-1,4,2)
+    departures = np.linalg.norm(values,axis=-1)
+    worst = np.unravel_index(departures.argmax(),departures.shape)
+    span = max(flux['A'],*(v['power'][2] for v in variants))-min(flux['A'],*(v['power'][2] for v in variants))
+    return dict(variants=variants, a_span=span,
+                worst_order=orders[worst[1]][:2], worst_channel=('Rs','Rp','Ts','Tp')[worst[2]],
+                worst_shift=int(worst[0]), max_delta=float(departures[worst]))
 
 
 def shift_vacuum_ports(orders,direction,px,py,wavelength,step,courant,reflection_nm,transmission_nm):

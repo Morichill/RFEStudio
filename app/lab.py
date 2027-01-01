@@ -8,16 +8,22 @@ from solver import yee_boundary
 def check(c,ws):
     a=c['lab']
     offsets,smooth=yee_boundary(a)
+    registrations=floquet.origin_offsets(a,offsets)
+    spectra_only=a.get('floquet_spectra_only',False)
+    if type(spectra_only) is not bool or spectra_only and a['kind']!='floquet':
+        raise ValueError('Режим без карты подходит для спектра Флоке.')
     if a['kind']!='floquet' and (any(offsets) or smooth):
         raise ValueError('Настройки границ Йи доступны в расчёте порядков Флоке.')
     if a.get('loss_gpu') is not None and (type(a['loss_gpu'])!=int or not 0<=a['loss_gpu']<=1024):
         raise ValueError('Выберите адаптер OpenCL для карты потерь.')
+    if spectra_only and a.get('loss_gpu') is not None:
+        raise ValueError('Для спектра без карты потерь работает Meep на CPU.')
     if a['kind']=='floquet':
         axes = c.get('axes',[])
         if any(axis['index']!=-1 or axis['key'] not in ('theta','phi') for axis in axes):
             raise ValueError('Для спектра Флоке используйте оси угла падения и азимута.')
-        if len(ws)*math.prod(axis['count'] for axis in axes)>floquet.MAX_RUNS:
-            raise ValueError('Для спектра Флоке допускается до 128 пар угол–длина волны.')
+        if len(registrations)*len(ws)*math.prod(axis['count'] for axis in axes)>floquet.MAX_RUNS:
+            raise ValueError('Серия Флоке допускает до 128 прогонов с учётом сдвигов сетки.')
     elif c['axes'] or len(ws)!=1:
         raise ValueError('Для анализа выберите одну длину волны без осей серии.')
     if a['kind']=='inverse':
@@ -26,7 +32,9 @@ def check(c,ws):
         if not 3<=a['budget']<=40 or not volume.number(a['lo'])<volume.number(a['hi']) or not 0<=a['target']<=1:raise ValueError('Проверьте границы, цель и бюджет поиска.')
         return
     dims=volume.bounds(c)
-    if a['kind'] not in ('field','floquet','heat','charge') or math.prod(dims)>120000 or min(dims)<2:raise ValueError('Карта поля требует 2 или более узлов по каждой оси и до 120 000 в сцене.')
+    if a['kind'] not in ('field','floquet','heat','charge') or not spectra_only and (
+            math.prod(dims)>120000 or min(dims)<2):
+        raise ValueError('Карта поля требует от двух узлов по оси и до 120 000 ячеек в сцене. Для спектра Флоке можно отключить карту.')
     if not 0<volume.number(a['I']):raise ValueError('Задайте интенсивность в Вт/м².')
     if a['kind'] in ('heat','charge'):
         if not 0<volume.number(a['K']) or not 0<a['T0']<1200 or not 0<=a['yield']<=1:raise ValueError('Проверьте теплопроводность, температуру и квантовый выход.')
@@ -65,9 +73,12 @@ class Probes:
         dims=volume.bounds(self.c) if capture_volume else volume.lattice_shape(self.c)
         self.ports=[r,t];self.xyz=[(np.arange(n)+.5)*self.c['dx']/1000 for n in dims]
         self.xyz[0]-=s['px']/2000;self.xyz[1]-=s['py']/2000;self.xyz[2]+=z
-        self.monitor_xy=self.xyz[:2]
+        # Port sampling follows Maxwell's lattice. Keep volume sampling on the
+        # CAD centres so field maps and integrals still align with material tags.
+        self.monitor_xy=[((np.arange(round(s[axis]/s['dx']))+.5)*s['dx']-s[axis]/2)/1000
+                         for axis in ('px','py')]
         offsets,_=yee_boundary(self.c.get('lab',{}))
-        self.offset=tuple(o*self.c['dx']/1000 for o in offsets)
+        self.offset=tuple(o*s['dx']/1000 for o in offsets)
         self.xyz=[axis+shift for axis,shift in zip(self.xyz,self.offset)]
         self.index,self.capture_volume = index,capture_volume
         self.reference_carrier=None

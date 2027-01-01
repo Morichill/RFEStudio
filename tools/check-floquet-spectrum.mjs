@@ -1,6 +1,8 @@
 // Run with Node 22+ from a checkout. Does not require a browser or a solver.
 import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
 import {compare,comparisonRows,section,signal,snapshot,trace} from '../app/ui/floquetSpectrum.js'
+import {rephase,vacuumWaveNumber} from '../app/ui/floquetPhase.js'
 
 const point=(wavelength,theta,phi,A,orders)=>({
  row:{wavelength,theta,phi,R:0,T:1-A,A},orders,planes_nm:[-36000,72000]
@@ -61,5 +63,49 @@ for(const patch of [{pol:'s'},{px:42000},{py:84001},{spectra:[a,a]},
  const result=compare(now,{...ref,...patch})
  assert(result.reason)
  assert.equal(result.matches.size,0)
+}
+const transport=snapshot({...config,depth:36000},{harmonics:49,spectra:[a]})
+const planes=[-12000,50000]
+const shifted=rephase(a,planes,transport)
+const k0=2*Math.PI*Math.cos(22*Math.PI/180)/72000
+assert(Math.abs(shifted.orders[0][12]-1)<1e-14)
+assert(Math.abs(shifted.orders[0][13])<1e-14)
+const k1=vacuumWaveNumber(a,transport,-1,0)
+const phase=(k0+k1)*(-36000-planes[0])
+assert(Math.abs(shifted.orders[1][8]-.5*Math.sin(phase))<1e-14)
+assert(Math.abs(shifted.orders[1][9]+.5*Math.cos(phase))<1e-14)
+assert.equal(shifted.orders[1][4],a.orders[1][4])
+const shiftedNow=snapshot({...config,depth:36000},{harmonics:49,spectra:[shifted]})
+assert.equal(compare(shiftedNow,transport).matches.size,0)
+const aligned=compare(shiftedNow,transport,true)
+assert.equal(aligned.matches.size,1)
+assert.equal(aligned.shifted,1)
+assert.equal(aligned.maxS.magnitude,0)
+assert.equal(comparisonRows(shiftedNow,transport,aligned.matches).rows[0].at(-1),'vacuum')
+const invalid={...shifted,planes_nm:[-12000,34000]}
+assert.equal(compare({...shiftedNow,spectra:[invalid]},transport,true).failed,1)
+const lattice={...transport,solver:'Meep',step:3000}
+const sample={...a,yee_courant:.45}
+const refWave=vacuumWaveNumber(sample,lattice,0,0)
+const distance=77.3
+const p=rephase(sample,[a.planes_nm[0]-distance,a.planes_nm[1]],lattice)
+assert.equal(p.phase_method,'Yee')
+assert(refWave>0&&Math.abs(refWave-k0)>1e-10)
+assert.throws(()=>rephase(a,planes,lattice),/Куранта/)
+if(process.argv.length===3){
+ const {samples}=JSON.parse(readFileSync(process.argv[2]))
+ assert.equal(samples.length,4)
+ for(const {solver,pol,first,second} of samples){
+  const before=snapshot(first.config,first.analysis)
+  const after=snapshot(second.config,second.analysis)
+  const old=before.spectra[0],current=after.spectra[0]
+  // Compare as if the two files had claimed equal planes, for the control only.
+  const unshifted=compare(after,{...before,spectra:[{...old,planes_nm:current.planes_nm}]})
+  const recovered=compare(after,before,true)
+  assert(recovered.maxS.magnitude<unshifted.maxS.magnitude)
+  if(solver==='RCWA')assert(recovered.maxS.magnitude<1e-12)
+  console.log(solver,pol,'max complex residual:',
+   unshifted.maxS.magnitude.toExponential(6),'→',recovered.maxS.magnitude.toExponential(6))
+ }
 }
 console.log('Floquet spectrum: three axes, cutoffs, port matching, phase, complex residuals and CSV OK')

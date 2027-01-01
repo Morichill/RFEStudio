@@ -233,7 +233,7 @@ def yee_boundary(options):
 
 
 def _point(mp, spec, i, update, patch=None, *, fold_reference=False, sample_chunks=None,
-           pml_stretch=1., extra_traversal_nm=0., sample_checkpoint=None):
+           pml_stretch=1., extra_traversal_nm=0., sample_checkpoint=None, reference_cache=None):
     periodic = _periodic(spec)
     wavelength = spec["wavelengths"][i]
     wave = wavelength / 1000
@@ -271,6 +271,7 @@ def _point(mp, spec, i, update, patch=None, *, fold_reference=False, sample_chun
             options["symmetries"] = [
                 mp.Mirror(mp.X, phase=-1 if ex else 1),
                 mp.Mirror(mp.Y, phase=1 if ex else -1)]
+    courant = _courant(spec,i)
     def create(geometry,span,layout=None):
         src = mp.Source(mp.GaussianSource(f, fwidth=.5*f, cutoff=4),
                         component=component, center=mp.Vector3(z=z_source), size=span)
@@ -281,7 +282,7 @@ def _point(mp, spec, i, update, patch=None, *, fold_reference=False, sample_chun
             sources=[mp.Source(mp.GaussianSource(f,fwidth=.5*f,cutoff=4),component=axis,center=mp.Vector3(z=z_source),
                         size=span,amp_func=phase,amplitude=amp) for axis,amp in zip((mp.Ex,mp.Ey),illum['currents']) if abs(amp)>1e-12]
         return mp.Simulation(cell_size=mp.Vector3(span.x,span.y,sz), resolution=1/dx,
-            Courant=_courant(spec,i), geometry=geometry, sources=sources,
+            Courant=courant, geometry=geometry, sources=sources,
             boundary_layers=[mp.PML(pml,direction=mp.Z,mean_stretch=pml_stretch)],chunk_layout=layout, **options)
     def flux(sim, z,span):
         # No DFT time decimation: avoid spurious residual absorption when
@@ -311,7 +312,7 @@ def _point(mp, spec, i, update, patch=None, *, fold_reference=False, sample_chun
             checkpoint['R'],checkpoint['T']=flux_values()
         phase = 0 if sim is ref else 1
         update(i,phase,min(when/run_time,1))
-    sample = None
+    sample = ref = None
     reference_span=cross
     reference_spec=spec
     area_ratio=1
@@ -327,33 +328,52 @@ def _point(mp, spec, i, update, patch=None, *, fold_reference=False, sample_chun
         period=4*spec['dx']
         reference_spec=dict(spec,px=period,py=period,illum=dict(spec['illum'],px=period,py=period))
         area_ratio=nx*ny//16
-    ref = create([],reference_span)
-    try:
-        update(i,0,0)
-        incoming = flux(ref,z_refl,reference_span)
-        outgoing = flux(ref,z_trans,reference_span)
-        if spec.get('capture'):
-            import lab
-            cap=lab.Probes(mp,spec,f,z_front,z_refl,z_trans,index=i,
-                           capture_volume=spec.get('capture_volume',True))
-            captures=(lab.Probes(mp,reference_spec,f,z_front,z_refl,z_trans,index=i,capture_volume=False)
-                      if fold_reference else cap)
-            captures.add(ref,False)
-        ref.run(mp.at_every(wave/2, callback), until=run_time)
-        inc = mp.get_fluxes(incoming)[0]*area_ratio
-        inc_t = mp.get_fluxes(outgoing)[0]*area_ratio
-        if not all(math.isfinite(p) and p > 0 for p in (inc,inc_t)):
-            raise ArithmeticError("Опорная мощность неположительна. Уточните сетку и PML.")
-        if spec.get('reference_only'):
-            return dict(incident_flux_ratio=float(inc_t/inc)), []
-        if spec.get('capture'):
-            captures.read(ref,False)
-            if fold_reference:
-                cap.use_folded_reference(captures)
-        if not fold_reference:
-            data = ref.get_flux_data(incoming)
-    finally:
-        ref.reset_meep()
+    capture = bool(spec.get('capture'))
+    if reference_cache is not None and (not illum or not capture or spec.get('reference_only')):
+        raise ValueError('Повторное использование опоры доступно для спектра Флоке.')
+    cap = None
+    if capture:
+        import lab
+        cap=lab.Probes(mp,spec,f,z_front,z_refl,z_trans,index=i,
+                       capture_volume=spec.get('capture_volume',True))
+    cached = None
+    if reference_cache is not None:
+        key=(sx,sy,sz,dx,f,z_source,z_refl,z_trans,pml,pml_stretch,courant,run_time,fold_reference,
+             illum['kx'],illum['ky'],tuple(illum['currents']),smooth)
+        if reference_cache.get('key')==key:
+            cached=reference_cache['values']
+    if cached is not None:
+        inc,inc_t,data,blank,carrier=cached
+        if fold_reference:cap.reference_carrier=carrier
+        else:cap.blank=blank
+        update(i,0,1)
+    else:
+        ref = create([],reference_span)
+        try:
+            update(i,0,0)
+            incoming = flux(ref,z_refl,reference_span)
+            outgoing = flux(ref,z_trans,reference_span)
+            if cap:
+                captures=(lab.Probes(mp,reference_spec,f,z_front,z_refl,z_trans,index=i,capture_volume=False)
+                          if fold_reference else cap)
+                captures.add(ref,False)
+            ref.run(mp.at_every(wave/2, callback), until=run_time)
+            inc = mp.get_fluxes(incoming)[0]*area_ratio
+            inc_t = mp.get_fluxes(outgoing)[0]*area_ratio
+            if not all(math.isfinite(p) and p > 0 for p in (inc,inc_t)):
+                raise ArithmeticError("Опорная мощность неположительна. Уточните сетку и PML.")
+            if spec.get('reference_only'):
+                return dict(incident_flux_ratio=float(inc_t/inc)), []
+            if cap:
+                captures.read(ref,False)
+                if fold_reference:
+                    cap.use_folded_reference(captures)
+            data = None if fold_reference else ref.get_flux_data(incoming)
+            if reference_cache is not None:
+                reference_cache.update(key=key,values=(inc,inc_t,data,getattr(cap,'blank',None),
+                                                       cap.reference_carrier))
+        finally:
+            ref.reset_meep()
     sample = create(patch(z_front) if patch else _geometry(mp,spec,i,z_front),cross,
                     sample_chunks(z_front) if sample_chunks else None)
     try:

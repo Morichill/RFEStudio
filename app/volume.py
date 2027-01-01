@@ -67,10 +67,18 @@ def bounds(c):
     if math.prod(dims)>4_000_000:raise ValueError('Требуется ≤ 4 млн вокселей внутри сцены.')
     return dims
 
-def proxy(c,ws,*,native_geometry=False):
+def yee_refinement(study):
+    value=study.get('yee_refinement',1)
+    if type(value) is not int or value not in (1,2,4) or value!=1 and study.get('kind')!='floquet':
+        raise ValueError('Уточнение сетки Йи для Флоке должно быть 1, 2 или 4.')
+    return value
+
+
+def proxy(c,ws,*,native_geometry=False,refinement=1):
     (lattice_shape if native_geometry else bounds)(c)
     for w in ws:direction(c,w)
     p={k:c[k] for k in ('px','py','r','t','pml','pad','decay','dx')}
+    p['dx']/=refinement
     p.update(mode='meep',pol='Ex',wavelengths=ws,layers=[dict(shape='circle',x=c['dx'],thickness=c['depth'],nk=[[1,0]]*len(ws))])
     solver.validate(p)
     return p
@@ -82,16 +90,21 @@ def estimate(p,opts):
         import lab
         lab.check(opts,ws)
     angular=opts.get('lab',{}).get('kind')=='floquet'
+    refinement=yee_refinement(opts.get('lab',{}))
     if angular:
         import floquet
+        study=opts['lab']
+        repeats=len(floquet.origin_offsets(study,solver.yee_boundary(study)[0]))
     upper=None;size=0;orders=0
     for i,(c,_) in enumerate(frames(opts)):
         if (i+1)*len(ws)>10000:raise ValueError('До 10 000 пар запусков на серию.')
-        s=proxy(c,ws); n=round(s['px']/s['dx'])*round(s['py']/s['dx'])*solver._cells_z(s)
+        s=proxy(c,ws,refinement=refinement)
+        n=round(s['px']/s['dx'])*round(s['py']/s['dx'])*solver._cells_z(s)
         if angular:
             nx,ny,_=bounds(c)
             for w in ws:
-                orders+=len(floquet.channels(nx,ny,c['px']/1000,c['py']/1000,1000/w,direction(c,w))[0])
+                orders+=repeats*len(floquet.channels(nx*refinement,ny*refinement,c['px']/1000,
+                                                    c['py']/1000,1000/w,direction(c,w))[0])
                 if orders>floquet.MAX_ORDERS:
                     raise ValueError('Уменьшите число пар угол–длина волны. Допускается до 24 000 порядков в отчёте.')
         if n>size:upper,size=s,n
@@ -205,7 +218,8 @@ def material_data(c,used,ws,notes,cache):
 
 
 def prepare(c,ws,notes,cache,case=1):
-    s=proxy(c,ws);v=preview(c)
+    s=proxy(c,ws,refinement=yee_refinement(c.get('lab',{})))
+    v=preview(c)
     notes.extend(v['warnings'])
     if not v['filled']:notes.append(f'Вариант {case} пуст. Рассчитывается воздух.')
     media=material_data(c,sorted({b[0] for b in v['blocks']}),ws,notes,cache)
@@ -226,7 +240,7 @@ def gpu(c,ws):
     s.update(pol='Ey' if c['pol']=='s' else 'Ex',capture=bool(c.get('lab')),intensity=c.get('lab',{}).get('I',1))
     return s,notes
 
-def solve(spec,opts,report):
+def solve(spec,opts,report,*,reuse_origin_reference=True):
     if opts.get('lab',{}).get('kind')=='rcwa':
         import rcwa
         return rcwa.solve(spec,opts,report)
@@ -239,34 +253,63 @@ def solve(spec,opts,report):
     ws=spec['wavelengths'];estimate(spec,opts)
     total=math.prod(a['count'] for a in opts.get('axes',[]))*len(ws)
     study=opts.get('lab',{});angular=study.get('kind')=='floquet'
+    spectra_only=angular and study.get('floquet_spectra_only',False)
     rows=[];notes=[];cache={};spectra=[];analysis=None
     shifts,smooth=solver.yee_boundary(study)
+    offsets=lab.floquet.origin_offsets(study,shifts) if angular else (shifts,)
+    repeats=len(offsets)
     for case,(c,values) in enumerate(frames(opts),1):
         s=prepare(c,ws,notes,cache,case)
         if smooth and any(k>0 for media in s['media'].values() for _,k in media):
             notes.append('Субпиксельное усреднение Meep не усредняет диссипацию материала. Сравните потоки и объёмный интеграл.')
         if opts.get('lab'):s['capture']=True
         for i,w in enumerate(ws):
-            s['capture_volume']=not angular or not rows
+            s['capture_volume']=not angular or not (spectra_only or rows)
             direction0=direction(c,w)
+            reference = {} if repeats>1 and reuse_origin_reference else None
             def update(_,phase,t):
-                report(100*(len(rows)+(phase+t)/2)/total,f'Вариант {case} · {w:g} нм · '+('Структура' if phase else 'Нормировка'))
-            row,warns=solver._point(mp,s,i,update)
+                done=len(rows)*repeats+run_index
+                label=f'Вариант {case} · {w:g} нм · '
+                if repeats>1:label+=f'Сдвиг {run_index+1}/{repeats} · '
+                report(100*(done+(phase+t)/2)/(total*repeats),label+('Структура' if phase else 'Нормировка'))
+            run_index=0
+            row,warns=solver._point(mp,s,i,update,reference_cache=reference)
             notes.extend(warns)
-            rows.append(dict(**row,**{k:direction0[k] for k in ('theta','phi','kx','ky')},case=case,values=values))
+            spectral_row=dict(**row,**{k:direction0[k] for k in ('theta','phi','kx','ky')},case=case,values=values)
             if angular:
                 balance = lab.floquet.power_balance(s['orders'],row)
-                spectra.append(dict(row=rows[-1],orders=s['orders'],planes_nm=s['planes_nm'],balance=balance))
+                point=dict(row=spectral_row,orders=s['orders'],planes_nm=s['planes_nm'],balance=balance)
+                point['yee_courant']=solver._courant(s,i)
+                spectra.append(point)
                 if max(abs(balance[k]) for k in ('delta_r','delta_t'))>.01:
                     notes.append(f'Вариант {case} · {w:g} нм — порядки Флоке и поток различаются более чем на 0,01.')
                 if analysis is None:
-                    analysis=lab.finish(s,rows[-1],notes)
-                    del s['E']
+                    if spectra_only:
+                        analysis=dict(order_columns=lab.floquet.ORDER_COLUMNS)
+                    else:
+                        analysis=lab.finish(s,spectral_row,notes)
+                        del s['E']
+                if repeats>1:
+                    neighbours=[]
+                    for run_index,offset in enumerate(offsets[1:],1):
+                        options={**study,**dict(zip(('yee_x','yee_y','yee_z'),offset))}
+                        probe=dict(s,illum=dict(c,lab=options),capture_volume=False)
+                        flux,warnings=solver._point(mp,probe,i,update,reference_cache=reference)
+                        if probe['planes_nm']!=point['planes_nm']:
+                            raise ArithmeticError('Сдвиг сетки изменил плоскости отсчёта.')
+                        notes.extend(warnings)
+                        neighbours.append((flux,probe['orders']))
+                    point['origin_sensitivity']=lab.floquet.origin_sensitivity(row,point['orders'],neighbours)
+            rows.append(spectral_row)
             report(len(rows)*100/total,f'Готово {len(rows)} из {total}',rows[-1])
     result=dict(rows=rows,warnings=list(dict.fromkeys(notes)))
     if angular:
         analysis['spectra']=spectra
-        analysis['yee']={**dict(zip('xyz',shifts)), 'smoothing':smooth}
+        if spectra_only:analysis['spectra_only']=True
+        analysis['yee']={**dict(zip('xyz',shifts)), 'smoothing':smooth,
+                         'step_nm':opts['dx']/yee_refinement(study), 'cad_step_nm':opts['dx']}
+        if repeats>1:
+            analysis['yee_origins']=dict(axis=study['yee_origin_axis'], offsets=offsets)
         result['analysis']=analysis
     elif study:
         result['analysis']=lab.finish(s,rows[0],result['warnings'])
