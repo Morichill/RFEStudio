@@ -67,7 +67,7 @@ export function chart(box,rows,names,isPct=true,hover=null,xUnit='нм',cursor=n
  if(!high&&!low)high=1
  if(!isPct)high*=1.04
  const tickValue=(v,d=4)=>Math.abs(v)>=1e5||v!==0&&Math.abs(v)<.001?v.toExponential(2).replace('.',','):num(+v.toPrecision(d),6)
- const left=isPct?51:65,right=26,top=11,bot=27
+ const left=isPct?51:65,right=26,top=11,bot=42
  const findNearest=nearestPoint(rows)
  let plotRows=rows,columns=0,painted=[]
  function draw(){
@@ -90,8 +90,8 @@ export function chart(box,rows,names,isPct=true,hover=null,xUnit='нм',cursor=n
   let n=h>165?5:3
   for(let i=0;i<=n;i++){let y=low+(high-low)*i/n;line(left,Y(y),w-right,Y(y));c.fillText(isPct?num(y*100,1)+'%':tickValue(y),left-7,Y(y)+3,left-8)}
   c.textAlign='center';n=Math.min(8,Math.max(2,Math.floor(w/90)))
-  for(let i=0;i<=n;i++){let x=a+(b-a)*i/n;line(X(x),top,X(x),h-bot,'#f0f3f8');c.fillText(tickValue(x,6),Math.min(w-32,X(x)),h-9,Math.min(62,(w-left-right)/n-2))}
-  c.fillText(xUnit,left/2,h-9,left-6)
+  for(let i=0;i<=n;i++){let x=a+(b-a)*i/n;line(X(x),top,X(x),h-bot,'#f0f3f8');c.fillText(tickValue(x,6),Math.min(w-32,X(x)),h-25,Math.min(62,(w-left-right)/n-2))}
+  c.fillText(xUnit,(left+w-right)/2,h-8,w-left-right)
   names.forEach((name,i)=>{
     c.strokeStyle=c.fillStyle=colors[i%colors.length];c.lineWidth=cursor?.dashed?.includes(i)?1.5:2
     c.setLineDash(cursor?.dashed?.includes(i)?[4,3]:[])
