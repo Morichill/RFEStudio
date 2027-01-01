@@ -1,11 +1,18 @@
 import {api,chart,csv,legend,num} from './common.js'
 import {driveSpectrum} from './rfDrive.js'
+import {calibrationControls,calibrationOutput,mountCalibration} from './portCalibration.js'
+import {mountMeasurement} from './measurementPanel.js'
+import {coordinate,spectralOptions,units} from './spectralUnits.js'
+import {timeControls,timeOutput,mountTime} from './rfTime.js'
+import {gateOutput,mountGate} from './rfGate.js'
 
 const examples = {
  matched: {file:'rf-matched.s2p', fit:'', backed:false},
  hanger: {file:'rf-hanger.s2p', fit:'S21', backed:false},
  salisbury: {file:'rf-salisbury.s1p', fit:'', backed:true},
- diagnostic: {file:'rf-diagnostic.s2p', fit:'', backed:false}
+ diagnostic: {file:'rf-diagnostic.s2p', fit:'', backed:false},
+ film: {file:'rf-film.s2p',fit:'',backed:false},
+ echo: {file:'rf-echo.s1p',fit:'',backed:false}
 }
 const precision=value=>value!==0&&Math.abs(value)<1e-4?value.toExponential(3).replace('.',','):num(value,8)
 const frequency=hz=>precision(hz/1e9)+' ГГц'
@@ -21,9 +28,13 @@ export function mount(root,context){
     <option value="">Выберите пример</option><option value="matched">Согласованная линия</option>
     <option value="hanger">Боковой резонатор</option><option value="salisbury">Поглотитель Солсбери</option>
     <option value="diagnostic">Проверка матрицы S</option>
+    <option value="film">Плёнка · сверка S</option>
+    <option value="echo">Два отражения</option>
    </select></label>
    <label>Устройство<select id="rf-device"><option value="">CPU</option></select></label>
    <label class="rf-check"><input id="rf-backed" type="checkbox"> 1 порт с экраном, T = 0</label>
+   ${calibrationControls()}
+   ${timeControls()}
    <fieldset>
     <legend>Добротность</legend>
     <label>Канал<select id="rf-channel"><option value="">Без подгонки</option><option>S11</option><option>S21</option></select></label>
@@ -40,7 +51,11 @@ export function mount(root,context){
   <div class="rf-results">
    <div class="row"><h2>Спектр</h2><span class="push"></span><button id="rf-export" disabled>CSV</button></div>
    <p id="rf-summary" class="hint">Откройте Touchstone или выберите пример.</p>
+   <div id="rf-comparison"></div>
    <div id="rf-output" hidden>
+    ${calibrationOutput()}
+    ${timeOutput()}
+    ${gateOutput()}
     <div id="rf-q" class="rf-q"></div><p id="rf-warning" role="status" class="hint"></p>
     <details id="rf-diagnostics">
      <summary id="rf-checks"></summary>
@@ -54,7 +69,10 @@ export function mount(root,context){
       <option value="drive">Два когерентных входа</option>
       <option value="reciprocity">Взаимность · |S₁₂ − S₂₁|</option>
       <option value="phase">Фаза, °</option><option value="delay">Задержка, нс</option>
+      <option value="zin">Входное сопротивление, Ом</option>
+      <option value="vswr">КСВ по напряжению</option>
       <option value="complex">Действительная и мнимая части</option></select></label>
+      <label>Ось X <select id="rf-unit">${spectralOptions('GHz')}</select></label>
       <label id="rf-trace-wrap" hidden>Канал <select id="rf-trace"><option>S11</option><option>S21</option><option>S12</option><option>S22</option></select></label></div>
     <p id="rf-explanation" class="hint" hidden></p>
     <div id="rf-drive" class="row" hidden>
@@ -64,11 +82,17 @@ export function mount(root,context){
      <button id="rf-save-drive">CSV двух входов</button>
     </div>
     <div id="rf-chart" class="rf-chart"></div><div id="rf-legend" class="row"></div>
+    <p id="rf-gaps" class="hint"></p>
    </div>
   </div>
  </div>`
  const el=id=>root.querySelector('#rf-'+id)
+ const ports=mountCalibration(root)
+ const time=mountTime(root)
+ const gate=mountGate(root)
+ const comparison=mountMeasurement(el('comparison'),context)
  let input=null,result=null,busy=false,revision=0
+ let session=context.getSessionId()
  const setStatus=s=>{el('status').textContent=s}
  const fields=()=>{
   const channel=el('channel').value
@@ -76,14 +100,27 @@ export function mount(root,context){
   el('hanger').disabled=channel!=='S21'
  }
 
- function install(data){
-  input=data
+ function clearResult(){
   result=null
-  el('name').textContent=data?.filename||'Файл не выбран'
+  comparison.refresh(null)
+  time.clear()
+  gate.clear()
   el('summary').textContent='Результат появится после расчёта.'
   el('output').hidden=true
-  el('run').disabled=!data
   el('export').disabled=true
+  el('chart')._observer?.disconnect()
+  el('chart').replaceChildren()
+  el('save-drive').onclick=null
+ }
+
+ function install(data){
+  input=data
+  ports.reset(data?.filename)
+  time.reset(data?.filename===examples.echo.file&&el('example').value==='echo')
+  gate.reset()
+  clearResult()
+  el('name').textContent=data?.filename||'Файл не выбран'
+  el('run').disabled=!data
  }
 
  el('file').onchange=async()=>{
@@ -92,11 +129,12 @@ export function mount(root,context){
   install(null)
   setStatus('')
   if(!file)return
-  if(file.size>16*2**20){setStatus('Файл превышает 16 МиБ.');return}
+  if(file.size>24*2**20){setStatus('Файл превышает 24 МиБ.');return}
   try{
    const text=await file.text()
    if(ticket!==revision)return
    install({text,filename:file.name})
+   el('unit').value='GHz'
    el('backed').checked=false
    el('channel').value=''
    el('delay').value=0
@@ -114,6 +152,8 @@ export function mount(root,context){
    const data=await api('rf-example',{name:example.file})
    if(ticket!==revision)return
    install(data)
+   el('unit').value=example===examples.film?'THz':'GHz'
+   if(example===examples.film)setStatus('Синтетический спектр по формулам Френеля и Эйри. Для сверки перенесите расчёт плёнки из 3D CAD.')
    el('view').value=example===examples.diagnostic?'bounds':'power'
    el('channel').value=example.fit
    el('backed').checked=example.backed
@@ -191,6 +231,12 @@ export function mount(root,context){
   }else if(el('view').value==='reciprocity'){
    curves=[column('reciprocity_error')]
    names=['|S₁₂ − S₂₁|']
+  }else if(el('view').value==='zin'){
+   curves=[column('Zin_re_ohm'),column('Zin_im_ohm')]
+   names=['Re Zвх, Ом','Im Zвх, Ом']
+  }else if(el('view').value==='vswr'){
+   curves=[column('VSWR')]
+   names=['КСВ']
   }else if(el('view').value==='complex'){
    const trace=two?el('trace').value:'S11'
    const name={S11:'S₁₁',S21:'S₂₁',S12:'S₁₂',S22:'S₂₂'}[trace]
@@ -202,32 +248,25 @@ export function mount(root,context){
    names=two?['S₁₁','S₂₁']:['S₁₁']
   }
   const factor=el('view').value==='delay'?1e9:1
-  // Keep the extrema of each plotted channel when displaying dense sweeps.
-  const stride=Math.ceil(rows.length/1400),points=[]
-  for(let i=0;i<rows.length;i+=stride){
-   const end=Math.min(i+stride,rows.length)
-   const chosen=new Set([i,end-1])
-   for(const c of curves){
-    let lo=i,hi=i
-    for(let j=i+1;j<end;j++){
-     const value=rows[j][c]
-     if(value==null)continue
-     if(rows[lo][c]==null||value<rows[lo][c])lo=j
-     if(rows[hi][c]==null||value>rows[hi][c])hi=j
-    }
-    chosen.add(lo);chosen.add(hi)
-   }
-   for(const index of [...chosen].sort((a,b)=>a-b)){
-    const row=rows[index]
-    points.push([row[0]/1e9,...curves.map(c=>row[c]==null?null:row[c]*factor)])
-   }
+  const unit=el('unit').value
+  let omitted=false,missing=false
+  el('legend').textContent=''
+  const points=[]
+  for(const row of rows){
+   const x=coordinate(row[0],unit)
+   if(x===null){omitted=true;continue}
+   if(curves.some(c=>row[c]==null))missing=true
+   points.push([x,...curves.map(c=>row[c]==null?null:row[c]*factor)])
   }
+  if(unit==='nm'||unit==='um')points.reverse()
+  el('gaps').textContent=[omitted?'Постоянная составляющая не имеет конечной длины волны.':'',
+   missing?'Разрывы соответствуют точкам, где величина не определена.':''].filter(Boolean).join(' ')
   chart(el('chart'),points,names,format,row=>{
-   el('legend').innerHTML=frequency(row[0]*1e9)+' '+legend(names,row.slice(1).map(v=>
+   el('legend').innerHTML=precision(row[0])+' '+units[unit]+' '+legend(names,row.slice(1).map(v=>
     v==null?'—':format?precision(v*100)+' %':precision(v)))
-  },'ГГц')
+  },units[unit])
  }
- el('view').onchange=el('trace').onchange=draw
+ el('view').onchange=el('trace').onchange=el('unit').onchange=draw
  el('share').oninput=el('phase').oninput=draw
  el('best').onclick=()=>{
   const optimum=result.diagnostics.optimum
@@ -239,6 +278,7 @@ export function mount(root,context){
  el('stop').onclick=()=>context.stopStudy()
  el('run').onclick=async()=>{
   if(!input||busy)return
+  clearResult()
   const options={...input,backed:el('backed').checked}
   if(el('device').value!=='')options.gpu=Number(el('device').value)
   if(el('channel').value){
@@ -250,10 +290,22 @@ export function mount(root,context){
    }
   }
   busy=true
-  for(const id of ['file','example','run'])el(id).disabled=true
+  ports.busy(true)
+  time.busy(true)
+  gate.busy(true)
+  const lock=['file','example','run','device','channel','backed','min','max','delay','hanger']
+  for(const id of lock)el(id).disabled=true
   el('stop').disabled=false
   try{
+   options.calibration=ports.read()
+   options.time_domain=time.read()
+   if(options.time_domain)options.time_gate=gate.read()
    result=await context.study('rf_network',null,options,(_,stage)=>setStatus(stage))
+   ports.show(result)
+   time.show(result)
+   gate.show(result)
+   comparison.refresh(result)
+   setStatus('Готово')
    el('output').hidden=false
    el('export').disabled=false
    el('summary').textContent=`${result.ports===1?'1 порт':'2 порта'} · частотных точек — ${result.rows.length} · Z₀ ${result.z0_ohm.map(z=>num(z,3)).join(' / ')} Ом · ${result.device}`
@@ -269,13 +321,38 @@ export function mount(root,context){
   }catch(error){setStatus(error.message)}
   finally{
    busy=false
-   for(const id of ['file','example','run'])el(id).disabled=false
+   ports.busy(false)
+   time.busy(false)
+   gate.busy(false)
+   for(const id of lock)el(id).disabled=false
+   fields()
    el('stop').disabled=true
   }
  }
 
  let queried=false
  return {async open(){
+  if(session!==context.getSessionId()){
+   session=context.getSessionId()
+   revision++
+   el('file').value=el('example').value=''
+   setStatus('')
+   install(null)
+   comparison.reset()
+  }
+  const source=context.takeRfFile()
+  if(source){
+   revision++
+   el('file').value=el('example').value=''
+   el('backed').checked=false
+   el('channel').value=''
+   el('view').value='power'
+   el('unit').value='THz'
+   fields()
+   install(source)
+   setStatus('Загружена двухпортовая матрица RCWA · '+source.count+' точек.')
+  }
+  comparison.refresh(result)
   if(queried)return
   queried=true
   try{

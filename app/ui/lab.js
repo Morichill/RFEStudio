@@ -1,10 +1,13 @@
-import {api,dialog,esc,table,csv,toast,download} from './common.js'
+import {api,dialog,esc,table,csv,toast,download,num} from './common.js'
 import {spectrumPanel,mountSpectrum} from './floquetPanel.js'
+import {jonesPanel,mountJones,updateJones} from './jones.js'
+import {originPanel,updateOrigins} from './yeeOrigins.js'
+import {rcwaPortsPanel,updateRcwaPorts} from './rcwaPorts.js'
 const $=id=>document.getElementById('lab'+id),fmt=x=>Number(x.toPrecision(5)).toString()
 const factorizationNames={direct:'Прямая для решёток X–Y',normal:'По воксельным нормалям X–Y',
  analytic:'По аналитическим нормалям CAD'}
 const geometryNames={voxel:'По сетке CAD',analytic:'По контурам блоков и эллипсов'}
-export function controls(c,index,run,loadAbsorber){
+export function controls(c,index,run,loadAbsorber,estimate){
  const a=c.study35||{},o=c.objects[index],field=(key,title,value)=>`<label>${title}<input type="number" step="any" id="lab${key}" value="${esc(a[key]??value)}"></label>`
  dialog('Анализ 3D · '+c.lo+' нм',`<p id="labRunHint">Используется первая длина волны. Оси серии временно отключены.</p>
  <select id="labMode"><option value="field">Ближнее поле и дифракция · CPU / GPU</option><option value="floquet">Порядки Флоке и угловой спектр</option><option value="rcwa">RCWA · периодические слои</option><option value="heat">Поле и нагрев · CPU</option><option value="charge">Поле, нагрев и p–n-переход · CPU</option><option value="inverse">Обратное проектирование · CPU</option></select>
@@ -15,12 +18,20 @@ export function controls(c,index,run,loadAbsorber){
  </select></label>
  <label>Геометрия материалов<select id="labRCWAGeometry">${Object.entries(geometryNames).map(([id,name])=>`<option value="${id}">${name}</option>`).join('')}</select></label>
  <label>Коэффициенты Фурье<select id="labRCWADevice"><option value="">CPU</option></select></label>
+ <label class="labCheck"><input id="labJones" type="checkbox"> Матрицы Джонса · обе поляризации и оптимум поглощения</label>
+ <label class="labCheck"><input id="labTwoPort" type="checkbox"> Двухпортовая матрица · Touchstone</label>
  <p class="hint">Моды и матрицы рассеяния рассчитываются на CPU. Коэффициенты материалов и проектора границ можно собрать на OpenCL FP64.</p>
  <p id="labCost" role="status"></p></section>
  <section id="labPhysical"><div class="labGrid">${field('I','Облучённость по лучу, Вт/м²',1000)}</div>
- <div id="labFloquet" hidden><label>Карта потерь<select id="labLossDevice"><option value="">CPU</option></select></label>
+ <div id="labFloquet" hidden><label class="labCheck"><input id="labSpectraOnly" type="checkbox" ${a.floquet_spectra_only===true?'checked':''}> Только спектр, без карты поля</label>
+ <label id="labLossDeviceWrap">Карта потерь<select id="labLossDevice"><option value="">CPU</option></select></label>
  <div class="labGrid">${field('yee_x','Сдвиг Йи X, доля шага',0)}${field('yee_y','Сдвиг Йи Y, доля шага',0)}${field('yee_z','Сдвиг Йи Z, доля шага',0)}</div>
- <label><input id="labYeeSmooth" type="checkbox" ${a.yee_smoothing===true?'checked':''}> Субпиксельное усреднение Meep</label>
+ <label class="labCheck"><input id="labYeeSmooth" type="checkbox" ${a.yee_smoothing===true?'checked':''}> Субпиксельное усреднение Meep</label>
+ <label>Шаг сетки Йи<select id="labYeeRefinement"><option value="1">Шаг CAD</option>
+  <option value="2">½ шага CAD</option><option value="4">¼ шага CAD</option></select></label>
+ <label>Проверить сдвиг сетки <select id="labOriginAxis"><option value="">Один прогон</option>
+  <option value="z">По Z · три прогона</option><option value="x">По X · три прогона</option><option value="y">По Y · три прогона</option></select></label>
+ <p id="labOriginHint" class="hint" role="status"></p>
  <p class="hint">Сдвиги от −0,5 до +0,5 шага меняют положение границ относительно сетки. Амплитуды приводятся к исходным плоскостям. Усреднение Meep не усредняет диссипацию материала.</p>
  <p class="hint">Поле и порядки вычисляются в Meep на CPU. Карту потерь можно отдельно рассчитывать на OpenCL FP64.</p></div>
  <div id="labHeat"><p>Стационарная теплопроводность однородной среды. Верх изолирован, снизу термостат. Сгущение тепловой сетки по габаритам выбранного объекта до поворота.</p>
@@ -31,8 +42,13 @@ export function controls(c,index,run,loadAbsorber){
  <div class="labGrid"><label>Параметр<select id="labkey">${['a','b','h','x','y','z','rz'].map((k,i)=>`<option value="${k}">${['Размер X','Размер Y','Высота','Центр X','Центр Y','Центр Z','Поворот Z'][i]}</option>`).join('')}</select></label><label>Метрика<select id="labmetric"><option>T</option><option>R</option><option>A</option></select></label>${field('target','Цель, доля',1)}${field('lo','От',o?.a/2||20)}${field('hi','До',o?.a*1.5||120)}${field('budget','Вариантов · 3–40',5)}</div></div>
  <p id="labMapHint" class="hint">Для WebGPU нужны θ = φ = 0°, λ больше обоих периодов и n² − k² ≥ 1. Карты до 120 000 ячеек. Экспортируйте их перед изменением сцены или закрытием программы.</p>
  <div class="row labFlex"><button class="primary" id="labGo">Запустить анализ</button>
- ${loadAbsorber?'<button id="labExample">Пример ИК-поглотителя…</button>':''}</div>`,675)
- if(loadAbsorber)$('Example').onclick=loadAbsorber
+ ${estimate?'<button id="labEstimate">Проверить ресурсы</button>':''}
+ ${loadAbsorber?'<button id="labExample">Пример ИК-поглотителя…</button><button id="labFilmExample">Плёнка · сверка S…</button>':''}</div>
+ <p id="labBudget" class="hint" role="status"></p>`,675)
+ if(loadAbsorber){
+  $('Example').onclick=()=>loadAbsorber(false)
+  $('FilmExample').onclick=()=>loadAbsorber(true)
+ }
  function updateCost(){
   const orders=['harmonics_x','harmonics_y'].map(k=>$(k).valueAsNumber)
   const [nx,ny]=orders.map(m=>2*m+1)
@@ -53,6 +69,33 @@ export function controls(c,index,run,loadAbsorber){
  $('Factorization').onchange=()=>$('ProjectorRow').hidden=$('Factorization').value!=='analytic'
  $('Factorization').onchange()
  $('RCWAGeometry').value=a.rcwa_geometry==='analytic'?'analytic':'voxel'
+ $('Jones').checked=a.rcwa_jones===true
+ $('TwoPort').checked=a.rcwa_two_port===true
+ $('OriginAxis').value=['x','y','z'].includes(a.yee_origin_axis)?a.yee_origin_axis:''
+ $('YeeRefinement').value=[1,2,4].includes(a.yee_refinement)?a.yee_refinement:1
+ const originFields=['x','y','z'].map(axis=>$('yee_'+axis))
+ function updateOrigin(){
+  const axis=$('OriginAxis').value
+  const refinement=+$('YeeRefinement').value
+  const points=c.axes.reduce((n,parameter)=>n*parameter.count,c.count)
+  let issue=''
+  if(axis&&Math.abs($('yee_'+axis).valueAsNumber)>.25)issue='Для проверки задайте исходный сдвиг от −0,25 до +0,25.'
+  else if(points*(axis?3:1)>128)issue='Уменьшите серию. Доступно до 128 прогонов с учётом сдвигов.'
+  const hint=axis?' · три положения границ · '+(3*points)+' прогонов':''
+  $('OriginHint').textContent=issue||('Шаг Йи '+fmt(c.dx/refinement)+' нм. Геометрия CAD сохраняется.'+hint)
+  $('OriginHint').classList.toggle('error',!!issue)
+  if($('Mode').value==='floquet')$('Go').disabled=!!issue
+ }
+ $('OriginAxis').onchange=$('YeeRefinement').onchange=updateOrigin
+ for(const field of originFields)field.oninput=updateOrigin
+ function updateSpectraOnly(){
+  const only=$('SpectraOnly').checked
+  $('LossDeviceWrap').hidden=only
+  if($('Mode').value==='floquet')$('RunHint').textContent=only?
+   'Meep рассчитывает спектр и порядки на CPU. Объёмные поля не сохраняются.':
+   'Используется заданный спектр и оси θ/φ из 3D CAD. Карта потерь сохраняется для первой пары угол–длина волны.'
+ }
+ $('SpectraOnly').onchange=updateSpectraOnly
  $('Mode').onchange=()=>{
   const m=$('Mode').value
   $('MapHint').hidden=m!=='field'
@@ -63,9 +106,11 @@ export function controls(c,index,run,loadAbsorber){
   $('Heat').hidden=!['heat','charge'].includes(m)
   $('Charge').hidden=m!=='charge'
   $('Floquet').hidden=m!=='floquet'
+  if(m==='floquet')updateOrigin()
   $('RunHint').textContent=m==='rcwa'?'Спектр и оси θ/φ берутся из 3D CAD. Гармоник (2Mₓ + 1)(2Mᵧ + 1), до 1849. Размер серии зависит от памяти и объёма вычислений.':m==='floquet'
    ?'Используется заданный спектр и оси θ/φ из 3D CAD. Карта потерь сохраняется для первой пары угол–длина волны.'
    :'Используется первая длина волны. Оси серии временно отключены.'
+  if(m==='floquet')updateSpectraOnly()
  }
  $('Mode').onchange()
  const device=$('LossDevice')
@@ -77,28 +122,68 @@ export function controls(c,index,run,loadAbsorber){
   if(a.loss_gpu!=null&&a.loss_gpu<devices.length)device.value=a.loss_gpu
   if(a.rcwa_gpu!=null&&a.rcwa_gpu<devices.length)rcwaDevice.value=a.rcwa_gpu
  }).catch(()=>{})
- $('Go').onclick=()=>{
+ function options(){
   const opt={index,kind:$('Mode').value,key:$('key').value,metric:$('metric').value,factor:+$('factor').value}
   if(opt.kind==='floquet'){
-   if(device.value!=='')opt.loss_gpu=+device.value
+   if($('SpectraOnly').checked)opt.floquet_spectra_only=true
+   else if(device.value!=='')opt.loss_gpu=+device.value
    opt.yee_smoothing=$('YeeSmooth').checked
+   if($('OriginAxis').value)opt.yee_origin_axis=$('OriginAxis').value
+   opt.yee_refinement=+$('YeeRefinement').value
   }
   if(opt.kind==='rcwa'){
    opt.rcwa_factorization=$('Factorization').value
    if(opt.rcwa_factorization==='analytic')opt.rcwa_projector_refinement=+$('ProjectorRefinement').value
    opt.rcwa_geometry=$('RCWAGeometry').value
+   opt.rcwa_jones=$('Jones').checked
+   opt.rcwa_two_port=$('TwoPort').checked
    if(rcwaDevice.value!=='')opt.rcwa_gpu=+rcwaDevice.value
   }
   for(let el of document.querySelectorAll('#dialog input[type=number]')){
    const key=el.id.slice(3)
    if(key.startsWith('yee_')&&opt.kind!=='floquet')continue
-   if(!el.value&&el.offsetWidth){toast('Заполните все поля');return}
+   if(!el.value&&el.offsetWidth)throw Error('Заполните все поля.')
    opt[key]=+el.value
   }
-  c.study35=opt;document.getElementById('dialog').close();run(opt)
+  return opt
+ }
+ $('Go').onclick=()=>{
+  try{
+   const opt=options()
+   c.study35=opt;document.getElementById('dialog').close();run(opt)
+  }catch(error){toast(error.message)}
+ }
+ if(estimate){
+  const budget=$('Budget'),button=$('Estimate')
+  let request=0
+  for(const field of budget.closest('dialog').querySelectorAll('input,select')){
+   field.addEventListener('input',clear)
+   field.addEventListener('change',clear)
+  }
+  function clear(){request++;budget.textContent='';button.disabled=false}
+  const size=bytes=>bytes>=2**30?num(bytes/2**30,2)+' ГиБ':num(bytes/2**20,1)+' МиБ'
+  button.onclick=async()=>{
+   const active=++request
+   button.disabled=true;budget.classList.remove('error');budget.textContent='Проверяю…'
+   try{
+    const r=await estimate(options())
+    if(active!==request||!button.isConnected)return
+    const shape=r.need.shape?.join(' × ')
+    budget.textContent=[shape?'Сетка '+shape:'',
+     'ОЗУ '+size(r.need.ram)+' из '+size(r.available.ram),
+     'Диск '+size(r.need.disk)+' из '+size(r.available.disk),
+     r.need.vram?'Буферы GPU '+size(r.need.vram):'',
+     ...r.errors].filter(Boolean).join(' · ')
+    budget.classList.toggle('error',!r.ok)
+   }catch(error){
+    if(active===request){budget.textContent=error.message;budget.classList.add('error')}
+   }finally{
+    if(active===request)button.disabled=false
+   }
+  }
  }
 }
-export function display(c,a,apply,comparison={}){
+export function display(c,a,apply,comparison={},onCompare,onPorts){
  if(a.history){
   dialog('Обратное проектирование · '+a.metric,`<p>Лучший вариант · ${esc(a.key)} = ${fmt(a.best)}</p>${table(['Параметр',a.metric,'Ошибка'],a.history.map(r=>r.map(fmt)))}<div class="row"><button id="labSave">CSV</button><button class="primary" id="labApply">Применить к сцене</button></div>`)
   $('Save').onclick=()=>csv('design',[a.key,a.metric,'error'],a.history)
@@ -110,25 +195,29 @@ export function display(c,a,apply,comparison={}){
  for(const m of a.materials||[])labels['Q:'+m.id]='Потери · '+m.label+', Вт/м³'
  const modes=[...Object.keys(a.maps||{}),...(a.materials||[]).map(m=>'Q:'+m.id)]
  const spectra=a.spectra||[]
- dialog(a.maps?'Карты поля · '+(a.wavelength??c.lo)+' нм':'Спектр RCWA',`${a.maps?`<div class="row labFlex"><select id="labMap">${modes.map(k=>`<option value="${k}">${esc(labels[k])}</option>`).join('')}</select><select id="labPlane"><option>XY</option><option>XZ</option><option>YZ</option></select><input id="labSlice" type="range" min="0"><b id="labCoord"></b><button id="labSave">CSV среза</button><button id="labPNG">PNG</button><button id="labVTK">VTK · объём</button></div>
+ dialog(a.maps?'Карты поля · '+(a.wavelength??c.lo)+' нм':a.spectra_only?'Порядки Флоке · Meep':'Спектр RCWA',`${a.maps?`<div class="row labFlex"><select id="labMap">${modes.map(k=>`<option value="${k}">${esc(labels[k])}</option>`).join('')}</select><select id="labPlane"><option>XY</option><option>XZ</option><option>YZ</option></select><input id="labSlice" type="range" min="0"><b id="labCoord"></b><button id="labSave">CSV среза</button><button id="labPNG">PNG</button><button id="labVTK">VTK · объём</button></div>
  <canvas id="labCanvas" width="1000" height="460"></canvas><div id="labRead">Наведите курсор на карту для измерения</div>
  <p>Поглощение по объёму · ${fmt(a.volumeA)}${a.mean!=null?'　Средняя T · '+fmt(a.mean)+' К　Теплоотвод · '+fmt(a.sink)+' Вт':''}</p>`:
+ a.spectra_only?`<p>Meep · CPU · портовые поля</p>`:
  `<p>Гармоник ${a.harmonics} · ${factorizationNames[a.factorization]??factorizationNames.direct} · ${geometryNames[a.geometry]??geometryNames.voxel} · ${esc(a.coefficient_device)}${a.projector_refinement?' · Проектор ×'+fmt(a.projector_refinement):''}</p>`}
  ${a.balance?`<p class="hint">Поглощение по потокам ${fmt(a.balance.flux_a)} · невязка поток − объём ${fmt(a.balance.residual)} · карта ${esc(a.loss_device)}</p>`:''}
- ${a.yee?`<p class="hint">Сдвиг Йи X ${fmt(a.yee.x)}, Y ${fmt(a.yee.y??0)}, Z ${fmt(a.yee.z)} шага · субпиксельное усреднение ${a.yee.smoothing?'включено':'выключено'}</p>`:''}
+ ${a.yee?`<p class="hint">Шаг Йи ${fmt(a.yee.step_nm??c.dx)} нм · шаг CAD ${fmt(c.dx)} нм · сдвиг X ${fmt(a.yee.x)}, Y ${fmt(a.yee.y??0)}, Z ${fmt(a.yee.z)} ячейки · субпиксельное усреднение ${a.yee.smoothing?'включено':'выключено'}</p>`:''}
  ${a.materials?.length?`<details><summary>Потери по материалам</summary>${table(['ID','Материал','Объекты','Вт','Доля падающей мощности'],a.materials.map(m=>[m.id,m.label,m.objects.join(', '),fmt(m.watts),fmt(m.A)]))}</details>`:''}
  ${a.iv?`<details open><summary>Перенос заряда · Jsc = ${fmt(a.jsc)} А/см² · Jген = ${fmt(a.jgen)} А/см²</summary>${table(['U, В','J, А/см²'],a.iv.map(r=>[fmt(r.V),fmt(r.J)]))}<button id="labGen">G(z) · CSV</button></details>`:''}
  <details open><summary>Распространяющиеся порядки в воздухе</summary>
  ${spectra.length?spectrumPanel(spectra):''}
+ ${a.jones_columns?jonesPanel():''}
+ ${a.two_port?rcwaPortsPanel():''}
+ ${a.yee_origins?originPanel():''}
  <div class="fl-orders"><canvas width="270" height="240" id="labFar" aria-label="Угловая диаграмма отражения и пропускания"></canvas><div id="labOrderTable"></div></div><button id="labOrders">CSV порядков</button></details>`,spectra.length?1020:850)
  if(a.G)$('Gen').onclick=()=>csv('G',['z_nm','G_cm-3_s-1'],a.G.map((v,i)=>[(i+.5)*c.dx,v]))
  const far=$('Far').getContext('2d')
  function drawOrders(){
  const selected=spectra.length?spectra[+$('Spectrum').value]:a
  const orders=selected.complex_orders||selected.orders,columns=a.order_columns||headers
- const analysisColumns=a.yee?['yee_x_cells','yee_z_cells','yee_subpixel','yee_y_cells']:
+ const analysisColumns=a.yee?['yee_x_cells','yee_z_cells','yee_subpixel','yee_y_cells','yee_step_nm','cad_step_nm']:
   a.factorization?['rcwa_factorization','rcwa_harmonics','rcwa_material_geometry','rcwa_projector_refinement']:[]
- const analysisValues=a.yee?[a.yee.x,a.yee.z,+a.yee.smoothing,a.yee.y??0]:
+ const analysisValues=a.yee?[a.yee.x,a.yee.z,+a.yee.smoothing,a.yee.y??0,a.yee.step_nm??c.dx,c.dx]:
   a.factorization?[a.factorization,a.harmonics,a.geometry??'voxel',a.projector_refinement??'']:[]
  const active=spectra.length&&!$('Order').disabled?$('Order').value:null
  const visible=orders.slice(0,120)
@@ -178,9 +267,13 @@ export function display(c,a,apply,comparison={}){
   far.fillStyle='#153951';far.fillText(m+','+n,x+6,y-9)
  }
  far.fillText('sin θ · сверху R, снизу T · площадь ∝ мощности',14,230)
+ if(a.jones_columns)updateJones()
+ if(a.two_port)updateRcwaPorts(a,selected,onPorts)
+ if(a.yee_origins)updateOrigins(a,selected,active)
  }
- if(spectra.length)mountSpectrum(c,a,comparison,drawOrders)
+ if(spectra.length)mountSpectrum(c,a,comparison,drawOrders,onCompare)
  else drawOrders()
+ if(a.jones_columns)mountJones(a,c.fixed)
  if(!a.maps)return
  const canvas=$('Canvas'),g=canvas.getContext('2d'),sl=$('Slice')
  const pos=[c.px,c.py,c.depth].map((s,i)=>Array.from({length:Math.round(s/c.dx)},(_,j)=>(j+.5)*c.dx-(i<2?s/2:0)))

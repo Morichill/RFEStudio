@@ -65,7 +65,18 @@ function installDevice(){
  replace({...demo,lo:532,hi:1064,count:1,mode:'tmm',dx:5,name:'Кремний · лазер 532 нм',layers:[si]})
  show('laser')
 }
+let projectSerial=0,rfSource=null
 function context(k){return {
+ getSessionId:()=>projectSerial,
+ openRfFile:data=>{rfSource=data;show('rf')},
+ takeRfFile:()=>{const data=rfSource;rfSource=null;return data},
+ getSpecular:()=>settings.rf?.specular,
+ setSpecular:ref=>{
+  settings.rf={...settings.rf}
+  if(ref)settings.rf.specular=ref
+  else delete settings.rf.specular
+  save()
+ },
  importModel:data=>{
   if(busy)throw Error('Сначала завершите текущий расчёт.')
   validate(data.project)
@@ -559,6 +570,8 @@ function load(data){
  const imported=data.ownPhysics||[],collections=data.groups||[]
  if(!Array.isArray(imported)||!Array.isArray(collections)||!collections.every(a=>typeof a==='string')||imported.some(d=>typeof d?.name!=='string'||!/^phys:[a-z0-9-]+$/i.test(d.id)||!Array.isArray(d.sources||[])))throw Error('Повреждена библиотека')
  const merged=[...ownPhysics.filter(d=>!imported.some(a=>a.id===d.id)),...imported]
+ projectSerial++
+ rfSource=null
  ownPhysics=merged;groups=[...new Set([...groups,...collections])];settings=data.settings&&typeof data.settings==='object'?data.settings:{}
  clearLaser();p=data.project;custom={...custom,...data.materials};result=data.result
  if(result&&!result.done)result={...result,done:true,error:'Неполный расчёт из файла'}

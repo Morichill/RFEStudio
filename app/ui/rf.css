@@ -1,3 +1,5 @@
+@import './portCalibration.css';
+@import './measurementPanel.css';
 .rf-work{display:grid;grid-template-columns:minmax(235px,290px) minmax(0,1fr);gap:16px;padding:16px}
 .rf-controls,.rf-results{min-width:0;background:#fff;border:1px solid #dce5ef;border-radius:8px;padding:16px}
 .rf-controls h2,.rf-results h2{margin:0 0 12px}
@@ -17,5 +19,11 @@
 #rf-drive[hidden]{display:none}
 #rf-drive{margin-top:8px;gap:8px 14px}
 #rf-drive input{width:95px}
+.rf-time{margin:10px 0}
+.rf-time summary{cursor:pointer;font-weight:600}
+#rt-result,#rg-result{background:#f8fbff;border:1px solid #cbdced;border-radius:7px;padding:12px}
+#rt-speed{width:70px}
+#rt-chart,#rg-chart{height:clamp(210px,32vh,390px);background:#fff;margin:9px 0}
+#rt-error,#rg-error{color:#8e4613}
 #rf-trace-wrap[hidden]{display:none}
 @media(max-width:730px){.rf-work{grid-template-columns:1fr;padding:9px}.rf-chart{height:290px}}

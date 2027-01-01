@@ -1,4 +1,6 @@
 import {chart, csv, esc, legend} from './common.js'
+import {fromWavelength,spectralOptions,units} from './spectralUnits.js'
+import {makeReference} from './measurement.js'
 import {axes, channels, compare, comparisonRows, orderKey, section, snapshot, trace} from './floquetSpectrum.js'
 
 const $=name=>document.getElementById('lab'+name)
@@ -15,6 +17,7 @@ export function spectrumPanel(spectra){
  <div class="fl-tools">
   <label>Точка спектра<select id="labSpectrum">${spectra.map((s,i)=>`<option value="${i}">${label(s)}</option>`).join('')}</select></label>
   <label>Ось X<select id="labAxis">${options(axes)}</select></label>
+  <label id="labUnitWrap">Единицы<select id="labUnit">${spectralOptions('nm')}</select></label>
   <label>Величина<select id="labTrace">${options(modes)}</select></label>
   <label>Порядок<select id="labOrder"></select></label>
   <label>Канал<select id="labChannel">${Object.keys(channels).map(name=>`<option>${name}</option>`).join('')}</select></label>
@@ -24,14 +27,16 @@ export function spectrumPanel(spectra){
  <div id="labFlow"></div>
  <div class="fl-tools fl-actions">
   <button id="labPin">Закрепить спектр</button><button id="labUnpin">Убрать опору</button>
+  <button id="labToRF" title="Сохранить в проекте порядок (0,0) для выбранных углов и исходной поляризации">Сравнить с Touchstone</button>
   <span class="push"></span><button id="labSpectrumCSV">CSV спектра</button>
   <button id="labCompareCSV">CSV разностей</button>
  </div>
+ <label id="labAlignLabel" class="fl-align" hidden><input type="checkbox" id="labAlign"> Совместить плоскости R и T для сравнения фаз</label>
  <div id="labComparison" role="status"></div>
  </section>`
 }
 
-export function mountSpectrum(c,a,state,drawOrders){
+export function mountSpectrum(c,a,state,drawOrders,onCompare){
  const current=snapshot(c,a),{spectra}=current
  const axis=$('Axis'),point=$('Spectrum'),view=$('Trace'),order=$('Order'),channel=$('Channel')
  const plot=$('AngularPlot'),info=$('Comparison')
@@ -41,6 +46,7 @@ export function mountSpectrum(c,a,state,drawOrders){
  channel.value='T'+c.pol
  const restore=state.controls
  if(restore){
+  if(Object.hasOwn(units,restore.unit))$('Unit').value=restore.unit
   if(orderNames.has(restore.key))order.value=restore.key
   channel.value=restore.channel
   view.value=restore.view
@@ -64,11 +70,18 @@ export function mountSpectrum(c,a,state,drawOrders){
   axis.value=available.find(o=>o.value===state.controls?.axis)?.value||available[0]?.value||'wavelength'
   order.disabled=['total','balance'].includes(view.value)
   channel.disabled=order.disabled||view.value==='order'
-  state.controls={axis:axis.value,view:view.value,channel:channel.value,key:order.value,
+  const u=$('Unit').value
+  $('UnitWrap').hidden=axis.value!=='wavelength'
+  state.controls={axis:axis.value,unit:u,view:view.value,channel:channel.value,key:order.value,
    w:row.wavelength,theta:row.theta,phi:row.phi}
   const slice=section(spectra,s,axis.value,c.fixed)
   const {rows,names,percent}=trace(slice,axis.value,view.value,order.value,channel.value,result.matches)
-  const unit=axes[axis.value]
+  let unit=axes[axis.value]
+  if(axis.value==='wavelength'){
+   unit=(u==='nm'||u==='um'?'λ':u==='cm'?'1/λ':'f')+', '+units[u]
+   for(const r of rows)r[0]=fromWavelength(r[0],u)
+   if(rows[0][0]>rows.at(-1)[0]){rows.reverse();slice.reverse()}
+  }
   const read=r=>{
    const values=r.slice(1).map(v=>percent&&v!=null?fmt(100*v)+'%':fmt(v))
    $('Legend').innerHTML='<b>'+esc(fmt(r[0])+' '+unit.split(', ')[1])+'</b>'+legend(names,values)
@@ -89,8 +102,10 @@ export function mountSpectrum(c,a,state,drawOrders){
  }
  function refresh(){
   const ref=state.reference,pinned=ref?.spectra===spectra
-  result=compare(current,pinned?null:ref)
-  const {matches,maxA,maxS,incomplete}=result
+  $('Align').checked=!!state.align
+  $('AlignLabel').hidden=!ref||pinned
+  result=compare(current,pinned?null:ref,state.align)
+  const {matches,maxA,maxS,incomplete,shifted,failed}=result
   $('Pin').textContent=pinned?'Спектр закреплён':ref?'Заменить опору':'Закрепить спектр'
   $('Pin').disabled=pinned
   $('Unpin').hidden=!ref
@@ -104,7 +119,9 @@ export function mountSpectrum(c,a,state,drawOrders){
   else if(pinned)info.textContent='Опора в памяти вкладки · '+ref.label+'. Измените настройки и запустите анализ ещё раз.'
   else {
    info.textContent='Текущий расчёт − опора ('+ref.label+') · '+(result.reason||
-    'Совпало '+matches.size+' из '+spectra.length+' точек.'+(incomplete?' Различаются наборы порядков в '+incomplete+' точках. Сравнены общие каналы.':''))
+    'Совпало '+matches.size+' из '+spectra.length+' точек.'+(incomplete?' Различаются наборы порядков в '+incomplete+' точках. Сравнены общие каналы.':''))+
+    (shifted?' Фазы опоры приведены к плоскостям расчёта в '+shifted+' точках.':'')+
+    (failed?' Перенос пропущен в '+failed+' точках.':'')
    function jump(text,target,mode){
     const b=document.createElement('button')
     b.textContent=text
@@ -123,11 +140,17 @@ export function mountSpectrum(c,a,state,drawOrders){
  }
  $('Pin').onclick=()=>{state.reference=current;refresh()}
  $('Unpin').onclick=()=>{state.reference=null;refresh()}
+ $('Align').onchange=()=>{state.align=$('Align').checked;refresh()}
+ $('ToRF').hidden=!onCompare
+ $('ToRF').onclick=()=>{
+  try{onCompare(makeReference(c,a,selected()))}
+  catch(error){info.textContent=error.message}
+ }
  $('CompareCSV').onclick=()=>{
   const {header,rows}=comparisonRows(current,state.reference,result.matches)
   csv('floquet-comparison',header,rows)
  }
- for(const el of [point,view,order,channel])el.onchange=update
+ for(const el of [point,view,order,channel,$('Unit')])el.onchange=update
  axis.onchange=()=>{state.controls.axis=axis.value;update()}
  refresh()
 }

@@ -200,7 +200,18 @@ export function mount(root,ctx){
   return {project:p,cad,materials:{}}
  }
  function hardware(){try{configure(task(),'volume',busy,buttons)}catch(e){toast(e.message)}}
- function maps(){if(studyData)display(c,studyData,a=>{remember();c.objects[a.index][a.key]=a.best;index=a.index;redraw()},comparison)}
+ function maps(){
+  if(studyData)display(c,studyData,a=>{
+   remember();c.objects[a.index][a.key]=a.best;index=a.index;redraw()
+  },comparison,ref=>{
+   ctx.setSpecular(ref)
+   document.getElementById('dialog').close()
+   ctx.showPage('rf')
+  },file=>{
+   document.getElementById('dialog').close()
+   ctx.openRfFile(file)
+  })
+ }
  async function run(opt){
   if(busy){if(controller)controller.abort();else await ctx.stopStudy();return}
   try{
@@ -263,7 +274,7 @@ export function mount(root,ctx){
   if(k==='csv')return csv('RFE-series',headers(),dataRows())
   if(k==='array')return array()
   if(k==='check')return hardware()
-  if(k==='analysis')return controls(c,index,run,loadAbsorber)
+  if(k==='analysis')return analysisControls()
   if(k==='maps')return maps()
   if(k==='import')return importCAD(c,t=>{remember();index=c.objects.length;c.objects.push(obj(index,t));panel='object';redraw()})
   if(k==='undo'||k==='redo'){
@@ -303,22 +314,31 @@ export function mount(root,ctx){
   }
   redraw();root.querySelector('.vitem.picked')?.scrollIntoView({block:'nearest'})
  }
- function loadAbsorber(){
+ function analysisControls(){
+  return controls(c,index,run,loadAbsorber,opt=>{
+   const {project,cad}=task(opt)
+   return ctx.studyCheck('volume',project,cad)
+  })
+ }
+ function loadAbsorber(film=false){
   const modal=document.getElementById('dialog')
-  dialog('ИК-поглотитель · пример RCWA',`<p>Два островка на подложке, поляризация p, диапазон 68–76 мкм. Расчёт охватывает три угла падения и девять длин волн.</p>
+  const title=film?'Плёнка · сверка S':'ИК-поглотитель · пример RCWA'
+  const about=film?'Плёнка толщиной 48 мкм в воздухе, поляризация s, нормальное падение. После расчёта выберите «Сравнить с Touchstone» и откройте пример «Плёнка · сверка S» в радиофизике.':
+   'Два островка на подложке, поляризация p, диапазон 68–76 мкм. Расчёт охватывает три угла падения и девять длин волн.'
+  dialog(title,`<p>${about}</p>
    <p>Пример заменит текущую сцену 3D и очистит результаты. Геометрию можно вернуть кнопкой «Отменить».</p>
    <div class="row"><button id="vLoadAbsorber" class="primary">Открыть пример</button><button id="vBackToAnalysis">Назад</button></div>`,480)
-  document.getElementById('vBackToAnalysis').onclick=()=>controls(c,index,run,loadAbsorber)
+  document.getElementById('vBackToAnalysis').onclick=analysisControls
   const button=document.getElementById('vLoadAbsorber')
   button.onclick=async()=>{
    button.disabled=true
    try{
-    const config=await api('rcwa-example')
+    const config=await api('rcwa-example',{name:film?'film':'absorber'})
     if(!modal.open||!button.isConnected||busy)return
     remember()
     c=config;index=0;panel='source';comparison={}
     $('Search').value='';view.orient('iso');redraw()
-    controls(c,index,run,loadAbsorber)
+    analysisControls()
    }catch(error){button.disabled=false;toast(error.message)}
   }
  }

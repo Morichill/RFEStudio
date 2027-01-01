@@ -90,7 +90,15 @@ export function createLibrary(root,ctx){
    <p>В разделе «Радиофизика» откройте «Проверка матрицы S». При единичной суммарной мощности когерентной подачи на оба порта остаток 1 − ‖Sa‖² лежит между 1 − σ²ₘₐₓ и 1 − σ²ₘᵢₙ. Здесь σ — сингулярные числа матрицы S. Для взаимного образца S₁₂ = S₂₁ при согласованной нормировке волн.</p>
    <p>Учитываются только частоты файла и положительные действительные опорные сопротивления. Остаток включает мощность во всех неучтённых каналах. Порог 10⁻⁹ служит для численного контроля. Неопределённость прибора оценивайте отдельно.</p>
    <p><a href="https://doi.org/10.1103/PhysRevB.108.155418" target="_blank" rel="noopener noreferrer">Guo и др. · сингулярные числа и когерентное поглощение</a> ·
-   <a href="https://ibis.org/touchstone_ver2.0/" target="_blank" rel="noopener noreferrer">Спецификация Touchstone</a></p>`,720)
+   <a href="https://ibis.org/touchstone_ver2.0/" target="_blank" rel="noopener noreferrer">Спецификация Touchstone</a></p>
+   <h3>Поляризация и сверка с прибором</h3>
+   <p>Матрицы Джонса показывают выход в s и p для каждого порядка. Диапазон поглощения задают собственные значения I − Σ(Jᵣ†Jᵣ + Jₜ†Jₜ). Для сверки с прибором передайте нулевой порядок исходной поляризации и укажите соглашение о фазе и плоскости отсчёта.</p>
+   <p><a href="https://doi.org/10.1364/JOSAA.24.002880" target="_blank" rel="noopener noreferrer">Schuster и др. · векторный расчёт решёток</a> ·
+   <a href="https://eprints.whiterose.ac.uk/id/eprint/113948/" target="_blank" rel="noopener noreferrer">Naftaly и др. · метрология фазы в ТГц</a></p>
+   <h3>Плоскости портов и отражения во времени</h3>
+   <p>Перенос плоскости исключает задержку согласованного участка без потерь. При равном шаге Δf полосное преобразование показывает задержки в пределах периода 1/Δf. Окно Ханна подавляет боковые лепестки и расширяет основной.</p>
+   <p><a href="https://doi.org/10.1109/TMTT.1965.1125964" target="_blank" rel="noopener noreferrer">Kurokawa · волны мощности</a> ·
+   <a href="https://doi.org/10.1109/PROC.1978.10837" target="_blank" rel="noopener noreferrer">Harris · окна ДПФ</a></p>`,720)
   $('libBack').onclick=ctx.returnToProject
   $('libGroup').onchange=e=>{group=e.target.value;q='';filter='';id='';render()}
   $('libAfter').onclick=()=>afterLaser()

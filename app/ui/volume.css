@@ -1,3 +1,4 @@
+@import './jones.css';
 #volume:not([hidden]){display:flex;flex-direction:column;min-height:0;flex:1;background:#eef3f8;color:#21374e;font-size:13px}
 #volume button{font-size:12px;padding:0 10px;height:31px;white-space:nowrap;gap:4px}
 #volume input,#volume select,.vfields input{width:100%;min-width:0;height:31px;font-size:13px;padding:0 7px;border-radius:5px}
@@ -59,7 +60,16 @@
 .fl-tools,.fl-values,#labComparison{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .fl-tools label{display:grid;gap:4px;min-width:0;color:#435b74;font-size:12px;flex:1 1 92px}
 .fl-tools label:first-child{flex:2 1 250px}
-.fl-tools label:nth-child(3){flex:1 1 174px}
+.fl-tools label:nth-child(4){flex:1 1 174px}
+.fl-tools [hidden]{display:none}
+.fl-align{margin:8px 0;display:flex;align-items:center;gap:6px;color:#294c6b}
+.fl-align[hidden]{display:none}
+#dialog .labCheck{display:flex;align-items:center;gap:7px;min-height:25px}
+#dialog .labCheck input{width:auto;margin:0}
+.fl-origin{margin:12px 0;padding:10px 12px;border:1px solid #dce5ef;border-radius:6px;background:#f8fbff}
+.fl-origin summary{font-weight:600;cursor:pointer}
+.fl-origin .row{margin-top:8px;gap:8px 12px;flex-wrap:wrap}
+.fl-origin th,.fl-origin td{white-space:nowrap}
 .fl-tools select{width:100%;min-width:0;font-size:13px}
 #labAngularPlot{height:clamp(160px,24vh,250px);margin:10px 0}
 .fl-values{gap:6px 22px;font-size:13px}
