@@ -32,10 +32,10 @@ def fetch(url, digest, offline):
     return path
 
 
-def build(arch, packages, offline):
+def build(arch, packages, offline, out):
     CACHE.mkdir(parents=True, exist_ok=True)
     python, *wheels = [fetch(url, digest, offline) for url, digest in packages]
-    target = ROOT/"out"/f"RFEStudio_0.1_Linux_{arch}.tar.gz"
+    target = out/f"RFEStudio_0.1_Linux_{arch}.tar.gz"
     tmp = target.with_suffix(".part")
     prefix = "RFEStudio/"
     seen = set()
@@ -107,7 +107,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("arch", choices=["all","x86_64","aarch64"])
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--out", type=Path, default=ROOT/"out")
     args = parser.parse_args()
+    args.out.mkdir(exist_ok=True, parents=True)
     for arch, packages in json.loads(LOCK.read_text()).items():
         if args.arch in ("all", arch):
-            build(arch, packages, args.offline)
+            build(arch, packages, args.offline, args.out)

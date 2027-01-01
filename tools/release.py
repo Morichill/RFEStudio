@@ -1,6 +1,6 @@
 """Stage the installed layout for RFE Studio 0.1. Python >= 3.11."""
 from pathlib import Path
-import argparse, hashlib, os, shutil, struct, subprocess, sys, tempfile, zipfile
+import argparse, hashlib, mmap, os, shutil, subprocess, sys, tempfile, zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True
@@ -58,22 +58,52 @@ def stage(base, arch, rebuild):
 
 def check(exe, base, work, arch):
     pe(exe,arch)
-    raw=exe.read_bytes()
-    end=raw.rfind(b"PK\x05\x06")
-    size,at,comment=struct.unpack_from("<IIH",raw,end+12)
-    start=end-size-at
     payload=work/"payload.zip"
-    if sha(payload).encode() not in raw or sha(payload)!=hashlib.sha256(memoryview(raw)[start:end+22+comment]).hexdigest():
+    digest=sha(payload)
+    if not matches_embedded_payload(exe,payload,digest):
         raise ValueError("Embedded payload hash mismatch")
     with zipfile.ZipFile(payload) as z:
-        if z.testzip():raise ValueError("ZIP CRC mismatch")
         expected={p.relative_to(base).as_posix() for p in base.rglob("*") if p.is_file() and not any(v.startswith(".") for v in p.relative_to(base).parts)}
-        if set(z.namelist())!=expected:raise ValueError(expected.symmetric_difference(z.namelist()))
-        for name in z.namelist():
+        names=z.namelist()
+        if len(set(names))!=len(names) or set(names)!=expected:
+            raise ValueError("Unexpected or duplicate entry in the installer ZIP")
+        for item in z.infolist():
+            name=item.filename
             origin=(work if name=="Uninstall.exe" else base)/name
-            with z.open(name) as f:
+            # Reading to EOF checks the ZIP CRC while hashing the contents.
+            with z.open(item) as f:
                 if hashlib.file_digest(f,"sha256").hexdigest()!=sha(origin):raise ValueError(name)
         print("Verified",arch,len(expected),"files",sha(exe),flush=True)
+
+
+def matches_embedded_payload(exe,payload,digest):
+    size=payload.stat().st_size
+    if size<22 or exe.stat().st_size<size:
+        return False
+    with payload.open("rb") as source:
+        source.seek(-min(64,size),os.SEEK_END)
+        marker=source.read()
+    # Go embeds the ZIP in the executable's data section. It may add bytes
+    # after the ZIP. Locate the archive by its suffix then verify its exact size.
+    with exe.open("rb") as stream, mmap.mmap(stream.fileno(),0,access=mmap.ACCESS_READ) as data:
+        if data.find(digest.encode("ascii"))<0:
+            return False
+        end=len(data)
+        while (position:=data.rfind(marker,0,end))>=size-len(marker):
+            start=position+len(marker)-size
+            stream.seek(start)
+            remaining=size
+            embedded=hashlib.sha256()
+            while remaining:
+                block=stream.read(min(2**20,remaining))
+                if not block:
+                    return False
+                embedded.update(block)
+                remaining-=len(block)
+            if embedded.hexdigest()==digest:
+                return True
+            end=position+len(marker)-1
+        return False
 
 
 def main():
