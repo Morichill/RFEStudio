@@ -1,5 +1,6 @@
 import {chart,csv,legend} from './common.js'
 import {c0} from './spectralUnits.js'
+import {gateControls} from './rfGate.js'
 
 const fmt=x=>Number(x.toPrecision(7)).toString().replace('.',',')
 const ns=x=>fmt(x*1e9)+' нс'
@@ -13,6 +14,7 @@ export function timeControls(){
    <label>Окно<select id="rt-window"><option value="hann">Ханна</option><option value="rect">Прямоугольное</option></select></label>
    <label>Дополнение нулями<select id="rt-padding"><option value="1">Без дополнения</option><option value="2">×2</option><option value="4">×4</option></select></label>
    <p class="hint">Нужен постоянный шаг частоты. Дополнение нулями уменьшает шаг отсчётов по времени. Разрешение задают полоса и окно.</p>
+   ${gateControls()}
   </div>
  </details>`
 }

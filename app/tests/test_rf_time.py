@@ -5,7 +5,7 @@ import unittest
 import numpy as np
 
 from rf_network import solve
-from rf_time import bandpass_response
+from rf_time import bandpass_response, gated_response
 from tests.test_rf_network import example
 
 
@@ -14,6 +14,42 @@ def band(f,s,window='rect',padding=1):
 
 
 class RFTimeTests(unittest.TestCase):
+    def test_gate_isolates_first_echo_and_preserves_input_matrix(self):
+        opts = example('rf-echo.s1p',time_domain=dict(channel='S11',window='hann',padding=1),
+                       time_gate=dict(start_ns=4,stop_ns=12,taper_ns=1))
+        solved = solve({},opts,lambda *_:None)
+        raw = solve({},example('rf-echo.s1p'),lambda *_:None)
+        self.assertIsNone(solved['gate_error'])
+        self.assertEqual(raw['rows'],solved['rows'])
+        self.assertEqual(solved['time_domain']['window'],'hann')
+        gate = np.asarray(solved['time_gate']['rows'])
+        expect = .4*np.exp(-2j*np.pi*gate[:,0]*7.8125e-9)
+        before = gate[:,1]+1j*gate[:,2]
+        after = gate[:,3]+1j*gate[:,4]
+        np.testing.assert_allclose(abs(before-expect),.15,atol=5.e-14,rtol=0.)
+        np.testing.assert_allclose(after,expect,atol=5.e-14,rtol=0.)
+
+    def test_gate_full_period_is_identity_at_all_padding_factors(self):
+        freq=1.e9+10.e6*np.arange(32)
+        trace=.17*np.exp(-2j*np.pi*freq*7.7e-9)+.9j*np.exp(-2j*np.pi*freq*12.01e-9)
+        for pad in (1,2,4):
+            envelope=band(freq,trace,'hann',pad)
+            gate=gated_response(freq,trace[:,None,None],envelope,dict(start_ns=0,stop_ns=100,taper_ns=0))
+            samples=np.asarray(gate['rows'])
+            self.assertEqual(gate['samples'],len(freq)*pad)
+            np.testing.assert_allclose(samples[:,3]+1j*samples[:,4],trace,atol=5.e-15,rtol=0.)
+
+    def test_invalid_gate_preserves_time_domain_and_spectrum(self):
+        options = example('rf-echo.s1p',time_domain=dict(channel='S11'))
+        for start,stop,taper in ((-1,12,0),(90,110,0),(5,5,0),(4,12,5),(100,101,0),
+                                  (4,4.01,0),(4,12,float('nan'))):
+            with self.subTest(start=start,stop=stop,taper=taper):
+                result=solve({},dict(options,time_gate=dict(start_ns=start,stop_ns=stop,taper_ns=taper)),
+                             lambda *_:None)
+                self.assertIsNotNone(result['time_domain'])
+                self.assertIsNone(result['time_gate'])
+                self.assertTrue(result['gate_error'])
+
     def test_builtin_echoes_after_reference_plane_removal(self):
         opts = example('rf-echo.s1p',time_domain=dict(channel='S11',window='rect',padding=4))
         for tau,shift in ((0.,0),(.9765625,20)):

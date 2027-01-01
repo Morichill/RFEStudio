@@ -1,3 +1,4 @@
+import {nearestPoint,envelopeRows} from './chartData.js'
 export const $=id=>document.getElementById(id)
 export const esc=s=>String(s??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]))
 export const num=(x,d=3)=>Number.isFinite(x)?(Number(x.toFixed(d))||0).toLocaleString('ru-RU',{maximumFractionDigits:d}):'—'
@@ -29,7 +30,11 @@ export async function api(k,data={}){
 let timer
 export function toast(s){$('toast').hidden=false;$('toast').textContent=s;clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,5000)}
 export function dialog(title,html,width=530){
- let d=$('dialog');d.innerHTML=`<div class="row"><h2>${esc(title)}</h2><div class="push"></div><button id="close" class="icon" title="Закрыть">${icon('close')}</button></div>`+html
+ const d=$('dialog')
+ const releaseCharts=()=>d.querySelectorAll('[data-spectrum-chart]').forEach(node=>node._observer?.disconnect())
+ releaseCharts()
+ d.innerHTML=`<div class="row"><h2>${esc(title)}</h2><div class="push"></div><button id="close" class="icon" title="Закрыть">${icon('close')}</button></div>`+html
+ d.onclose=()=>{if(!d.open)releaseCharts()}
  d.style.width=width+'px';if(!d.open)d.showModal();$('close').onclick=()=>d.close()
 }
 export function download(name,content,type='application/json'){
@@ -37,12 +42,24 @@ export function download(name,content,type='application/json'){
 }
 export function csv(name,header,rows){download(name+'.csv','\uFEFF'+[header,...rows].map(r=>r.join(';')).join('\r\n'),'text/csv')}
 export function table(head,rows){return `<div class="scroll"><table><thead><tr>${head.map(x=>'<th>'+esc(x)+'</th>').join('')}</tr></thead><tbody>${rows.map(r=>'<tr>'+r.map(x=>'<td>'+esc(x)+'</td>').join('')+'</tr>').join('')}</tbody></table></div>`}
-export const colors=['#1462dc','#ba6602','#009485']
-export function legend(names,vals=[]){return names.map((x,j)=>`<span class="series"><i style="background:${colors[j]}"></i>${esc(x)} <b>${esc(vals[j]||'')}</b></span>`).join('')}
+export const colors=['#1462dc','#ba6602','#008477','#8543a4']
+export function legend(names,vals=[]){return names.map((x,j)=>`<span class="series"><i style="background:${colors[j%colors.length]}"></i>${esc(x)} <b>${esc(vals[j]||'')}</b></span>`).join('')}
 export function chart(box,rows,names,isPct=true,hover=null,xUnit='нм',cursor=null){
  box._observer?.disconnect()
+ box.dataset.spectrumChart=''
  if(!rows.length){box.innerHTML='<div class="empty">Нет точек для отображения</div>';return}
- let can=document.createElement('canvas');box.replaceChildren(can)
+ const surface=document.createElement('div')
+ const plot=document.createElement('canvas'),can=document.createElement('canvas')
+ surface.style.position='relative'
+ plot.style.display='block'
+ plot.setAttribute('aria-hidden','true')
+ can.style.cssText='position:absolute;inset:0;cursor:crosshair'
+ can.tabIndex=0
+ can.setAttribute('role','slider')
+ can.setAttribute('aria-label','Отсчёт графика, '+xUnit)
+ can.setAttribute('aria-valuemin','1')
+ can.setAttribute('aria-valuemax',String(rows.length))
+ surface.append(plot,can);box.replaceChildren(surface)
  let a=rows[0][0],b=rows.at(-1)[0],idx=cursor?.index??Math.floor(rows.length/2)
  if(a===b){const pad=.05*(Math.abs(a)||1);a-=pad;b+=pad}
  let low=0,high=isPct?1:0
@@ -51,11 +68,23 @@ export function chart(box,rows,names,isPct=true,hover=null,xUnit='нм',cursor=n
  if(!isPct)high*=1.04
  const tickValue=(v,d=4)=>Math.abs(v)>=1e5||v!==0&&Math.abs(v)<.001?v.toExponential(2).replace('.',','):num(+v.toPrecision(d),6)
  const left=isPct?51:65,right=26,top=11,bot=27
+ const findNearest=nearestPoint(rows)
+ let plotRows=rows,columns=0,painted=[]
  function draw(){
   let w=box.clientWidth,h=box.clientHeight;if(!w||!h)return
-  let d=window.devicePixelRatio||1;can.width=w*d;can.height=h*d;can.style.cssText=`width:${w}px;height:${h}px;cursor:crosshair`
-  let c=can.getContext('2d');c.scale(d,d)
+  if(columns!==w){
+   columns=w
+   if(!Number.isFinite(cursor?.maxJump))plotRows=envelopeRows(rows,Math.max(1,w-left-right))
+  }
+  const d=window.devicePixelRatio||1
   const X=x=>left+(x-a)/(b-a)*(w-left-right),Y=y=>top+(high-y)/(high-low)*(h-top-bot)
+  if(painted[0]!==w||painted[1]!==h||painted[2]!==d){
+   painted=[w,h,d]
+   for(const canvas of [plot,can]){
+    canvas.width=w*d;canvas.height=h*d
+    canvas.style.width=w+'px';canvas.style.height=h+'px'
+   }
+  const c=plot.getContext('2d');c.setTransform(d,0,0,d,0,0)
   function line(x,y,x1,y1,color='#e0e7f0'){c.strokeStyle=color;c.beginPath();c.moveTo(x,y);c.lineTo(x1,y1);c.stroke()}
   c.fillStyle='#62738a';c.font='11px Segoe UI,Arial';c.textAlign='right'
   let n=h>165?5:3
@@ -64,9 +93,11 @@ export function chart(box,rows,names,isPct=true,hover=null,xUnit='нм',cursor=n
   for(let i=0;i<=n;i++){let x=a+(b-a)*i/n;line(X(x),top,X(x),h-bot,'#f0f3f8');c.fillText(tickValue(x,6),Math.min(w-32,X(x)),h-9,Math.min(62,(w-left-right)/n-2))}
   c.fillText(xUnit,left/2,h-9,left-6)
   names.forEach((name,i)=>{
-    c.strokeStyle=c.fillStyle=colors[i];c.lineWidth=2;c.beginPath();let start=true
+    c.strokeStyle=c.fillStyle=colors[i%colors.length];c.lineWidth=cursor?.dashed?.includes(i)?1.5:2
+    c.setLineDash(cursor?.dashed?.includes(i)?[4,3]:[])
+    c.beginPath();let start=true
     let previous
-    for(let r of rows){
+    for(let r of plotRows){
      const y=r[i+1]
      if(y==null){start=true;continue}
      if(cursor&&Math.abs(y-previous)>cursor.maxJump)start=true
@@ -74,20 +105,42 @@ export function chart(box,rows,names,isPct=true,hover=null,xUnit='нм',cursor=n
      previous=y;start=false
     }
     c.stroke()
-    if(rows.length<=24)for(let r of rows)if(r[i+1]!=null){c.beginPath();c.arc(X(r[0]),Y(r[i+1]),2.4,0,Math.PI*2);c.fill()}
+    for(let j=0;j<plotRows.length;j++){
+     const r=plotRows[j]
+     if(r[i+1]==null)continue
+     if(rows.length>24&&(plotRows[j-1]?.[i+1]!=null||plotRows[j+1]?.[i+1]!=null))continue
+     c.beginPath();c.arc(X(r[0]),Y(r[i+1]),2.4,0,Math.PI*2);c.fill()
+    }
   })
-  let r=rows[idx];c.lineWidth=1;c.setLineDash([3,3]);line(X(r[0]),top,X(r[0]),h-bot,'#7892ad');c.setLineDash([])
-  names.forEach((_,i)=>{if(r[i+1]==null)return;c.fillStyle=colors[i];c.beginPath();c.arc(X(r[0]),Y(r[i+1]),4,0,Math.PI*2);c.fill();c.strokeStyle='white';c.stroke()})
-  if(hover)hover(r)
+  }
+  const c=can.getContext('2d');c.setTransform(d,0,0,d,0,0);c.clearRect(0,0,w,h)
+  const r=rows[idx];c.lineWidth=1;c.setLineDash([3,3]);c.strokeStyle='#7892ad'
+  can.setAttribute('aria-valuenow',String(idx+1))
+  can.setAttribute('aria-valuetext',tickValue(r[0],6)+' '+xUnit)
+  c.beginPath();c.moveTo(X(r[0]),top);c.lineTo(X(r[0]),h-bot);c.stroke();c.setLineDash([])
+  names.forEach((_,i)=>{if(r[i+1]==null)return;c.fillStyle=colors[i%colors.length];c.beginPath();c.arc(X(r[0]),Y(r[i+1]),4,0,Math.PI*2);c.fill();c.strokeStyle='white';c.stroke()})
+  if(hover)hover(r,idx)
  }
  function nearest(e){
   const u=a+(b-a)*(e.offsetX-left)/(box.clientWidth-left-right)
-  let i=0
-  for(let j=1;j<rows.length;j++)if(Math.abs(rows[j][0]-u)<Math.abs(rows[i][0]-u))i=j
-  return i
+  return findNearest(u)
  }
  can.onpointermove=e=>{const i=nearest(e);if(idx!==i){idx=i;draw()}}
- if(cursor){
+ can.onkeydown=e=>{
+  const page=Math.max(1,Math.round(rows.length/10))
+  const next={ArrowLeft:idx-1,ArrowDown:idx-1,ArrowRight:idx+1,ArrowUp:idx+1,
+   PageDown:idx-page,PageUp:idx+page,Home:0,End:rows.length-1}[e.key]
+  if(!Number.isInteger(next))return
+  e.preventDefault()
+  const index=Math.max(0,Math.min(rows.length-1,next))
+  if(cursor?.select){
+   cursor.select(index)
+   box.querySelector('canvas[role=slider]')?.focus({preventScroll:true})
+  }else{
+   idx=index;draw()
+  }
+ }
+ if(cursor?.select){
   can.onclick=e=>cursor.select(nearest(e))
   can.onpointerleave=()=>{idx=cursor.index;draw()}
  }
@@ -99,4 +152,4 @@ export async function localCalculation(kind,points,fn){
  try{return await fn()}
  finally{await api('finish',{ticket}).catch(()=>{})}
 }
-window.opticsLocal=localCalculation
+if(typeof window!=='undefined')window.opticsLocal=localCalculation

@@ -5,6 +5,7 @@ import numpy as np
 MAX_NFFT = 131_072
 CHANNELS = ('S11','S21','S12','S22')
 TIME_COLUMNS = ('time_s','envelope_re','envelope_im','magnitude')
+GATE_COLUMNS = ('frequency_hz','original_re','original_im','gated_re','gated_im')
 
 
 def _frequency_step(frequency):
@@ -75,3 +76,40 @@ def bandpass_response(frequency,matrix,options):
                 dt_s=dt,period_s=period,first_null_s=first_null,
                 peak_time_s=float(times[peak]) if magnitude[peak]>0 else None,
                 peak_magnitude=float(magnitude[peak]))
+
+
+def gated_response(frequency,matrix,time_domain,gate):
+    """Transform one unwindowed S channel back to frequency after time gating."""
+    if not isinstance(gate,dict) or set(gate)!={'start_ns','stop_ns','taper_ns'}:
+        raise ValueError('Укажите начало, конец и ширину края временного окна.')
+    keys=('start_ns','stop_ns','taper_ns')
+    if any(type(gate[key]) not in (int,float) or not np.isfinite(gate[key]) for key in keys):
+        raise ValueError('Границы временного окна должны быть конечными числами.')
+    nfft=time_domain['nfft']
+    dt=time_domain['dt_s']
+    period=time_domain['period_s']
+    start,stop,taper=[gate[key]*1.e-9 for key in keys]
+    eps=16*np.finfo(float).eps*period
+    if not 0<=start<min(stop,period) or stop>period+eps or not 0<=taper<=(stop-start)/2+eps:
+        raise ValueError('Временное окно должно лежать в одном периоде. Два края должны помещаться в его ширину.')
+    stop=min(stop,period)
+    taper=min(taper,(stop-start)/2)
+    time=np.arange(nfft)*dt
+    distance=np.minimum(time-start,stop-time)
+    if taper:
+        weight=np.sin((np.pi/2)*np.clip(distance/taper,0,1))**2
+    else:
+        weight=(time>=start-eps)&(time<stop-eps)
+    if not np.any(weight):
+        raise ValueError('В окно не попал ни один отсчёт. Увеличьте ширину или дополнение нулями.')
+    channel=time_domain['channel']
+    original=matrix[:,int(channel[1])-1,int(channel[2])-1]
+    with np.errstate(over='ignore',invalid='ignore'):
+        envelope=np.fft.ifft(original,n=nfft)
+        filtered=np.fft.fft(envelope*weight)[:len(original)]
+    if not np.isfinite(filtered).all():
+        raise ValueError('Результат временного окна вне численного диапазона.')
+    return dict(channel=channel,columns=GATE_COLUMNS,
+                rows=list(zip(frequency,original.real,original.imag,filtered.real,filtered.imag)),
+                start_ns=start*1.e9,stop_ns=stop*1.e9,taper_ns=taper*1.e9,
+                nfft=nfft,samples=int(np.count_nonzero(weight)))

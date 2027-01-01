@@ -15,6 +15,7 @@ MAX_LAYERS = 128
 MAX_CELLS = 1_000_000
 MAX_WORK = 12_700_000_000
 MAX_ANGLE_CACHE = 16*2**20
+VACUUM_IMPEDANCE = 376.730313412
 # Rows are outgoing s,p components. Columns are incident s,p components.
 JONES_COLUMNS = ('m','n',*(side+out+source+'_'+part for side in 'RT'
                            for out in 'sp' for source in 'sp' for part in ('re','im')))
@@ -71,6 +72,8 @@ def settings(c,ws):
     projector_refinement(c)
     if type(a.get('rcwa_jones',False)) is not bool:
         raise ValueError('Режим матриц Джонса RCWA должен быть включён или выключен.')
+    if type(a.get('rcwa_two_port',False)) is not bool:
+        raise ValueError('Режим двухпортовой матрицы RCWA должен быть включён или выключен.')
     mx,my=a.get('harmonics_x'),a.get('harmonics_y')
     if any(type(m)!=int or m<0 for m in (mx,my)) or (2*mx+1)*(2*my+1)>MAX_MODES:
         raise ValueError(f'Укажите неотрицательные порядки по X и Y. Допускается до {MAX_MODES} гармоник.')
@@ -411,8 +414,20 @@ def _layer_spectrum(c,labels,middle,epsilon,material,mx,my,gpu,projectors,layer_
     return _Pattern(eps,inv,uniform_x,uniform_y,normals)
 
 
+def specular_ports(scattering,zero,mode_count,k_z,c):
+    """Raw scattering at the two planes, in Touchstone's VNA phase convention."""
+    shifts = np.exp(1j*k_z*np.asarray([2*c['r'],c['r']+c['t'],c['r']+c['t'],2*c['t']]))
+    ports = {}
+    for pol,source in (('s',zero),('p',zero+mode_count)):
+        values = np.conj(shifts*np.asarray([matrix[source,source] for matrix in scattering]))
+        if not np.isfinite(values).all():
+            raise ArithmeticError('Двухпортовая матрица содержит бесконечную амплитуду.')
+        ports[pol] = [float(part) for value in values for part in (value.real,value.imag)]
+    return ports
+
+
 def point(c,wavelength,layers,epsilon,mx,my,gpu=None,*,projectors=None,internal_flux_nm=(),
-          _angle_layers=None,jones_out=None):
+          _angle_layers=None,jones_out=None,two_port_out=None):
     """Solve one incidence. Optionally collect the Jones matrices of the open orders."""
     direction=volume.direction(c,wavelength)
     m,n=harmonics(mx,my)
@@ -454,13 +469,21 @@ def point(c,wavelength,layers,epsilon,mx,my,gpu=None,*,projectors=None,internal_
         network=propagate(network,modes[2],scale*thickness)
         previous=modes
     boundary=interface(previous,exterior)
-    r,_,t,_=boundary if network is None else cascade(network,boundary)
+    scattering=boundary if network is None else cascade(network,boundary)
+    r,_,t,_=scattering
     incident=np.flatnonzero((m==0)&(n==0))[0]
     channel=incident if c['pol']=='s' else incident+count
     kz=exterior[2][:count]
     live=np.flatnonzero(kx*kx+ky*ky<1.-1.e-12)
     live=live[np.lexsort((n[live]%(2*my+1),m[live]%(2*mx+1)))]
     q0=kz[incident].real
+    if two_port_out is not None:
+        r_left,t_reverse,t_forward,r_right=scattering
+        # Network matrices are S11, S12, S21, S22. Touchstone 1.x stores
+        # S11, S21, S12, S22 with the two transmission columns exchanged.
+        storage=(r_left,t_forward,t_reverse,r_right)
+        two_port_out.update(specular_ports(storage,incident,count,scale*q0,c),
+                            z0_ohm=dict(s=VACUUM_IMPEDANCE/q0,p=VACUUM_IMPEDANCE*q0))
     q=kz[live].real
     normal=np.sqrt(q/q0)
     reflection=normal*np.exp(1j*scale*(q+q0)*c['r'])
@@ -507,6 +530,7 @@ def solve(project,c,report,*,internal_flux_nm=()):
     ws=project['wavelengths']
     mx,my,device,frames=settings(c,ws)
     with_jones=c['lab'].get('rcwa_jones',False)
+    with_ports=c['lab'].get('rcwa_two_port',False)
     requested=geometry_method(c)
     layers,reason=rcwa_shapes.stack(c) if requested=='analytic' else (None,None)
     exact=layers is not None
@@ -572,9 +596,10 @@ def solve(project,c,report,*,internal_flux_nm=()):
                 for j,table in media.items():
                     epsilon[j+1]=complex(*table[index])**2
                 response=[] if with_jones else None
+                ports={} if with_ports else None
                 row,orders=point(frame,w,layers,epsilon,mx,my,gpu,projectors=projectors,
                                  internal_flux_nm=internal_flux_nm,_angle_layers=tables[index],
-                                 jones_out=response)
+                                 jones_out=response,two_port_out=ports)
                 if min(row['R'],row['T'],row['A'])<-.001:
                     notes.append(f'Вариант {case} · {w:g} нм — отрицательный остаток мощности. Проверьте сходимость RCWA.')
                 row.update(case=case,values=values)
@@ -582,6 +607,8 @@ def solve(project,c,report,*,internal_flux_nm=()):
                 sample=dict(row=row,orders=orders,planes_nm=[-c['r'],c['depth']+c['t']])
                 if with_jones:
                     sample['jones']=response
+                if with_ports:
+                    sample['two_port']=ports
                 spectra.append(sample)
     analysis=dict(spectra=spectra,order_columns=floquet.ORDER_COLUMNS,harmonics=modes,
                   factorization=method,geometry='analytic' if exact else 'voxel',
@@ -589,4 +616,6 @@ def solve(project,c,report,*,internal_flux_nm=()):
                   coefficient_device=gpu.name if gpu is not None else 'CPU')
     if with_jones:
         analysis.update(jones_columns=JONES_COLUMNS,incident_polarization=c['pol'])
+    if with_ports:
+        analysis.update(two_port=True,incident_polarization=c['pol'])
     return dict(rows=rows,warnings=list(dict.fromkeys(notes)),backend='RCWA · CPU',analysis=analysis)

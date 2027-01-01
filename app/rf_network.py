@@ -430,6 +430,16 @@ def solve(_spec,options,report):
         except ValueError as exc:
             # Keep the original sweep usable even if an FFT is not applicable.
             time_error = str(exc)
+    time_gate = gate_error = None
+    if options.get('time_gate') is not None:
+        from rf_time import gated_response
+        report(90,'Возврат спектра после временного окна')
+        try:
+            if time_domain is None:
+                raise ValueError('Для временного окна сначала выберите доступный канал и равномерную сетку.')
+            time_gate=gated_response(frequency,matrix,time_domain,options['time_gate'])
+        except ValueError as exc:
+            gate_error=str(exc)
     unknown = [None]*len(frequency)
     backed = ports==1 and options.get('backed') is True
     cells = (frequency,reflection.real,reflection.imag,transmission.real if ports==2 else unknown,
@@ -438,7 +448,7 @@ def solve(_spec,options,report):
     return dict(columns=CSV_COLUMNS,rows=list(zip(*cells)),ports=ports,z0_ohm=reference,device=device,
                 backed=backed,negative_balance_points=int(np.count_nonzero(missing < -DIAGNOSTIC_TOLERANCE)),
                 diagnostics=diagnostics,fit=q,fit_error=fit_error,calibration=correction,
-                time_domain=time_domain,time_error=time_error)
+                time_domain=time_domain,time_error=time_error,time_gate=time_gate,gate_error=gate_error)
 
 
 def touchstone_text(result,suffix):
@@ -505,6 +515,9 @@ def main():
     p.add_argument('--time-window',choices=('hann','rect'),help='Frequency window, default hann')
     p.add_argument('--time-padding',type=int,choices=(1,2,4),help='Zero padding factor, default 1')
     p.add_argument('--time-csv',type=Path,help='Export time, complex envelope and magnitude')
+    p.add_argument('--time-gate',nargs=3,type=float,metavar=('START_NS','STOP_NS','TAPER_NS'),
+                   help='Keep one interval in the time response and transform back to frequency')
+    p.add_argument('--gate-csv',type=Path,help='Export the original and time-gated S channel')
     p.add_argument('--gpu',type=int)
     p.add_argument('--backed',action='store_true')
     p.add_argument('--fit',choices=('S11','S21'))
@@ -514,9 +527,11 @@ def main():
     args = p.parse_args()
     if bool(args.fit)!=bool(args.window_hz) or (args.hanger and args.fit!='S21'):
         p.error('--fit requires --window-hz, and --hanger requires --fit S21.')
-    if not args.time_channel and (args.time_window or args.time_padding or args.time_csv):
+    if not args.time_channel and (args.time_window or args.time_padding or args.time_csv or args.time_gate):
         p.error('Для временного отклика укажите --time-channel.')
-    outputs = [path.resolve() for path in (args.csv,args.touchstone,args.time_csv) if path]
+    if args.gate_csv and not args.time_gate:
+        p.error('Для CSV после временного окна укажите --time-gate.')
+    outputs = [path.resolve() for path in (args.csv,args.touchstone,args.time_csv,args.gate_csv) if path]
     if args.file.resolve() in outputs or len(set(outputs))!=len(outputs) or any(path.exists() for path in outputs):
         p.error('Для экспорта выберите разные пути к новым файлам.')
     directories = {path.parent for path in outputs} or {Path(tempfile.gettempdir())}
@@ -527,6 +542,8 @@ def main():
         if args.time_channel:
             options['time_domain'] = dict(channel=args.time_channel,window=args.time_window or 'hann',
                                           padding=args.time_padding or 1)
+        if args.time_gate:
+            options['time_gate']=dict(zip(('start_ns','stop_ns','taper_ns'),args.time_gate))
         if args.port_delay_ns or args.port_z0_ohm:
             calibration = {}
             if args.port_delay_ns:
@@ -557,8 +574,10 @@ def main():
         result['points'] = _export_csv(args.csv,result)
         if result['time_domain'] is not None:
             _export_csv(args.time_csv,result['time_domain'])
+        if result['time_gate'] is not None:
+            _export_csv(args.gate_csv,result['time_gate'])
         print(json.dumps(result,ensure_ascii=False,allow_nan=False,default=lambda v:v.tolist()))
-        return int(result['fit_error'] is not None or result['time_error'] is not None)
+        return int(any(result[k] is not None for k in ('fit_error','time_error','gate_error')))
     except (ValueError,OSError) as exc:
         p.error(str(exc))
     finally:
