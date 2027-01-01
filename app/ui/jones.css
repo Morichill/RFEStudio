@@ -1,0 +1,42 @@
+#labJonesPanel{margin:12px 0 16px;padding:0;border:0;border-block:1px solid #d2dfea;color:#253f5a;font-variant-numeric:tabular-nums}
+#labJonesPanel>summary{cursor:pointer;padding:9px 0;font-size:14px;font-weight:600;color:#193e65}
+#labJonesPanel .jn-tools,#labJonesPanel .jn-order,#jonesPower,#labJonesPanel .jn-state{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px}
+#labJonesPanel .jn-tools{align-items:flex-end;gap:8px}
+#labJonesPanel .jn-tools label{display:grid;gap:4px;flex:1 1 98px;min-width:0;margin:0;font-size:12px;color:#435b74}
+#labJonesPanel .jn-tools label:first-child{flex:2 1 165px}
+#labJonesPanel .jn-tools :is(input,select){min-width:0;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+#jonesBest{color:#0752a7}
+#jonesHint,#labJonesPanel .jn-order{font-size:12px;color:#425870;line-height:1.55}
+#jonesHint{margin:7px 0}
+#jonesPower{font-size:13px;padding:9px 12px;background:#eff5fa;gap:6px 20px;border-radius:6px}
+#jonesPower span:nth-child(4) b{color:#006e66}
+#jonesPower .jn-warning{color:#944100}
+#jonesEnvelope{margin:8px 0;padding:0;border:0;color:#425870;font-size:12px}
+#jonesEnvelope>summary{cursor:pointer;color:#125db4;padding:3px 0;font-size:13px;font-weight:600}
+#jonesEnvelope .jn-band-label{display:flex;align-items:center;gap:6px 16px;flex-wrap:wrap;margin:6px 0}
+#jonesEnvelope .jn-band-label span{display:flex;align-items:center;gap:5px}
+#jonesEnvelope .jn-band-label span:before{content:"";width:20px;height:2px;background:#1462dc}
+#jonesEnvelope .jn-band-label span:nth-child(2):before{height:9px;background:#cdece9;border:1px solid #008982}
+#jonesLimitsCSV{margin-left:auto}
+#jonesPlot{overflow-x:auto}
+#jonesPlot svg{display:block;width:100%;min-width:560px;fill:#425870;font:12px system-ui;cursor:crosshair}
+#jonesRead{line-height:1.55}
+#labJonesPanel .jn-order{margin:10px 0 6px}
+#labJonesPanel .jn-order label{display:flex;align-items:center;gap:8px;margin:0}
+#jonesOrder{width:auto;min-width:94px;font-size:13px}
+#jonesBeams{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(345px,100%),1fr));gap:16px;margin:8px 0 14px;font-size:13px}
+#labJonesPanel .jn-beam{min-width:0}
+#labJonesPanel .jn-beam strong{color:#125db4}
+#labJonesPanel .jn-beam+.jn-beam strong{color:#06766c}
+#labJonesPanel .jn-state{gap:4px 14px;font-size:12px}
+#labJonesPanel .jn-state strong{font-size:13px}
+#labJonesPanel .jn-state span{white-space:nowrap}
+#labJonesPanel .jn-readout{display:flex;align-items:center;gap:12px}
+#labJonesPanel .jn-readout svg{flex:none;color:#1462dc;font:12px system-ui}
+#labJonesPanel .jn-beam+.jn-beam svg{color:#008d94}
+#labJonesPanel .jn-readout text{fill:#4a6683}
+#labJonesPanel .jn-readout .jn-state+.jn-state:not(:empty){margin-top:5px}
+#labJonesPanel .jn-matrix{overflow-x:auto}
+#labJonesPanel .jn-matrix table{width:100%;font-size:12px;line-height:1.4;border-collapse:collapse}
+#labJonesPanel .jn-matrix :is(td,th){padding:4px 6px;white-space:nowrap;text-align:center;border-bottom:1px solid #dce5ef}
+#labJonesPanel .jn-matrix th{background:#eff5fa;color:#425870;font-weight:600}

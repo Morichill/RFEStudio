@@ -15,6 +15,9 @@ MAX_LAYERS = 128
 MAX_CELLS = 1_000_000
 MAX_WORK = 12_700_000_000
 MAX_ANGLE_CACHE = 16*2**20
+# Rows are outgoing s,p components. Columns are incident s,p components.
+JONES_COLUMNS = ('m','n',*(side+out+source+'_'+part for side in 'RT'
+                           for out in 'sp' for source in 'sp' for part in ('re','im')))
 
 
 def angle_cache_bytes(mx,my,method,layers,wavelengths,frames):
@@ -66,6 +69,8 @@ def settings(c,ws):
     factorization(c)
     geometry_method(c)
     projector_refinement(c)
+    if type(a.get('rcwa_jones',False)) is not bool:
+        raise ValueError('Режим матриц Джонса RCWA должен быть включён или выключен.')
     mx,my=a.get('harmonics_x'),a.get('harmonics_y')
     if any(type(m)!=int or m<0 for m in (mx,my)) or (2*mx+1)*(2*my+1)>MAX_MODES:
         raise ValueError(f'Укажите неотрицательные порядки по X и Y. Допускается до {MAX_MODES} гармоник.')
@@ -407,8 +412,8 @@ def _layer_spectrum(c,labels,middle,epsilon,material,mx,my,gpu,projectors,layer_
 
 
 def point(c,wavelength,layers,epsilon,mx,my,gpu=None,*,projectors=None,internal_flux_nm=(),
-          _angle_layers=None):
-    """Solve one incidence. The optional private table belongs to a single wavelength in solve()."""
+          _angle_layers=None,jones_out=None):
+    """Solve one incidence. Optionally collect the Jones matrices of the open orders."""
     direction=volume.direction(c,wavelength)
     m,n=harmonics(mx,my)
     kx=(direction['kx']+1000*m/c['px'])*wavelength/1000
@@ -460,9 +465,20 @@ def point(c,wavelength,layers,epsilon,mx,my,gpu=None,*,projectors=None,internal_
     normal=np.sqrt(q/q0)
     reflection=normal*np.exp(1j*scale*(q+q0)*c['r'])
     transmission=normal*np.exp(1j*scale*((q-q0)*c['t']-q0*c['depth']))
-    rs,rp=r[live,channel]*reflection,r[live+count,channel]*reflection
-    ts,tp=t[live,channel]*transmission,t[live+count,channel]*transmission
-    orders=floquet.order_rows(m[live],n[live],np.hypot(kx[live],ky[live]),exterior[3][live],rs,rp,ts,tp)
+    def amplitudes(source):
+        return (r[live,source]*reflection,r[live+count,source]*reflection,
+                t[live,source]*transmission,t[live+count,source]*transmission)
+
+    fields=amplitudes(channel)
+    orders=floquet.order_rows(m[live],n[live],np.hypot(kx[live],ky[live]),exterior[3][live],*fields)
+    if jones_out is not None:
+        # Both zero-order source columns already exist in the same scattering
+        # matrix. Only gather open orders, without a second modal solve.
+        s,p=(fields,amplitudes(incident+count)) if channel==incident else (amplitudes(incident),fields)
+        components=np.column_stack([part for pair in zip(s,p) for z in pair for part in (z.real,z.imag)])
+        if not np.isfinite(components).all():
+            raise ArithmeticError('Матрица Джонса содержит нечисловые или бесконечные амплитуды.')
+        jones_out.extend([order[0],order[1],*values.tolist()] for order,values in zip(orders,components))
     r_total=math.fsum(order[4] for order in orders)
     t_total=math.fsum(order[5] for order in orders)
     angles={k:direction[k] for k in ('theta','phi','kx','ky')}
@@ -490,6 +506,7 @@ def point(c,wavelength,layers,epsilon,mx,my,gpu=None,*,projectors=None,internal_
 def solve(project,c,report,*,internal_flux_nm=()):
     ws=project['wavelengths']
     mx,my,device,frames=settings(c,ws)
+    with_jones=c['lab'].get('rcwa_jones',False)
     requested=geometry_method(c)
     layers,reason=rcwa_shapes.stack(c) if requested=='analytic' else (None,None)
     exact=layers is not None
@@ -554,15 +571,22 @@ def solve(project,c,report,*,internal_flux_nm=()):
                 epsilon=np.ones(len(c['objects'])+1,dtype=complex)
                 for j,table in media.items():
                     epsilon[j+1]=complex(*table[index])**2
+                response=[] if with_jones else None
                 row,orders=point(frame,w,layers,epsilon,mx,my,gpu,projectors=projectors,
-                                 internal_flux_nm=internal_flux_nm,_angle_layers=tables[index])
+                                 internal_flux_nm=internal_flux_nm,_angle_layers=tables[index],
+                                 jones_out=response)
                 if min(row['R'],row['T'],row['A'])<-.001:
                     notes.append(f'Вариант {case} · {w:g} нм — отрицательный остаток мощности. Проверьте сходимость RCWA.')
                 row.update(case=case,values=values)
                 rows.append(row)
-                spectra.append(dict(row=row,orders=orders,planes_nm=[-c['r'],c['depth']+c['t']]))
-    return dict(rows=rows,warnings=list(dict.fromkeys(notes)),backend='RCWA · CPU',
-                analysis=dict(spectra=spectra,order_columns=floquet.ORDER_COLUMNS,harmonics=modes,
-                              factorization=method,geometry='analytic' if exact else 'voxel',
-                              projector_refinement=effective_refinement if method!='direct' else None,
-                              coefficient_device=gpu.name if gpu is not None else 'CPU'))
+                sample=dict(row=row,orders=orders,planes_nm=[-c['r'],c['depth']+c['t']])
+                if with_jones:
+                    sample['jones']=response
+                spectra.append(sample)
+    analysis=dict(spectra=spectra,order_columns=floquet.ORDER_COLUMNS,harmonics=modes,
+                  factorization=method,geometry='analytic' if exact else 'voxel',
+                  projector_refinement=effective_refinement if method!='direct' else None,
+                  coefficient_device=gpu.name if gpu is not None else 'CPU')
+    if with_jones:
+        analysis.update(jones_columns=JONES_COLUMNS,incident_polarization=c['pol'])
+    return dict(rows=rows,warnings=list(dict.fromkeys(notes)),backend='RCWA · CPU',analysis=analysis)
