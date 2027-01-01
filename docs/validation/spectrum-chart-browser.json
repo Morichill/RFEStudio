@@ -1,0 +1,33 @@
+{
+  "baseline": "c5e5eeb",
+  "runs": [
+    {
+      "name": "baseline",
+      "initial_ms": 62.39999997615814,
+      "pointer_ms": 765.3999999761581,
+      "points": 100000,
+      "moves": 40
+    },
+    {
+      "name": "current",
+      "initial_ms": 28.100000023841858,
+      "pointer_ms": 2.9000000953674316,
+      "points": 100000,
+      "moves": 40
+    },
+    {
+      "name": "current",
+      "initial_ms": 23.200000047683716,
+      "pointer_ms": 2.899999976158142,
+      "points": 100000,
+      "moves": 40
+    },
+    {
+      "name": "baseline",
+      "initial_ms": 24.700000047683716,
+      "pointer_ms": 575.2000000476837,
+      "points": 100000,
+      "moves": 40
+    }
+  ]
+}
