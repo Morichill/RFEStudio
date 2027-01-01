@@ -26,7 +26,31 @@ def channels(nx,ny,px,py,f,direction):
     return mx[i],my[j],u[i,j],v[i,j]
 
 
-def amplitudes(x,y,px,py,f,direction,polarization,blank,sample,*,offset=(0.,0.,0.)):
+def _port_projector(x,y,px,py,m,n,direction):
+    """Keep only the propagating Fourier coefficients needed at a port."""
+    nx,ny=len(x),len(y)
+    kx,ky=direction['kx'],direction['ky']
+    if len(m)<=16:
+        # A few orders need two thin matrices. The origin factor matches the
+        # FFT convention, including a monitor not centred on the grid origin.
+        phase_x=np.exp(-2j*np.pi*(kx*x[:,None]+(x[0]/px+np.arange(nx)[:,None]/nx)*m))
+        phase_y=np.exp(-2j*np.pi*(ky*y[:,None]+(y[0]/py+np.arange(ny)[:,None]/ny)*n))
+
+        def project(field):
+            return np.einsum('cxi,xi->ci',field@phase_y,phase_x)/(nx*ny)
+
+        return project
+    demodulate=np.exp(-2j*np.pi*(x[:,None]*kx+y*ky))
+    origin=np.exp(-2j*np.pi*(m*x[0]/px+n*y[0]/py))/(nx*ny)
+
+    def project(field):
+        return np.fft.fft2(field*demodulate)[:,m,n]*origin
+
+    return project
+
+
+def amplitudes(x,y,px,py,f,direction,polarization,blank,sample,*,offset=(0.,0.,0.),
+               reference_carrier=None):
     """Complex s/p components at two monitor planes, referred to the empty cell."""
     m,n,u,v = channels(len(x),len(y),px,py,f,direction)
     transverse = np.hypot(u,v)
@@ -35,21 +59,24 @@ def amplitudes(x,y,px,py,f,direction,polarization,blank,sample,*,offset=(0.,0.,0
     phi = np.where(transverse>1.e-13,np.arctan2(v,u),phi0)
     s = np.stack((-np.sin(phi),np.cos(phi),np.zeros_like(phi)))
     p = np.stack((cosine*np.cos(phi),cosine*np.sin(phi),transverse))
-    demodulate = np.exp(-2j*np.pi*(x[:,None]*direction['kx']+y*direction['ky']))
-    shift = np.exp(-2j*np.pi*(m*x[0]/px+n*y[0]/py))
-
-    def coefficients(field):
-        return np.fft.fft2(field*demodulate)/(len(x)*len(y))
-
+    project=_port_projector(x,y,px,py,m,n,direction)
     inc = np.flatnonzero((m==0)&(n==0))[0]
     incident_basis = s[:,inc] if polarization=='s' else p[:,inc]*[1.,1.,-1.]
-    input_amplitudes = [incident_basis@coefficients(field)[:,0,0] for field in blank]
+    reflected=project(sample[0])
+    if reference_carrier is None:
+        incident=project(blank[0])
+        reflected-=incident
+        zero_mode=_port_projector(x,y,px,py,m[inc:inc+1],n[inc:inc+1],direction)
+        input_vectors=(incident[:,inc],zero_mode(blank[1])[:,0])
+    else:
+        reflected[:,inc]-=reference_carrier[0]
+        input_vectors=reference_carrier
+    input_amplitudes = [incident_basis@field for field in input_vectors]
     if min(map(abs,input_amplitudes))<1.e-12:
         raise ValueError('Нулевой опорный сигнал на экране Флоке.')
     factor = np.sqrt(cosine/cosine[inc])
     complex_data = []
-    for field,dz,reference in zip((sample[0]-blank[0],sample[1]),(1.,-1.),input_amplitudes):
-        modes = coefficients(field)[:,m,n]*shift
+    for modes,dz,reference in zip((reflected,project(sample[1])),(1.,-1.),input_amplitudes):
         ss = (s*modes).sum(axis=0)*factor/reference
         pp = (p*np.array([[1.],[1.],[dz]])*modes).sum(axis=0)*factor/reference
         complex_data.append((ss,pp))

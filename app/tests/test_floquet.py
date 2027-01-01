@@ -89,6 +89,36 @@ class FloquetTests(unittest.TestCase):
         self.assertAlmostEqual(complex(*normal[8:10]),-.4+.2j)
         self.assertAlmostEqual(complex(*normal[12:14]),1.)
 
+    def test_selected_fourier_orders_match_fft(self):
+        x,y=np.arange(36)/18-.93,np.arange(30)/20-.67
+        d=dict(kx=.125,ky=-.24,phi=36.)
+        rng=np.random.default_rng(42)
+        field=rng.normal(size=(3,len(x),len(y)))+1j*rng.normal(size=(3,len(x),len(y)))
+        demodulate=np.exp(-2j*np.pi*(x[:,None]*d['kx']+y*d['ky']))
+        spectrum=np.fft.fft2(field*demodulate)/(len(x)*len(y))
+        for count in (4,20):
+            m=np.arange(count)%5-2
+            n=np.arange(count)//5-2
+            phase=np.exp(-2j*np.pi*(m*x[0]/2+n*y[0]/1.5))
+            project=floquet._port_projector(x,y,2,1.5,m,n,d)
+            np.testing.assert_allclose(project(field),spectrum[:,m,n]*phase,atol=2e-15,rtol=0.)
+
+    def test_folded_carrier_matches_expanded_reference(self):
+        x=y=(np.arange(24)+.5)/12-1
+        d=dict(kx=.16,ky=.12,phi=math.degrees(math.atan2(.12,.16)))
+        carrier=np.array([.81+.02j,.54-.01j,-.2])
+        phase=np.exp(2j*np.pi*(x[:,None]*d['kx']+y*d['ky']))
+        incident=carrier[:,None,None]*phase
+        reflected=incident*(1+.2j+.13*np.exp(-1j*np.pi*x[:,None]))
+        transmitted=incident*(.4-.49j+.15*np.exp(1j*np.pi*y))
+        sample=[reflected,transmitted]
+        folded=[carrier,carrier]
+        reference=[incident,incident]
+        orders,norm=floquet.amplitudes(x,y,2,2,1,d,'p',reference,sample)
+        compact,compact_norm=floquet.amplitudes(x,y,2,2,1,d,'p',None,sample,reference_carrier=folded)
+        np.testing.assert_allclose(compact,orders,atol=2e-15,rtol=0.)
+        self.assertAlmostEqual(compact_norm,norm)
+
     def test_cutoff_and_grid_accounting(self):
         d=dict(kx=0.,ky=0.,phi=0.)
         m,n,*_=floquet.channels(12,12,1,1,1,d)

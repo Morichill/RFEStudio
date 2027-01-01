@@ -118,12 +118,9 @@ class Probes:
             if i==0:self.xy=[np.asarray(meta[j])[ids[j]] for j in (0,1)]
         if not sample:self.blank=arrays;return
         c=self.c;w=self.s['wavelengths'][self.index];d=volume.direction(c,w)
-        if self.reference_carrier is not None:
-            x,y=self.xy
-            phase=np.exp(2j*np.pi*(x[:,None]*d['kx']+y*d['ky']))
-            self.blank=[a[:,None,None]*phase for a in self.reference_carrier]
         orders,reference = floquet.amplitudes(*self.xy,c['px']/1000,c['py']/1000,self.f,d,c['pol'],
-                                              self.blank,arrays,offset=self.offset)
+                                              getattr(self,'blank',None),arrays,offset=self.offset,
+                                              reference_carrier=self.reference_carrier)
         self.s['orders']=orders
         self.s['planes_nm']=[1000*(p-self.z) for p in self.ports]
         if volume_field is not None:
