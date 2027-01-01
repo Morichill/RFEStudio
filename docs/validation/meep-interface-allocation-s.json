@@ -1,0 +1,98 @@
+{
+  "pol": "s",
+  "absorption_meep_pct": 23.34362082722142,
+  "absorption_reference_pct": 23.34362082722142,
+  "delta_A_pp": 0.0,
+  "max_complex_delta": 0.0,
+  "minus_one_zero": {
+    "Rs": {
+      "meep": [
+        0.015305056865509033,
+        -0.0026114422005677866
+      ],
+      "reference": [
+        0.015305056865509033,
+        -0.0026114422005677866
+      ],
+      "abs_delta": 0.0
+    },
+    "Rp": {
+      "meep": [
+        -0.0309431195773598,
+        0.006131543574951423
+      ],
+      "reference": [
+        -0.0309431195773598,
+        0.006131543574951423
+      ],
+      "abs_delta": 0.0
+    },
+    "Ts": {
+      "meep": [
+        0.015386517821053998,
+        0.0043699724416887825
+      ],
+      "reference": [
+        0.015386517821053998,
+        0.0043699724416887825
+      ],
+      "abs_delta": 0.0
+    },
+    "Tp": {
+      "meep": [
+        -0.015249534962599745,
+        -0.019217469775545105
+      ],
+      "reference": [
+        -0.015249534962599745,
+        -0.019217469775545105
+      ],
+      "abs_delta": 0.0
+    }
+  },
+  "max_minus_one_zero": 0.0,
+  "step_nm": 750.0,
+  "meep_peak_rss_bytes": 855584768,
+  "meep_elapsed_seconds": 143.818248692,
+  "partition": "interface bands",
+  "reference_peak_rss_bytes": 834183168,
+  "reference_elapsed_seconds": 121.305459936,
+  "memory_probe": {
+    "baseline": {
+      "row": {
+        "steps": 8
+      },
+      "precision": "single",
+      "reserved_ram_bytes": 13946060800,
+      "process_peak_rss_bytes": 2499059712,
+      "sum_rank_peak_rss_bytes": 9913638912,
+      "ranks": 4,
+      "partition": "axial bands",
+      "elapsed_seconds": 707.7259550910001,
+      "grid": [
+        448,
+        448,
+        409
+      ]
+    },
+    "interface": {
+      "row": {
+        "steps": 8
+      },
+      "precision": "single",
+      "reserved_ram_bytes": 13946060800,
+      "process_peak_rss_bytes": 2540937216,
+      "sum_rank_peak_rss_bytes": 10010632192,
+      "ranks": 4,
+      "partition": "interface bands",
+      "elapsed_seconds": 754.321561926,
+      "grid": [
+        448,
+        448,
+        409
+      ]
+    },
+    "saving_bytes": -96993280,
+    "saving_pct": -0.9783822152589614
+  }
+}

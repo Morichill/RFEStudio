@@ -17,8 +17,8 @@ def main():
     parser.add_argument('--out',type=Path,required=True)
     parser.add_argument('--step-nm',type=float,required=True,choices=(1500,750,500,375,250,187.5))
     parser.add_argument('--polarization',required=True,choices=('s','p'))
-    parser.add_argument('--pml-nm',type=int,choices=(9000,12000,18000,21000,24000),default=18000)
-    parser.add_argument('--stretch',type=float,choices=(1.,2.,3.,3.5,4.,5.25,7.),default=3.5)
+    parser.add_argument('--pml-nm',type=int,choices=(6000,7500,9000,12000,18000,21000,24000),default=18000)
+    parser.add_argument('--stretch',type=float,choices=(1.,2.,3.,3.5,4.,5.25,7.,8.4,10.5),default=3.5)
     parser.add_argument('--short-vacuum',action='store_true',help='use 9 µm ports and a 1.5 µm source/gap margin')
     parser.add_argument('--ellipse-vertices',type=int,choices=(96,192),default=96)
     parser.add_argument('--lossless-control',action='store_true',

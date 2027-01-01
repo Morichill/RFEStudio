@@ -41,32 +41,46 @@ def main():
     group=parser.add_mutually_exclusive_group(required=True)
     group.add_argument('--other-meep',type=Path)
     group.add_argument('--rcwa',type=Path)
+    parser.add_argument('--vary-pml',action='store_true',
+                        help='compare different PML thicknesses at the same ports')
     parser.add_argument('--baseline-memory',type=Path)
     parser.add_argument('--interface-memory',type=Path)
     parser.add_argument('--out',type=Path,required=True)
     args=parser.parse_args()
+    if args.vary_pml and not args.other_meep:
+        parser.error('--vary-pml requires another Meep run.')
+    if bool(args.baseline_memory)!=bool(args.interface_memory):
+        parser.error('Supply both memory probes for a memory comparison.')
     run=load(args.meep)
     point=run[args.pol]
     archive_path=args.other_meep or args.rcwa
     data=load(archive_path)
     if args.other_meep:
-        if any(run[key]!=data[key] for key in ('fixture','step_nm','lossless_control')):
+        if (any(run[key]!=data[key] for key in ('fixture','step_nm'))
+                or run.get('lossless_control',False)!=data.get('lossless_control',False)):
             raise ValueError('The two Meep runs must share the same CAD and Yee spacing.')
         reference=data[args.pol]
-        names=('axial_nm','measured_planes_nm','courant','precision','decay_periods',
-               'ellipse_vertices','yee_smoothing','z_offset_cells','conductivity_averaging')
-        if any(point[name]!=reference[name] for name in names):
+        defaults=dict(decay_periods=run['fixture']['decay'],ellipse_vertices=96,
+                      yee_smoothing=True,z_offset_cells=0.,conductivity_averaging=False)
+        names=('measured_planes_nm','courant','precision',*defaults)
+        if any(point.get(name,defaults.get(name))!=reference.get(name,defaults.get(name)) for name in names):
             raise ValueError('The two Meep runs must share physical settings.')
+        keys=('r','t','pad') if args.vary_pml else point['axial_nm']
+        if any(point['axial_nm'][key]!=reference['axial_nm'][key] for key in keys):
+            raise ValueError('The two Meep runs must share vacuum settings outside the PML.')
     else:
         reference=data['rcwa'][args.pol]
     result=compare(args.pol,point,reference)
     result.update(step_nm=run['step_nm'],meep_peak_rss_bytes=point['sum_rank_peak_rss_bytes'],
-                  meep_elapsed_seconds=point['elapsed_seconds'],partition=point['partition'])
+                  meep_elapsed_seconds=point['elapsed_seconds'],partition=point['partition'],
+                  axial_nm=point['axial_nm'])
     if args.other_meep:
         result['reference_peak_rss_bytes']=reference['sum_rank_peak_rss_bytes']
         result['reference_elapsed_seconds']=reference['elapsed_seconds']
-        if result['max_complex_delta']>2e-6 or abs(result['delta_A_pp'])>2e-4:
-            raise ArithmeticError(f'The chunk layouts disagree: {result}')
+        result['reference_axial_nm']=reference['axial_nm']
+        max_complex,max_absorption=(1e-4,.01) if args.vary_pml else (2e-6,2e-4)
+        result['within_tolerance']=(result['max_complex_delta']<=max_complex
+                                    and abs(result['delta_A_pp'])<=max_absorption)
     if args.baseline_memory and args.interface_memory:
         baseline,bands=map(load,(args.baseline_memory,args.interface_memory))
         if baseline['grid']!=bands['grid'] or baseline['row']!=bands['row']:
@@ -78,6 +92,8 @@ def main():
     args.out.parent.mkdir(parents=True,exist_ok=True)
     args.out.write_text(json.dumps(result,indent=2,allow_nan=False)+'\n',encoding='utf-8')
     print(json.dumps(result,allow_nan=False))
+    if not result.get('within_tolerance',True):
+        raise SystemExit(2)
 
 
 if __name__=='__main__':

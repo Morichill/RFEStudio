@@ -1,0 +1,64 @@
+name: Full 187.5 nm Floquet absorber with a thinner PML
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: meep-thin-pml-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  full-absorber:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        pol: [s, p]
+    env:
+      POL: ${{ matrix.pol }}
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MPLBACKEND: Agg
+      UCX_TLS: sm,self
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Build native Meep 1.36 FP32 with MPICH
+        run: bash tools/bench-meep-mpi.sh
+      - name: Verify that the thinner layer preserves s or p on the coarse grid
+        run: |
+          mkdir -p out/thin/control
+          cfg=(tools/check-meep-tight.py --step-nm 750 --polarization "$POL" --short-vacuum --decay-periods 22 --axial-chunks --memory-budget-mib 4500 --out out/thin/control)
+          mpiexec -n 4 python "${cfg[@]}" --pml-nm 9000 --stretch 7
+          reference="out/thin/control/meep-750-9000-7-short-decay22-$POL.json"
+          for profile in '6000 10.5' '7500 8.4'; do
+            read -r thickness stretch <<< "$profile"
+            mpiexec -n 4 python "${cfg[@]}" --pml-nm "$thickness" --stretch "$stretch"
+            if python tools/check-meep-partition.py --pol "$POL" --vary-pml \
+                --meep "out/thin/control/meep-750-$thickness-$stretch-short-decay22-$POL.json" \
+                --other-meep "$reference" --out "out/thin/compare-$thickness.json"; then
+              printf '%s %s\n' "$thickness" "$stretch" > out/thin/selected.txt
+              break
+            fi
+          done
+          test -s out/thin/selected.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: meep-thin-pml-control-${{ matrix.pol }}
+          path: out/thin/
+          retention-days: 14
+      - name: Run the complete absorber with the selected PML and compare with RCWA
+        run: |
+          read -r thickness stretch < out/thin/selected.txt
+          timeout --signal=INT --kill-after=30s 320m mpiexec -n 4 python tools/check-meep-tight.py \
+            --out out/thin-full --step-nm 187.5 --polarization "$POL" --short-vacuum \
+            --pml-nm "$thickness" --stretch "$stretch" --decay-periods 22 --axial-chunks --memory-budget-mib 13300
+          python tools/check-meep-partition.py --pol "$POL" \
+            --meep "out/thin-full/meep-187.5-$thickness-$stretch-short-decay22-$POL.json" \
+            --rcwa docs/validation/meep-tail88-01875.json --out out/thin-full/comparison.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: meep-thin-pml-full-${{ matrix.pol }}
+          path: out/thin-full/
+          retention-days: 14
