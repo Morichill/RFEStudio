@@ -1,0 +1,75 @@
+{
+  "pol": "s",
+  "absorption_meep_pct": 23.34286074410893,
+  "absorption_reference_pct": 23.34286074410893,
+  "delta_A_pp": 0.0,
+  "max_complex_delta": 0.0,
+  "minus_one_zero": {
+    "Rs": {
+      "meep": [
+        0.015306430198928581,
+        -0.0026104564816074854
+      ],
+      "reference": [
+        0.015306430198928581,
+        -0.0026104564816074854
+      ],
+      "abs_delta": 0.0
+    },
+    "Rp": {
+      "meep": [
+        -0.03093965670135471,
+        0.006137106412558817
+      ],
+      "reference": [
+        -0.03093965670135471,
+        0.006137106412558817
+      ],
+      "abs_delta": 0.0
+    },
+    "Ts": {
+      "meep": [
+        0.01538713153600816,
+        0.004371474512581338
+      ],
+      "reference": [
+        0.01538713153600816,
+        0.004371474512581338
+      ],
+      "abs_delta": 0.0
+    },
+    "Tp": {
+      "meep": [
+        -0.015253443270875185,
+        -0.01921439162777231
+      ],
+      "reference": [
+        -0.015253443270875185,
+        -0.01921439162777231
+      ],
+      "abs_delta": 0.0
+    }
+  },
+  "max_minus_one_zero": 0.0,
+  "step_nm": 750.0,
+  "meep_peak_rss_bytes": 835407872,
+  "meep_elapsed_seconds": 32.39365983000005,
+  "partition": "axial bands",
+  "axial_nm": {
+    "r": 9000,
+    "t": 9000,
+    "pad": 1500,
+    "pml": 6000,
+    "stretch": 10.5
+  },
+  "reference_peak_rss_bytes": 816381952,
+  "reference_elapsed_seconds": 74.05864540500005,
+  "reference_axial_nm": {
+    "r": 9000,
+    "t": 9000,
+    "pad": 1500,
+    "pml": 6000,
+    "stretch": 10.5
+  },
+  "within_tolerance": true
+}
