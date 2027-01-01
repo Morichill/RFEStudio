@@ -1,0 +1,116 @@
+name: Bounded 187.5 nm Floquet segment
+on:
+  workflow_call:
+    inputs:
+      pol:
+        type: string
+        required: true
+      segment:
+        type: number
+        required: true
+      wait-for:
+        type: string
+        default: ''
+jobs:
+  segment:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 360
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MPLBACKEND: Agg
+      UCX_TLS: sm,self
+      POL: ${{ inputs.pol }}
+      SEGMENT: ${{ inputs.segment }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Build native FP32 Meep with checkpoint support
+        run: bash tools/bench-meep-mpi.sh --checkpoint
+      - name: Verify that resumed fields and Fourier monitors match an uninterrupted run
+        if: inputs.segment == 1
+        run: |
+          cfg=(tools/check-meep-tight.py --step-nm 750 --polarization "$POL" --short-vacuum --pml-nm 6000 --stretch 10.5 --decay-periods 22 --axial-chunks --memory-budget-mib 4500)
+          mpiexec -n 4 python "${cfg[@]}" --out out/control-full
+          mpiexec -n 4 python "${cfg[@]}" --out out/control-split --write-checkpoint out/control-1 --checkpoint-fraction .34
+          mpiexec -n 4 python "${cfg[@]}" --out out/control-split --resume-checkpoint out/control-1 --write-checkpoint out/control-2 --checkpoint-fraction .67
+          mpiexec -n 4 python "${cfg[@]}" --out out/control-split --resume-checkpoint out/control-2
+          python tools/check-meep-partition.py --pol "$POL" \
+            --meep "out/control-split/meep-750-6000-10.5-short-decay22-$POL.json" \
+            --other-meep "out/control-full/meep-750-6000-10.5-short-decay22-$POL.json" \
+            --out out/resume-check.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: inputs.segment == 1
+        with:
+          name: meep-thin-resume-control-${{ inputs.pol }}
+          path: out/resume-check.json
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        if: inputs.segment != 1
+        with:
+          path: out/cache
+          key: meep-thin-${{ github.run_id }}-${{ inputs.pol }}-${{ inputs.segment == 2 && '1' || '2' }}
+          fail-on-cache-miss: true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: inputs.segment != 1
+        with:
+          name: meep-thin-restored-${{ inputs.pol }}-${{ inputs.segment }}
+          path: out/cache/run.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Advance the full absorber at 187.5 nm
+        run: |
+          cfg=(tools/check-meep-tight.py --out out/thin-full --step-nm 187.5 --polarization "$POL" --short-vacuum --pml-nm 6000 --stretch 10.5 --decay-periods 22 --axial-chunks --memory-budget-mib 13300)
+          if [ "$SEGMENT" != 1 ]; then
+            mv out/cache out/incoming
+            python - <<'PY'
+          from pathlib import Path
+          from shutil import disk_usage
+          directory = Path('out/incoming')
+          required = int((directory/'raw-bytes.txt').read_text()) + 64 * 2**20
+          if required > disk_usage(directory).free:
+              raise SystemExit(f'Checkpoint decompression requires {required} available bytes.')
+          PY
+            for file in out/incoming/rank-*.h5.zst; do zstd -d --long=28 --rm "$file"; done
+            cfg+=(--resume-checkpoint out/incoming)
+          fi
+          case "$SEGMENT" in
+            1) cfg+=(--write-checkpoint out/outgoing --checkpoint-fraction .34);;
+            2) cfg+=(--write-checkpoint out/outgoing --checkpoint-fraction .67);;
+          esac
+          timeout --signal=INT --kill-after=30s 300m mpiexec -n 4 python "${cfg[@]}"
+          if [ "$SEGMENT" = 3 ]; then
+            python tools/check-meep-partition.py --pol "$POL" \
+              --meep "out/thin-full/meep-187.5-6000-10.5-short-decay22-$POL.json" \
+              --rcwa docs/validation/meep-tail88-01875.json --out out/thin-full/comparison.json
+          else
+            du -sb out/outgoing | cut -f1 > out/outgoing/raw-bytes.txt
+            for file in out/outgoing/rank-*.h5; do zstd -4 --long=28 --rm "$file"; done
+            bytes=$(du -sb out/outgoing | cut -f1)
+            printf 'Compressed checkpoint bytes: %s\n' "$bytes"
+            test "$bytes" -lt 9500000000
+            mv out/outgoing out/cache
+          fi
+      - name: Wait for the earlier checkpoint to be restored
+        if: inputs.wait-for != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MARKER: ${{ inputs.wait-for }}
+        run: |
+          until curl -fsS --max-time 20 --retry 2 -H "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=meep-thin-restored-$MARKER" |
+            python -c 'import json,sys; sys.exit(not json.load(sys.stdin)["total_count"])'
+          do
+            sleep 30
+          done
+      - uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        if: inputs.segment != 3
+        with:
+          path: out/cache
+          key: meep-thin-${{ github.run_id }}-${{ inputs.pol }}-${{ inputs.segment }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && inputs.segment == 3
+        with:
+          name: meep-thin-resume-full-${{ inputs.pol }}
+          path: out/thin-full/
+          retention-days: 14

@@ -2,7 +2,13 @@
 set -euo pipefail
 
 sudo apt-get update -qq
-sudo apt-get install -y --no-install-recommends libfftw3-dev libgsl-dev liblapack-dev gfortran swig autoconf automake libtool autoconf-archive
+packages=(libfftw3-dev libgsl-dev liblapack-dev gfortran swig autoconf automake libtool autoconf-archive)
+hdf5=(--without-hdf5)
+if [ "${1:-}" = --checkpoint ]; then
+  packages+=(libhdf5-dev zstd)
+  hdf5=()
+fi
+sudo apt-get install -y --no-install-recommends "${packages[@]}"
 python3 -m venv "$RUNNER_TEMP/rfe-venv"
 source "$RUNNER_TEMP/rfe-venv/bin/activate"
 python -m pip install 'numpy>=2,<3' scipy matplotlib h5py mpi4py mpich
@@ -30,6 +36,16 @@ make -j4
 make install
 cd "$RFE_MEEP_SRC/meep-1.36.0"
 cp "$RFE_MEEP_SRC/pymeep-1.36.0/python/"{numpy,vec,mpb}.i python/
+if [ "${1:-}" = --checkpoint ]; then
+  python - <<'PY'
+from pathlib import Path
+path = Path('src/fields_dump.cpp')
+code = path.read_text()
+old = 'false /* single_precision */'
+assert code.count(old) == 1
+path.write_text(code.replace(old, 'sizeof(realnum) == sizeof(float)'))
+PY
+fi
 python - <<'PY'
 from pathlib import Path
 source = Path('python/meep.i')
@@ -42,7 +58,7 @@ if [ "$(uname -m)" = aarch64 ]; then native_arch=-mcpu=native; fi
 CC=mpicc CXX=mpicxx CXXFLAGS="-O3 $native_arch -ffp-contract=off" \
   CPPFLAGS="-I$prefix/include" LDFLAGS="-L$prefix/lib" LD_LIBRARY_PATH="$prefix/lib:${LD_LIBRARY_PATH:-}" \
   PYTHON="$(command -v python)" ./configure --prefix="$prefix" --with-libctl="$prefix/share/libctl" \
-  --enable-maintainer-mode --enable-single --with-mpi --without-scheme --without-hdf5
+  --enable-maintainer-mode --enable-single --with-mpi --without-scheme "${hdf5[@]}"
 make -j4
 make install
 wrapper="$(find "$prefix" -path '*/meep/_meep*.so' -print -quit)"
