@@ -1,0 +1,12 @@
+#rf-ports{margin:12px 0}
+#rf-ports summary{font-weight:600;cursor:pointer}
+#rf-ports-active{margin-left:5px;color:#1462dc;font-size:12px}
+#rf-ports[open]{border-bottom:1px solid #dce5ef}
+#rf-ports .hint{font-size:12px;line-height:1.45}
+#rf-ports #rf-ports-fields{display:flex;gap:12px;min-width:0;margin:6px 0 8px;padding:8px 0 0;border:0;border-top:1px solid #dce5ef}
+#rf-ports-fields>div{flex:1;min-width:0}
+#rf-ports-fields label{font-size:12px}
+#rf-ports-output{gap:6px 12px;flex-wrap:wrap;margin:8px 0 12px}
+#rf-ports-output span:empty{display:none}
+#rf-ports-note{overflow-wrap:anywhere}
+#rf-ports-status{color:#995117}

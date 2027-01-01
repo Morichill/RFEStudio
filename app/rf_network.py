@@ -1,4 +1,4 @@
-"""Import one- and two-port Touchstone S data and analyse an isolated resonance."""
+"""Analyse Touchstone S data, reference planes, resonances and bandpass echoes."""
 import argparse
 import csv
 import json
@@ -9,10 +9,12 @@ import tempfile
 
 import numpy as np
 
-MAX_BYTES = 16*2**20
+# 100 000 frequencies × 9 full-precision RI values fit after re-export.
+MAX_BYTES = 24*2**20
 MAX_POINTS = 100_000
 MAX_FIT_POINTS = 20_001
 DIAGNOSTIC_TOLERANCE = 1.e-9
+PORT_EPS = 64*np.finfo(float).eps
 FREQUENCY_UNITS = {'hz':1.,'khz':1.e3,'mhz':1.e6,'ghz':1.e9}
 
 
@@ -52,8 +54,8 @@ def parse_touchstone(text,filename):
     ports = {'.s1p':1,'.s2p':2}.get(suffix)
     if ports is None and suffix!='.ts':
         raise ValueError('Выберите файл .s1p, .s2p или .ts.')
-    if len(text)>MAX_BYTES:
-        raise ValueError('Файл Touchstone превышает 16 МиБ.')
+    if len(text)>MAX_BYTES or (not text.isascii() and len(text.encode('utf-8'))>MAX_BYTES):
+        raise ValueError('Файл Touchstone превышает 24 МиБ.')
     options = None
     version = None
     order,declared_points = '21_12',None
@@ -140,7 +142,10 @@ def parse_touchstone(text,filename):
         pairs = raw[:,1:].reshape(-1,ports**2,2)
         x,y = pairs.transpose(2,0,1)
         if form=='ri':
-            values = x+1j*y
+            # Assign the Cartesian components separately to preserve signed
+            # zeros on the branch cut of the wrapped phase.
+            values = np.empty(x.shape,dtype=np.complex128)
+            values.real,values.imag = x,y
         else:
             if form=='ma' and np.any(x<0):
                 raise ValueError('Модуль S в формате MA должен быть неотрицательным.')
@@ -154,6 +159,101 @@ def parse_touchstone(text,filename):
     if ports==2 and order=='21_12':
         matrix = matrix.transpose(0,2,1)
     return frequency,matrix,reference
+
+
+def _per_port(options,key,ports,default):
+    """A missing field leaves the corresponding operation disabled."""
+    values = options.get(key,[default]*ports)
+    if not isinstance(values,(list,tuple)) or not ports<=len(values)<=2:
+        raise ValueError('Для каждого порта требуется отдельное значение задержки или сопротивления.')
+    # A .ts file need not reveal its port count until the header is read.
+    if ports==1 and len(values)==2 and values[1]!=default:
+        raise ValueError('В файле один порт. Очистите параметры второго порта.')
+    for value in values:
+        if value is None and default is None:
+            continue
+        if type(value) not in (int,float) or not -sys.float_info.max<=value<=sys.float_info.max:
+            raise ValueError('Укажите конечные числовые параметры портов.')
+    return values[:ports]
+
+
+def renormalize(frequency,matrix,old,new):
+    """Change real reference impedances by transforming both power waves.
+
+    a'=(A+B S)a, b'=(B+A S)a. Solving on the right avoids forming the
+    impedance matrix, which need not exist for a perfectly transmitting line.
+    """
+    if np.array_equal(old,new):
+        return matrix
+    with np.errstate(over='ignore',divide='ignore',invalid='ignore'):
+        scale = np.sqrt(old)/np.sqrt(new)
+        a = (scale+1/scale)/2
+        b = (scale-1/scale)/2
+    if not np.isfinite(a).all() or np.any(a<=np.abs(b)):
+        raise ValueError('Отношение опорных сопротивлений слишком велико для перенормировки.')
+    # Bound temporary matrix storage independently of the length of the sweep.
+    result = np.empty(matrix.shape,dtype=np.complex128)
+    for start in range(0,len(matrix),8192):
+        chunk = slice(start,start+8192)
+        with np.errstate(over='ignore',invalid='ignore'):
+            incoming = np.diag(a)+b[:,None]*matrix[chunk]
+            outgoing = np.diag(b)+a[:,None]*matrix[chunk]
+        if not (np.isfinite(incoming).all() and np.isfinite(outgoing).all()):
+            raise ValueError('Амплитуды при перенормировке вне численного диапазона.')
+        try:
+            singular = np.linalg.svd(incoming,compute_uv=False)
+            # Include A in the scale to detect cancellation for a one-port.
+            bad = singular[:,-1]<=PORT_EPS*np.maximum(a.max(),singular[:,0])
+            if np.any(bad):
+                f = frequency[start+np.flatnonzero(bad)[0]]
+                raise ValueError(f'Вырожденная перенормировка на {f:.12g} Гц. Проверьте Z₀ и данные S.')
+            result[chunk] = np.linalg.solve(incoming.swapaxes(1,2),outgoing.swapaxes(1,2)).swapaxes(1,2)
+        except np.linalg.LinAlgError as exc:
+            raise ValueError('Не удалось устойчиво перенормировать S-матрицу.') from exc
+    if not np.isfinite(result).all():
+        raise ValueError('Амплитуды при перенормировке вне численного диапазона.')
+    return result
+
+
+def calibrate(frequency,matrix,reference,options):
+    """Remove matched lossless delays in the original basis, then change Z₀."""
+    if options is None:
+        return matrix,reference,None
+    if not isinstance(options,dict) or set(options)-{'delay_ns','z0_ohm'}:
+        raise ValueError('Проверьте параметры переноса плоскостей и перенормировки портов.')
+    ports = len(reference)
+    delays = np.asarray(_per_port(options,'delay_ns',ports,0.),dtype=float)
+    targets = _per_port(options,'z0_ohm',ports,None)
+    new = np.array([z if v is None else v for z,v in zip(reference,targets)],dtype=float)
+    if np.any(new<=0):
+        raise ValueError('Новое опорное сопротивление должно быть положительным.')
+    if np.any(delays):
+        # With the VNA convention a forward delay contributes exp(-iωτ).
+        # Reflection crosses one section twice, transmission crosses both.
+        with np.errstate(over='ignore',invalid='ignore'):
+            cycles = (frequency[:,None]*1.e-9)*delays
+        if not np.isfinite(cycles).all() or np.any(np.abs(cycles)>=1/PORT_EPS):
+            raise ValueError('Задержка слишком велика для точного расчёта фазы в этой полосе.')
+        advance = np.exp(2j*np.pi*(cycles-np.rint(cycles)))
+        with np.errstate(over='ignore',invalid='ignore'):
+            matrix = advance[:,:,None]*matrix*advance[:,None,:]
+        if not np.isfinite(matrix).all():
+            raise ValueError('Амплитуды после переноса плоскостей вне численного диапазона.')
+    corrected = renormalize(frequency,matrix,reference,new)
+    return corrected,new,dict(original_z0_ohm=reference.tolist(),delay_ns=delays.tolist(),z0_ohm=new.tolist())
+
+
+def input_metrics(reflection,z0):
+    """Port 1 with all other ports terminated in their current references."""
+    magnitude = np.abs(reflection)
+    with np.errstate(over='ignore',divide='ignore',invalid='ignore'):
+        impedance = z0*((1+reflection)/(1-reflection))
+        vswr = (1+magnitude)/(1-magnitude)
+    good = (np.abs(1-reflection)>PORT_EPS)&np.isfinite(impedance)
+    standing = magnitude<1-PORT_EPS
+    def values(array,valid):
+        return np.where(valid,array,None).tolist()
+    return values(impedance.real,good),values(impedance.imag,good),values(vswr,standing)
 
 
 def fit_resonance(frequency,trace,delay_s=0.,hanger=False):
@@ -267,13 +367,17 @@ def scattering_diagnostics(frequency,matrix):
 CSV_COLUMNS = ('frequency_Hz','S11_re','S11_im','S21_re','S21_im','R','T','unobserved_power',
                'S11_phase_deg','S21_phase_deg','S11_delay_s','S21_delay_s',
                'S12_re','S12_im','S22_re','S22_im','min_unobserved_power','max_unobserved_power',
-               'reciprocity_error','passivity_violation','reciprocity_deviation')
+               'reciprocity_error','passivity_violation','reciprocity_deviation',
+               'Zin_re_ohm','Zin_im_ohm','VSWR')
 
 
 def solve(_spec,options,report):
     report(5,'Чтение Touchstone')
     frequency,matrix,reference = parse_touchstone(options['text'],options['filename'])
     ports = len(reference)
+    if options.get('calibration') is not None:
+        report(15,'Перенос плоскостей и перенормировка портов')
+    matrix,reference,correction = calibrate(frequency,matrix,reference,options.get('calibration'))
     reflection = matrix[:,0,0]
     transmission = matrix[:,1,0] if ports==2 else np.zeros_like(reflection)
     gpu_index = options.get('gpu')
@@ -317,60 +421,148 @@ def solve(_spec,options,report):
             q['channel'] = channel
         except (ValueError,TypeError,KeyError,np.linalg.LinAlgError) as exc:
             fit_error = str(exc)
+    time_domain = time_error = None
+    if options.get('time_domain') is not None:
+        from rf_time import bandpass_response
+        report(80,'Полосное преобразование во временную область')
+        try:
+            time_domain = bandpass_response(frequency,matrix,options['time_domain'])
+        except ValueError as exc:
+            # Keep the original sweep usable even if an FFT is not applicable.
+            time_error = str(exc)
     unknown = [None]*len(frequency)
     backed = ports==1 and options.get('backed') is True
     cells = (frequency,reflection.real,reflection.imag,transmission.real if ports==2 else unknown,
              transmission.imag if ports==2 else unknown,reflected,transmitted if ports==2 or backed else unknown,
-             missing,phase_r,phase_t,delay_r,delay_t,*extra)
+             missing,phase_r,phase_t,delay_r,delay_t,*extra,*input_metrics(reflection,reference[0]))
     return dict(columns=CSV_COLUMNS,rows=list(zip(*cells)),ports=ports,z0_ohm=reference,device=device,
                 backed=backed,negative_balance_points=int(np.count_nonzero(missing < -DIAGNOSTIC_TOLERANCE)),
-                diagnostics=diagnostics,fit=q,fit_error=fit_error)
+                diagnostics=diagnostics,fit=q,fit_error=fit_error,calibration=correction,
+                time_domain=time_domain,time_error=time_error)
+
+
+def touchstone_text(result,suffix):
+    """Serialize a solved trace as RI, preserving binary64 and the complete S."""
+    ports,z = result['ports'],result['z0_ohm']
+    v2 = suffix.lower()=='.ts'
+    if not v2 and suffix.lower()!=f'.s{ports}p':
+        raise ValueError(f'Выберите расширение .s{ports}p или .ts для экспорта.')
+    if not v2 and z[0]!=z[-1]:
+        raise ValueError('Для разных опорных сопротивлений выберите .ts (Touchstone 2.0).')
+
+    def numbers(values):
+        return ' '.join(format(v,'.17g') for v in values)
+
+    lines = ['! RFE Studio | power waves | real references in ohms']
+    correction = result.get('calibration')
+    if correction:
+        lines += ['! Original reference Ohm '+numbers(correction['original_z0_ohm']),
+                  '! Applied matched line removal ns '+numbers(correction['delay_ns'])]
+    if v2:
+        lines.append('[Version] 2.0')
+    lines.append(f'# Hz S RI R {z[0]:.17g}')
+    rows = result['rows']
+    if v2:
+        lines.append(f'[Number of Ports] {ports}')
+        if ports==2:
+            lines.append('[Two-Port Data Order] 21_12')
+        lines += [f'[Number of Frequencies] {len(rows)}','[Reference] '+numbers(z),
+                  '[Matrix Format] Full','[Network Data]']
+    channels = ['S11'] if ports==1 else ['S11','S21','S12','S22']
+    labels = ['frequency_Hz']+[s+part for s in channels for part in ('_re','_im')]
+    indexes = [result['columns'].index(key) for key in labels]
+    lines.extend(numbers(row[i] for i in indexes) for row in rows)
+    if v2:
+        lines.append('[End]')
+    lines.append('')
+    text = '\n'.join(lines)
+    if len(text)>MAX_BYTES:
+        raise ValueError('Для повторного импорта требуется не более 24 МиБ.')
+    return text
+
+
+def _export_csv(path,result):
+    rows = result.pop('rows')
+    if path:
+        with path.open('x',encoding='utf-8-sig',newline='') as stream:
+            writer = csv.writer(stream)
+            writer.writerow(result['columns'])
+            writer.writerows(rows)
+    return len(rows)
 
 
 def main():
     sys.path.insert(0,str(Path(__file__).resolve().parent))
     from capacity import Scheduler,estimate
+    from rf_time import CHANNELS
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('file',type=Path)
     p.add_argument('--csv',type=Path)
+    p.add_argument('--touchstone',type=Path,help='Export the processed S matrix in Hz RI (.s1p, .s2p, .ts)')
+    p.add_argument('--port-delay-ns',type=float,nargs='+',help='One-way matched delay removed per port, ns')
+    p.add_argument('--port-z0-ohm',type=float,nargs='+',help='New real reference impedance per port, ohms')
+    p.add_argument('--time-channel',choices=CHANNELS,help='Compute the bandpass time-domain envelope')
+    p.add_argument('--time-window',choices=('hann','rect'),help='Frequency window, default hann')
+    p.add_argument('--time-padding',type=int,choices=(1,2,4),help='Zero padding factor, default 1')
+    p.add_argument('--time-csv',type=Path,help='Export time, complex envelope and magnitude')
     p.add_argument('--gpu',type=int)
     p.add_argument('--backed',action='store_true')
     p.add_argument('--fit',choices=('S11','S21'))
     p.add_argument('--window-hz',nargs=2,type=float)
-    p.add_argument('--delay-ns',type=float,default=0.)
+    p.add_argument('--delay-ns',type=float,default=0.,help='Residual delay in the resonance fit only, ns')
     p.add_argument('--hanger',action='store_true')
     args = p.parse_args()
     if bool(args.fit)!=bool(args.window_hz) or (args.hanger and args.fit!='S21'):
         p.error('--fit requires --window-hz, and --hanger requires --fit S21.')
-    if args.csv and args.csv.resolve()==args.file.resolve():
-        p.error('Выберите отдельный путь для CSV.')
-    scheduler = Scheduler(args.csv.resolve().parent if args.csv else tempfile.gettempdir())
-    token = None
+    if not args.time_channel and (args.time_window or args.time_padding or args.time_csv):
+        p.error('Для временного отклика укажите --time-channel.')
+    outputs = [path.resolve() for path in (args.csv,args.touchstone,args.time_csv) if path]
+    if args.file.resolve() in outputs or len(set(outputs))!=len(outputs) or any(path.exists() for path in outputs):
+        p.error('Для экспорта выберите разные пути к новым файлам.')
+    directories = {path.parent for path in outputs} or {Path(tempfile.gettempdir())}
+    reservations = []
     try:
         size = args.file.stat().st_size
         options = dict(filename=args.file.name,gpu=args.gpu,backed=args.backed)
-        _,token = scheduler.check(estimate('rf_network',dict(options=options),size),True)
+        if args.time_channel:
+            options['time_domain'] = dict(channel=args.time_channel,window=args.time_window or 'hann',
+                                          padding=args.time_padding or 1)
+        if args.port_delay_ns or args.port_z0_ohm:
+            calibration = {}
+            if args.port_delay_ns:
+                calibration['delay_ns'] = args.port_delay_ns
+            if args.port_z0_ohm:
+                calibration['z0_ohm'] = args.port_z0_ohm
+            options['calibration'] = calibration
+        need = estimate('rf_network',dict(options=options),size)
+        for directory in directories:
+            scheduler = Scheduler(directory)
+            _,token = scheduler.check(need,True)
+            reservations.append((scheduler,token))
         with args.file.open('rb') as stream:
             raw = stream.read(MAX_BYTES+1)
         if len(raw)>MAX_BYTES:
-            raise ValueError('Файл Touchstone превышает 16 МиБ.')
+            raise ValueError('Файл Touchstone превышает 24 МиБ.')
         options['text'] = raw.decode('utf-8-sig')
+        del raw
         if args.fit:
             options['fit'] = dict(channel=args.fit,min_hz=args.window_hz[0],max_hz=args.window_hz[1],
                                   delay_s=args.delay_ns*1.e-9,hanger=args.hanger)
         result = solve({},options,lambda *_:None)
-        rows = result.pop('rows')
-        if args.csv:
-            with args.csv.open('x',encoding='utf-8-sig',newline='') as stream:
-                writer = csv.writer(stream)
-                writer.writerow(result['columns'])
-                writer.writerows(rows)
-        print(json.dumps(dict(result,points=len(rows)),ensure_ascii=False,allow_nan=False,default=lambda v:v.tolist()))
-        return int(result['fit_error'] is not None)
+        del options['text']
+        if args.touchstone:
+            text = touchstone_text(result,args.touchstone.suffix)
+            with args.touchstone.open('x',encoding='ascii',newline='\n') as stream:
+                stream.write(text)
+        result['points'] = _export_csv(args.csv,result)
+        if result['time_domain'] is not None:
+            _export_csv(args.time_csv,result['time_domain'])
+        print(json.dumps(result,ensure_ascii=False,allow_nan=False,default=lambda v:v.tolist()))
+        return int(result['fit_error'] is not None or result['time_error'] is not None)
     except (ValueError,OSError) as exc:
         p.error(str(exc))
     finally:
-        if token is not None:
+        for scheduler,token in reservations:
             scheduler.release(token)
 
 
