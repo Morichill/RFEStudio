@@ -33,6 +33,8 @@ def main():
                         help='measure sample allocation after eight steps without reporting a spectrum')
     parser.add_argument('--write-checkpoint',type=Path)
     parser.add_argument('--resume-checkpoint',type=Path)
+    parser.add_argument('--extend-window',action='store_true',
+                        help='allow resuming from the same setup with a shorter decay window')
     parser.add_argument('--checkpoint-fraction',type=float,default=.5)
     parser.add_argument('--z-offset-cells',type=float,choices=(-.25,0.,.25),default=0.)
     parser.add_argument('--substrate-flux',action='store_true',help='measure internal flux at depths 15, 24 and 33 µm')
@@ -44,6 +46,8 @@ def main():
         parser.error('A positive memory budget is required.')
     if not 0 < args.checkpoint_fraction < .9:
         parser.error('The checkpoint fraction must be between zero and 0.9.')
+    if args.extend_window and not args.resume_checkpoint:
+        parser.error('--extend-window requires --resume-checkpoint.')
     if args.average_conductivity:
         os.environ['RFE_MEEP_SIGMA_WIDTH_UM'] = str(args.step_nm/1000)
     else:
@@ -105,6 +109,7 @@ def main():
                      extra_traversal_nm=3*(FULL_PAD-case['pad'])+2*FULL_PORT-case['r']-case['t'],
                      ellipse_vertices=args.ellipse_vertices,
                      write_checkpoint=args.write_checkpoint,resume_checkpoint=args.resume_checkpoint,
+                     extend_window=args.extend_window,
                      checkpoint_fraction=args.checkpoint_fraction,z_offset_cells=args.z_offset_cells,
                      flux_planes_nm=(15000,24000,33000) if args.substrate_flux else (),
                      yee_smoothing=not args.no_yee_smoothing,average_conductivity=args.average_conductivity)

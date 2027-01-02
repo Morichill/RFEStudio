@@ -1,0 +1,78 @@
+name: Full 187.5 nm absorber with 6 µm PML and 88 periods
+on:
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: meep-thin-pml-88-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  p1:
+    uses: ./.github/workflows/meep-thin-pml-segment.yml
+    with:
+      pol: p
+      periods: 88
+      segment: 1
+      final-segment: 4
+      shorter-cache: meep-thin-53199967217-p-2
+  s1:
+    uses: ./.github/workflows/meep-thin-pml-segment.yml
+    with:
+      pol: s
+      periods: 88
+      segment: 1
+      final-segment: 4
+      wait-for: p-2
+  p2:
+    needs: p1
+    uses: ./.github/workflows/meep-thin-pml-segment.yml
+    with:
+      pol: p
+      periods: 88
+      segment: 2
+      final-segment: 4
+      wait-for: s-2
+  s2:
+    needs: s1
+    uses: ./.github/workflows/meep-thin-pml-segment.yml
+    with:
+      pol: s
+      periods: 88
+      segment: 2
+      final-segment: 4
+      wait-for: p-3
+  p3:
+    needs: p2
+    uses: ./.github/workflows/meep-thin-pml-segment.yml
+    with:
+      pol: p
+      periods: 88
+      segment: 3
+      final-segment: 4
+      wait-for: s-3
+  s3:
+    needs: s2
+    uses: ./.github/workflows/meep-thin-pml-segment.yml
+    with:
+      pol: s
+      periods: 88
+      segment: 3
+      final-segment: 4
+      wait-for: p-4
+  p4:
+    needs: p3
+    uses: ./.github/workflows/meep-thin-pml-segment.yml
+    with:
+      pol: p
+      periods: 88
+      segment: 4
+      final-segment: 4
+  s4:
+    needs: s3
+    uses: ./.github/workflows/meep-thin-pml-segment.yml
+    with:
+      pol: s
+      periods: 88
+      segment: 4
+      final-segment: 4

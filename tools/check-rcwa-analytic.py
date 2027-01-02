@@ -119,11 +119,22 @@ def linux_memory_limit(limit):
     return lambda: resource.setrlimit(resource.RLIMIT_AS,(original,hard))
 
 
+def checkpoint_matches(saved,requested,extend_window=False):
+    """Only the stopping time may change when extending a sampled trajectory."""
+    if not extend_window:
+        return saved==requested
+    if not isinstance(saved,dict) or not isinstance(saved.get('config'),dict):
+        return False
+    prior_decay=saved['config'].get('decay')
+    return (type(prior_decay) is int and prior_decay<requested['config']['decay']
+            and dict(saved,config=dict(saved['config'],decay=requested['config']['decay']))==requested)
+
+
 def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memory_budget=None,
                    fold_reference=False,axial_chunks=False,pml_stretch=1.,extra_traversal_nm=0.,ellipse_vertices=96,
                    yee_smoothing=True,write_checkpoint=None,resume_checkpoint=None,checkpoint_fraction=.5,
                    z_offset_cells=0.,flux_planes_nm=(),reference_only=False,average_conductivity=False,
-                   interface_chunks=False,memory_probe=False):
+                   interface_chunks=False,memory_probe=False,extend_window=False):
     """Meep rotated block and converging polygonal approximation of the ellipse."""
     import meep as mp
 
@@ -138,6 +149,8 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memor
         raise ValueError('The memory probe requires a fresh sample.')
     if interface_chunks and axial_chunks:
         raise ValueError('Select one axial partition.')
+    if extend_window and resume_checkpoint is None:
+        raise ValueError('A longer window requires an existing checkpoint.')
     solver=common['solver']
     volume=common['volume']
     c=dict(c,lab=dict(kind='floquet',I=1000,yee_smoothing=yee_smoothing))
@@ -227,6 +240,7 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memor
         partition='interface bands' if interface_chunks else 'axial bands' if axial_chunks else 'default'
         checkpoint_file = None
         history = []
+        prior_decay = None
         if write_checkpoint is not None or resume_checkpoint is not None:
             parameters = dict(config=c, wavelength=wavelength, version=mp.__version__, ranks=ranks, single=single,
                               fold_reference=fold_reference, axial_chunks=axial_chunks, pml_stretch=pml_stretch,
@@ -247,11 +261,13 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memor
                     saved = json.loads((resume_checkpoint/'run.json').read_text('utf-8'))
                 except (OSError, ValueError):
                     pass
-                compatible = (saved is not None and saved.get('parameters') == parameters
+                compatible = (isinstance(saved,dict) and checkpoint_matches(saved.get('parameters'),parameters,extend_window)
                               and read_path.is_file() and read_path.with_suffix('.npz').is_file())
                 if compatible:
                     history = saved.get('segments') or [{key: saved[key] for key in
                                                          ('elapsed_seconds', 'sum_rank_peak_rss_bytes')}]
+                    prior_decay = (saved['parameters']['config']['decay'] if extend_window
+                                   else saved.get('source_decay_periods'))
             if write_path is not None:
                 compatible &= not (write_path.exists() or write_path.with_suffix('.npz').exists()
                                   or (write_checkpoint/'run.json').exists())
@@ -274,7 +290,10 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memor
         if row is None:
             if mp.am_master():
                 history.append(dict(elapsed_seconds=elapsed, sum_rank_peak_rss_bytes=aggregate))
-                solver._save(write_checkpoint/'run.json', dict(parameters=parameters, segments=history))
+                state=dict(parameters=parameters, segments=history)
+                if prior_decay is not None:
+                    state['source_decay_periods']=prior_decay
+                solver._save(write_checkpoint/'run.json',state)
             mp.all_wait()
             return None
         return dict(row=row,orders=spec['orders'],planes_nm=spec['planes_nm'],warnings=notes+warnings,
@@ -286,7 +305,8 @@ def native_outline(c,wavelength,scheduler,common,progress=lambda *_:None,*,memor
                             incident_flux_ratio=spec['incident_flux_ratio']) if flux_planes_nm else {}),
                     **({'checkpoint': dict(segments=history, elapsed_seconds=sum(s['elapsed_seconds'] for s in history),
                                            sum_rank_peak_rss_bytes=max(s['sum_rank_peak_rss_bytes'] for s in history))}
-                       if history else {}))
+                       if history else {}),
+                    **({'source_decay_periods': prior_decay} if prior_decay is not None else {}))
     finally:
         if close_job is not None:
             close_job()
